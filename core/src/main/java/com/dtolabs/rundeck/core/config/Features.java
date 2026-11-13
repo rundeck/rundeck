@@ -53,7 +53,13 @@ public enum Features implements FeaturesDefinition{
      * When enabled, each webhook rule template is compiled once and reused.
      * Defaults to on. Set {@code rundeck.feature.webhookTemplateCache.enabled=false} to compile on every event.
      */
-    WEBHOOK_TEMPLATE_CACHE("webhookTemplateCache");
+    WEBHOOK_TEMPLATE_CACHE("webhookTemplateCache"),
+    /**
+     * When enabled, {@code /monitoring/metrics}, {@code /monitoring/prometheus}, {@code /monitoring/info}
+     * and {@code /monitoring/threaddump} require a session with system read or admin.
+     * Health and readiness stay anonymous. Default is off, which keeps the scrape anonymous.
+     */
+    MONITORING_AUTH("monitoringAuth");
 
     private final String propertyName;
 

@@ -529,6 +529,9 @@ public class RundeckConfigBase {
         // survives ConfigurationService refresh; an unbound property is dropped and the
         // lookup falls back to the default, which would turn the cache back on.
         Enabled webhookTemplateCache = new Enabled(true);
+        // Off by default so /monitoring/prometheus stays anonymous for in-cluster scrapes.
+        // rundeck.feature.monitoringAuth.enabled=true requires system read or admin.
+        Enabled monitoringAuth = new Enabled(false);
         // RUN-4862: minimum number of visible lines in the ACE code editor. A value of 0
         // (the default) makes the editor manually resizable via drag handle instead of
         // auto-sizing to a fixed number of lines.
