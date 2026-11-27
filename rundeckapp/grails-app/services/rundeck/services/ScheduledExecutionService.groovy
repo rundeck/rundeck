@@ -1114,8 +1114,11 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
      * An alternate method of claiming and scheduling all jobs to the current server. This method updates each
      * scheduled execution one-by-one to avoid a number of potential race conditions that can occur when scheduling
      * the job before committing the corresponding ScheduledExecution updates.
+     *
+     * Runs without a transaction even when a caller has one: it waits up to 30s per job for the
+     * claim to be visible, and a caller's transaction would sit idle on its connection meanwhile.
      */
-    @NotTransactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     def reclaimAndScheduleJobByJob() {
         String toServerUuid = frameworkService.getServerUUID()
         Map claimed = [:]
