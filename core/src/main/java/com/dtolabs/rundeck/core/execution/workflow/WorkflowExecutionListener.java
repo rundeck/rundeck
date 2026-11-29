@@ -40,6 +40,22 @@ import com.dtolabs.rundeck.core.execution.workflow.steps.node.NodeStepResult;
  */
 public interface WorkflowExecutionListener  {
 
+    /**
+     * Find the workflow listener for a context: the context's own workflow listener, else its execution
+     * listener when that is also a workflow listener.
+     *
+     * @param executionContext context
+     * @return the workflow listener, or null when the context has none
+     */
+    static WorkflowExecutionListener forContext(final ExecutionContext executionContext) {
+        final WorkflowExecutionListener wlistener = executionContext.getWorkflowExecutionListener();
+        if (null != wlistener) {
+            return wlistener;
+        }
+        final ExecutionListener elistener = executionContext.getExecutionListener();
+        return elistener instanceof WorkflowExecutionListener ? (WorkflowExecutionListener) elistener : null;
+    }
+
     public void beginWorkflowExecution(StepExecutionContext executionContext, WorkflowExecutionItem item);
 
     public void finishWorkflowExecution(WorkflowExecutionResult result, StepExecutionContext executionContext,
@@ -87,7 +103,8 @@ public interface WorkflowExecutionListener  {
     /**
      * Called when a workflow step is skipped by the workflow engine, e.g. a conditional or ruleset
      * skip condition was met. The step is never begun or finished, so this is the only
-     * notification for it. The default implementation does nothing.
+     * notification for it. The default implementation does nothing. An implementation that wraps other
+     * listeners must forward this call to them.
      *
      * @param step step number
      * @param item the skipped step
@@ -97,7 +114,8 @@ public interface WorkflowExecutionListener  {
 
     /**
      * Called when a node step is skipped for a single node without being executed, e.g. the
-     * node did not pass the step's conditional. The default implementation does nothing.
+     * node did not pass the step's conditional. The default implementation does nothing. An implementation
+     * that wraps other listeners must forward this call to them.
      *
      * @param context context
      * @param item step
