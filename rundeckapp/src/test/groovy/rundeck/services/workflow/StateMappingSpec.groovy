@@ -709,6 +709,31 @@ class StateMappingSpec extends Specification {
             summary.PARTIAL_NOT_STARTED == 1
     }
 
+    /**
+     * RUN-4757 (6.3.0) added total, SUCCEEDED and NOT_STARTED to the summary of NOT_STARTED and
+     * PARTIAL_NOT_STARTED nodes so the client could infer skipped steps. A real SKIPPED state replaces that,
+     * so the fields were removed on purpose; this guards against them coming back by accident.
+     */
+    @spock.lang.Unroll
+    def "summarizeForNode no longer exposes the RUN-4757 skip counts on a #expectedState node"() {
+        given:
+            def sut = new StateMapping()
+            def steps = states.withIndex().collect { st, i ->
+                [stepctx: "${i + 1}".toString(), executionState: st]
+            }
+        when:
+            def summary = sut.summarizeForNode([:], 'localhost', steps)
+        then:
+            summary.summaryState == expectedState
+            !summary.containsKey('total')
+            !summary.containsKey('SUCCEEDED')
+            !summary.containsKey('NOT_STARTED')
+        where:
+            states                                      | expectedState
+            ['NOT_STARTED', 'NOT_STARTED']              | 'NOT_STARTED'
+            ['SUCCEEDED', 'NOT_STARTED', 'NOT_STARTED'] | 'PARTIAL_NOT_STARTED'
+    }
+
     boolean mapEntriesAreEqualIgnoringDates(given, expected) {
         //assume they are the same type
         if (given instanceof Map) {

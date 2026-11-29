@@ -11,6 +11,7 @@ import com.dtolabs.rundeck.core.common.INodeSet
 import com.dtolabs.rundeck.core.common.NodeEntryImpl
 import com.dtolabs.rundeck.core.common.ServiceSupport
 import com.dtolabs.rundeck.core.execution.ExecutionContext
+import com.dtolabs.rundeck.core.execution.BaseExecutionItem
 import com.dtolabs.rundeck.core.execution.ExecutionContextImpl
 import com.dtolabs.rundeck.core.execution.ExecutionListener
 import com.dtolabs.rundeck.core.execution.ExecutionListenerOverride
@@ -41,6 +42,11 @@ import com.dtolabs.rundeck.core.rules.StateWorkflowSystem
 import com.dtolabs.rundeck.core.rules.WorkflowSystemEvent
 import com.dtolabs.rundeck.core.rules.WorkflowSystemEventType
 import com.dtolabs.rundeck.core.execution.workflow.engine.StepCallable
+import com.dtolabs.rundeck.core.execution.workflow.state.ExecutionState
+import com.dtolabs.rundeck.core.execution.workflow.state.StepIdentifier
+import com.dtolabs.rundeck.core.execution.workflow.state.StepStateChange
+import com.dtolabs.rundeck.core.execution.workflow.state.WorkflowExecutionStateListenerAdapter
+import com.dtolabs.rundeck.core.execution.workflow.state.WorkflowStateListener
 import com.dtolabs.rundeck.core.execution.workflow.engine.StepOperation
 import com.dtolabs.rundeck.core.rules.WorkflowEngineBuilder
 import com.dtolabs.rundeck.core.rules.WorkflowSystem
@@ -372,6 +378,7 @@ class EngineWorkflowExecutorSpec extends Specification {
 
     }
 
+    /** Profile whose step 2 has a start condition that is never met, so step 2 never starts. */
     static class NeverStartProfile extends SequentialStrategyProfile {
         @Override
         Set<Condition> getStartConditionsForStep(
@@ -385,6 +392,7 @@ class EngineWorkflowExecutorSpec extends Specification {
         }
     }
 
+    /** Strategy that uses {@link NeverStartProfile}. */
     static class TestNeverStartWorkflowStrategy extends TestWorkflowStrategy {
         @Override
         WorkflowStrategyProfile getProfile() {
@@ -447,6 +455,92 @@ class EngineWorkflowExecutorSpec extends Specification {
         1 * listener.log(Constants.DEBUG_LEVEL, { it.contains('Step [1] skipped: skip condition met') })
         0 * listener.log(_, { it.contains('never started') })
         _ * listener.log(_, _)
+    }
+
+    /** Step item reporting itself as sub-step 1 of conditional step 2 */
+    static class ConditionalSubStepItem extends BaseExecutionItem implements HasParentStepContext {
+        @Override
+        String getType() { 'blah' }
+
+        @Override
+        int getParentStepNumber() { 2 }
+
+        @Override
+        int getSubStepNumber() { 1 }
+
+        @Override
+        int getLogicalStepNumber() { 2 }
+    }
+
+    def "a conditional sub-step skipped by the engine is reported under its hierarchical id"() {
+        given:
+        def engine = new EngineWorkflowExecutor(framework)
+        framework.getStepExecutionService().registerClass('blah', TestSuccessStepExecutor)
+        framework.getWorkflowStrategyService().registerClass('test-skip-strategy', TestSkipProfileWorkflowStrategy)
+        def stateEvents = []
+        def stateListener = [
+                stepStateChanged: { StepIdentifier id, StepStateChange change, Date when ->
+                    stateEvents << [id.context*.step, change.stepState.executionState]
+                },
+        ] as WorkflowStateListener
+        def adapter = new WorkflowExecutionStateListenerAdapter([stateListener])
+        def subStep = new ConditionalSubStepItem()
+        def item = Mock(WorkflowExecutionItem) {
+            getWorkflow() >> Mock(IWorkflow) {
+                getCommands() >> [subStep]
+                getStrategy() >> 'test-skip-strategy'
+            }
+        }
+
+        when:
+        def result = engine.executeWorkflowImpl(skipTestContext(adapter, Stub(ExecutionListener)), item)
+
+        then: "the skip reaches the adapter as step 2/1, not as the flat engine step 1"
+        result.success
+        stateEvents == [[[2, 1], ExecutionState.SKIPPED]]
+    }
+
+    /** Strategy that skips step 2 unless step 1 failed, using a composed {@code NOT} condition. */
+    static final class TestSkip2NotFailedWorkflowStrategy extends TestWorkflowStrategy {
+        @Override
+        WorkflowStrategyProfile getProfile() {
+            new SkipProfile(
+                [(2): Rules.conditionSet(
+                    Condition.not(
+                        Rules.equalsCondition('step.1.state', 'failed')
+                    )
+                )]
+            )
+        }
+    }
+
+    def "the skip log describes a composed condition without lambda text"() {
+        given:
+        def engine = new EngineWorkflowExecutor(framework)
+        framework.getStepExecutionService().registerClass('blah', TestSuccessStepExecutor)
+        framework.getWorkflowStrategyService().registerClass('test-skip2-strategy', TestSkip2NotFailedWorkflowStrategy)
+        def listener = Mock(ExecutionListener)
+        def item = Mock(WorkflowExecutionItem) {
+            getWorkflow() >> Mock(IWorkflow) {
+                getCommands() >> [
+                        Mock(StepExecutionItem) { getType() >> 'blah' },
+                        Mock(StepExecutionItem) { getType() >> 'blah' }
+                ]
+                getStrategy() >> 'test-skip2-strategy'
+            }
+        }
+        def messages = []
+
+        when:
+        engine.executeWorkflowImpl(skipTestContext(Mock(WorkflowExecutionListener), listener), item)
+
+        then:
+        _ * listener.log(_, _) >> { level, msg -> messages << msg }
+        def skipLine = messages.find { it.contains('Step [2] skipped') }
+        skipLine != null
+        skipLine.contains('skip condition met: ')
+        skipLine.contains('NOT ')
+        !skipLine.contains('Lambda')
     }
 
     def "a step that was never started is not reported as skipped"() {
@@ -512,23 +606,36 @@ class EngineWorkflowExecutorSpec extends Specification {
         op.didSkip
     }
 
-    def "createSkipNotifier tolerates duplicate operation identities"() {
-        given: "two operations that share an identity"
-        def mk = {
+    def "createSkipNotifier keeps the first operation when identities are duplicated"() {
+        given: "two operations that share an identity, each with its own step item"
+        def firstItem = Mock(StepExecutionItem)
+        def secondItem = Mock(StepExecutionItem)
+        def mk = { StepExecutionItem stepItem ->
             new StepOperation(
-                    2, 'two', Mock(StepCallable) { getStepItem() >> Mock(StepExecutionItem) },
+                    2, 'two', Mock(StepCallable) { getStepItem() >> stepItem },
                     null, null, [] as Set, [] as Set, null
             )
         }
-        def first = mk()
-        def second = mk()
+        def first = mk(firstItem)
+        def second = mk(secondItem)
+        def wfListener = Mock(WorkflowExecutionListener)
+        //ordered, so "first" is well defined
+        def notifier = EngineWorkflowExecutor.createSkipNotifier([first, second] as LinkedHashSet, wfListener)
+        def skipEvent = [
+                getEventType: { -> WorkflowSystemEventType.WillSkipOperation },
+                getMessage  : { -> 'msg' },
+                getData     : { -> [getIdentity: { -> first.identity }] as StateWorkflowSystem.OperationEvent }
+        ] as WorkflowSystemEvent
 
         when:
-        def notifier = EngineWorkflowExecutor.createSkipNotifier([first, second] as Set, Mock(WorkflowExecutionListener))
+        notifier.onEvent(skipEvent)
 
-        then: "building the notifier does not throw"
-        notifier != null
+        then: "only the first of the duplicates is reported and marked skipped"
         first.identity == second.identity
+        1 * wfListener.skipWorkflowItem(2, firstItem)
+        0 * wfListener.skipWorkflowItem(_, secondItem)
+        first.didSkip
+        !second.didSkip
     }
 
     def "composed conditions describe themselves instead of printing lambdas"() {

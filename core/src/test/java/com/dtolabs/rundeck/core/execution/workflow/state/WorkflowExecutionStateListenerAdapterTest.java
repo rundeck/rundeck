@@ -23,6 +23,7 @@ import com.dtolabs.rundeck.core.execution.BaseExecutionItem;
 import com.dtolabs.rundeck.core.execution.ExecutionContextImpl;
 import com.dtolabs.rundeck.core.execution.StepExecutionItem;
 import com.dtolabs.rundeck.core.execution.workflow.ControlBehavior;
+import com.dtolabs.rundeck.core.execution.workflow.HasParentStepContext;
 import com.dtolabs.rundeck.core.execution.workflow.WFSharedContext;
 import com.dtolabs.rundeck.core.execution.workflow.WorkflowExecutionResult;
 import com.dtolabs.rundeck.core.execution.workflow.steps.FailureReason;
@@ -389,6 +390,8 @@ public class WorkflowExecutionStateListenerAdapterTest extends TestCase {
         assertStepStateEvent((Object[]) testListener1.events.get(6), ExecutionState.SUCCEEDED, null, 1);
         assertWorkflowStateEvent((Object[]) testListener1.events.get(7), ExecutionState.SUCCEEDED);
     }
+
+    /** A skipped top-level step reports SKIPPED under its own step id. */
     public void testEventsSkipWorkflowItem() {
         HashMap<String, INodeEntry> nodes = new HashMap<String, INodeEntry>();
         nodes.put("test1", new NodeEntryImpl("test1"));
@@ -418,6 +421,7 @@ public class WorkflowExecutionStateListenerAdapterTest extends TestCase {
         assertStepStateEvent((Object[]) testListener1.events.get(2), ExecutionState.RUNNING, null, 2);
     }
 
+    /** A step skipped inside a sub workflow reports SKIPPED under the nested step id. */
     public void testEventsSkipSubStepItem() {
         HashMap<String, INodeEntry> nodes = new HashMap<String, INodeEntry>();
         nodes.put("test1", new NodeEntryImpl("test1"));
@@ -433,6 +437,83 @@ public class WorkflowExecutionStateListenerAdapterTest extends TestCase {
 
         assertEquals(4, testListener1.events.size());
         assertStepStateEvent((Object[]) testListener1.events.get(3), ExecutionState.SKIPPED, null, 1, 1);
+    }
+
+    /**
+     * @param parent parent step number, or -1 for a flat step
+     * @param sub sub-step number, or -1 for a flat step
+     * @param logical logical step number, or -1 when not set
+     * @param path full parent path for nested conditionals, or null
+     * @return an item reporting the given conditional sub-step position
+     */
+    private StepExecutionItem hierarchicalItem(int parent, int sub, int logical, List<Integer> path) {
+        class Item extends BaseExecutionItem implements HasParentStepContext {
+            @Override
+            public String getType() {
+                return "test1";
+            }
+
+            @Override
+            public int getParentStepNumber() {
+                return parent;
+            }
+
+            @Override
+            public int getSubStepNumber() {
+                return sub;
+            }
+
+            @Override
+            public int getLogicalStepNumber() {
+                return logical;
+            }
+
+            @Override
+            public List<Integer> getParentStepPath() {
+                return path;
+            }
+        }
+        return new Item();
+    }
+
+    /**
+     * A skipped conditional sub-step reports under its hierarchical id, and the context is popped
+     * again so a following top-level step reports under its own id.
+     */
+    public void testEventsSkipConditionalSubStep() {
+        HashMap<String, INodeEntry> nodes = new HashMap<String, INodeEntry>();
+        nodes.put("test1", new NodeEntryImpl("test1"));
+        test.beginWorkflowExecution(ExecutionContextImpl.builder().nodes(new NodeSetImpl(nodes)).build(), null);
+
+        test.skipWorkflowItem(5, hierarchicalItem(2, 1, 2, null));
+        test.beginWorkflowItem(3, testitem);
+
+        assertEquals(3, testListener1.events.size());
+        assertStepStateEvent((Object[]) testListener1.events.get(1), ExecutionState.SKIPPED, null, 2, 1);
+        assertStepStateEvent((Object[]) testListener1.events.get(2), ExecutionState.RUNNING, null, 3);
+    }
+
+    /** A skipped sub-step of a nested conditional reports under the full parent path. */
+    public void testEventsSkipNestedConditionalSubStep() {
+        HashMap<String, INodeEntry> nodes = new HashMap<String, INodeEntry>();
+        nodes.put("test1", new NodeEntryImpl("test1"));
+        test.beginWorkflowExecution(ExecutionContextImpl.builder().nodes(new NodeSetImpl(nodes)).build(), null);
+
+        test.skipWorkflowItem(7, hierarchicalItem(2, 1, 2, Arrays.asList(2, 2)));
+
+        assertEquals(2, testListener1.events.size());
+        assertStepStateEvent((Object[]) testListener1.events.get(1), ExecutionState.SKIPPED, null, 2, 2, 1);
+    }
+
+    /** A flat item with a logical step number reports under that number, not the flat engine index. */
+    public void testEventsSkipUsesLogicalStepNumber() {
+        HashMap<String, INodeEntry> nodes = new HashMap<String, INodeEntry>();
+        nodes.put("test1", new NodeEntryImpl("test1"));
+        test.beginWorkflowExecution(ExecutionContextImpl.builder().nodes(new NodeSetImpl(nodes)).build(), null);
+
+        test.skipWorkflowItem(5, hierarchicalItem(-1, -1, 3, null));
+
+        assertStepStateEvent((Object[]) testListener1.events.get(1), ExecutionState.SKIPPED, null, 3);
     }
 
     public void testEventsSkipExecuteNodeStep() {
