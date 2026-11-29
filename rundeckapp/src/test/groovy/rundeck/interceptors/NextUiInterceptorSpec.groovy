@@ -178,4 +178,35 @@ class NextUiInterceptorSpec extends Specification implements InterceptorUnitTest
         then:
             result == true
     }
+
+    @Unroll
+    void "Test alphaUi-gated action #action when alphaUi=#alphaEnabled and cookie=#cookieValue"() {
+        given:
+            interceptor.featureService = Mock(FeatureService) {
+                featurePresent('alphaUi') >> alphaEnabled
+                featurePresent('nextUiMode') >> false
+            }
+            if (cookieValue != null) {
+                request.cookies = [new Cookie('nextUi', cookieValue)] as Cookie[]
+            }
+
+        when:
+            params.nextUi = 'true'
+            withRequest(controller: 'menu', action: action)
+            request.setAttribute('org.grails.CONTROLLER_NAME_ATTRIBUTE', 'menu')
+            request.setAttribute('org.grails.ACTION_NAME_ATTRIBUTE', action)
+            boolean result = interceptor.before()
+
+        then:
+            result == true
+            request.getAttribute('nextUiCapable') == expectedCapable
+            params.nextUi == expectedNextUi
+
+        where:
+            action                 | alphaEnabled | cookieValue | expectedCapable | expectedNextUi
+            'createProjectAclFile' | false        | 'true'      | null            | false
+            'saveProjectAclFile'   | false        | 'true'      | null            | false
+            'createProjectAclFile' | true         | 'true'      | true            | true
+            'saveProjectAclFile'   | true         | 'false'     | true            | false
+    }
 }

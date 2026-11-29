@@ -2,12 +2,8 @@ package org.rundeck.tests.functional.selenium.jobs
 
 import org.rundeck.util.annotations.ExcludePro
 import org.rundeck.util.annotations.SeleniumCoreTest
-import org.rundeck.util.annotations.UiMechanism
-import org.rundeck.util.annotations.UiModeFlag
-import org.rundeck.util.annotations.UiModeStatus
 import org.rundeck.util.common.jobs.JobUtils
 import org.rundeck.util.container.SeleniumBase
-import org.rundeck.util.gui.UiModes
 import org.rundeck.util.gui.pages.TopMenuPage
 import org.rundeck.util.gui.pages.jobs.JobCreatePage
 import org.rundeck.util.gui.pages.jobs.JobListPage
@@ -36,7 +32,6 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
     public static final String ACLPOLICY_FILE = PROJECT_NAME + ".aclpolicy"
     static final String RESTRICTED_USER = 'AuthTest1'
     static final String USER_PASSWORD = 'password'
-    static final UI_MODES = UiModes.nextUiAndDefault()
 
     def setupSpec() {
         setupProject(PROJECT_NAME)
@@ -53,18 +48,9 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
      * with the early-access editor. Pro runs its own copy, {@code ScheduledJobExecutionAclWarningProSpec}.
      */
     @ExcludePro
-    @UiModeFlag(
-        featureName = "menu-create-project-acl-file",
-        status = UiModeStatus.NEXT_UI,
-        mechanism = UiMechanism.COOKIE,
-        jiraTicket = "RUN-0000",
-        description = "ACL remediation opens both project ACL UIs selected by the nextUi cookie."
-    )
     def "scheduled job saved by a user without run access warns on the job page"() {
         given: "a user who may author jobs but not run them schedules one"
-            // per-iteration name: each iteration must be identifiable on its own, and cleanup
-            // removes it so the next iteration's job list holds only its own job
-            String jobName = "job scheduled by a user who cannot run it ${nextUi ? 'next' : 'legacy'}"
+            String jobName = 'job scheduled by a user who cannot run it'
             def login = page LoginPage
             login.go()
             login.login(RESTRICTED_USER, USER_PASSWORD)
@@ -114,11 +100,10 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
             adminView.executionAclFixLink.isDisplayed()
 
         when: "the remediation link is followed"
-            adminView.setNextUiCookie(nextUi)
             adminView.openExecutionAclFixLink()
 
         then: "it opens the project ACL editor, pre-filled with the granting policy"
-            def aclCreatePage = page(ProjectAclCreatePage, PROJECT_NAME, [nextUi: nextUi])
+            def aclCreatePage = page(ProjectAclCreatePage, PROJECT_NAME, [nextUi: false])
             aclCreatePage.validatePage()
             aclCreatePage.editorText.contains("Allow ${RESTRICTED_USER} to run job")
             aclCreatePage.editorText.contains('allow:')
@@ -126,17 +111,10 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
             aclCreatePage.editorText.contains("urn: user:${RESTRICTED_USER}")
 
         cleanup:
-            // the warning-badge count above sees every job in the project, so this iteration's
-            // job must not survive into the next one; API-only, so it runs before any UI step can throw
             deleteProjectJobs()
             def topMenuPage = page TopMenuPage
-            // the cookie selected this iteration's ACL editor; don't let it outlive the iteration
-            topMenuPage.deleteNextUiCookie()
             topMenuPage.logOut()
             waitForPageLoadComplete()
-
-        where:
-            [nextUi] << UI_MODES
     }
 
     def "scheduled job saved by a user who can run it shows no warning"() {

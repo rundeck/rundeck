@@ -32,7 +32,7 @@
     <meta name="projtabtitle" content="${message(code: 'create.project.acl.file')}"/>
     <title><g:message code="create.project.acl.file"/></title>
 
-    <g:if test="${uiType!='next'}">
+    <g:if test="${uiType!='next' || !feature.isEnabled(name: 'alphaUi')}">
         <asset:javascript src="prototype/effects"/>
         <asset:javascript src="leavePageConfirm.js"/>
         <g:jsMessages code="page.unsaved.changes"/>
@@ -52,7 +52,7 @@
             jQuery(init);
         </g:javascript>
     </g:if>
-    <g:if test="${uiType=='next'}">
+    <g:if test="${uiType=='next' && feature.isEnabled(name: 'alphaUi')}">
         <g:set var="aclFieldErrors" value="${['name', 'id', 'fileText'].collectEntries { field ->
             [(field): input?.errors?.getFieldErrors(field)?.collect { error -> g.message(error: error) } ?: []]
         }}"/>
@@ -67,7 +67,7 @@
             saveUrl     : g.createLink(
                 controller: 'menu',
                 action: 'saveProjectAclFile',
-                params: [project: project ?: params.project, nextUi: nextUiEnabled ? true : null]
+                params: [project: project ?: params.project]
             ),
             cancelUrl   : g.createLink(controller: 'menu', action: 'projectAcls', params: [project: project ?: params.project]),
             backUrl     : g.createLink(controller: 'menu', action: 'projectAcls', params: [project: project ?: params.project]),
@@ -94,7 +94,7 @@
 </head>
 
 <body>
-<g:if test="${uiType!='next'}">
+<g:if test="${uiType!='next' || !feature.isEnabled(name: 'alphaUi')}">
     <div class="content">
     <div id="layoutBody">
     <div class="container-fluid">
@@ -135,7 +135,7 @@
     </div>
     <!--[if (gt IE 8)|!(IE)]><!--> <asset:javascript src="ace-bundle.js"/><!--<![endif]-->
 </g:if>
-<g:if test="${uiType=='next'}">
+<g:if test="${uiType=='next' && feature.isEnabled(name: 'alphaUi')}">
     <div class="content">
         <div id="layoutBodyVue">
             <div class="container-fluid">

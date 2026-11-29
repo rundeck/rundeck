@@ -10,6 +10,14 @@ import rundeck.services.feature.FeatureService
 class NextUiInterceptor {
     int order = HIGHEST_PRECEDENCE + 101
 
+    /**
+     * Pages whose Next UI conversion is still in alpha (e.g. awaiting sibling views or Pro UIPlugin parity).
+     * When {@code alphaUi} is disabled, these routes stay on legacy ({@code params.nextUi = false}, not {@code nextUiCapable}).
+     */
+    static final Map<String, Set<String>> ALPHA_UI_PAGES = [
+        menu: ['createProjectAclFile', 'saveProjectAclFile'] as Set<String>
+    ]
+
     FeatureService featureService
 
     NextUiInterceptor() {
@@ -21,6 +29,11 @@ class NextUiInterceptor {
     }
 
     boolean before() {
+        if (ALPHA_UI_PAGES[controllerName]?.contains(actionName) && !featureService.featurePresent('alphaUi')) {
+            params.nextUi = false
+            return true
+        }
+
         // Always mark this page as nextUi capable (since match() determines capability)
         request.setAttribute('nextUiCapable', true)
 

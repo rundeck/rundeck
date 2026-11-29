@@ -404,7 +404,7 @@ class ProjectAclCreatePage extends BasePage {
                     "Expected UI type '${expectedUiType}', but pageUiMeta reported '${metadata.uiType}'"
             )
         }
-        if (metadata.nextUiCapable != true) {
+        if (nextUi && metadata.nextUiCapable != true) {
             throw new IllegalStateException("Expected createProjectAclFile to be nextUi-capable")
         }
     }

@@ -1,7 +1,7 @@
-package org.rundeck.tests.functional.selenium.project
+package org.rundeck.tests.functional.selenium.alphaUi.project
 
+import org.rundeck.util.annotations.AlphaUiSeleniumCoreTest
 import org.rundeck.util.annotations.ExcludePro
-import org.rundeck.util.annotations.SeleniumCoreTest
 import org.rundeck.util.annotations.UiMechanism
 import org.rundeck.util.annotations.UiModeFlag
 import org.rundeck.util.annotations.UiModeStatus
@@ -14,16 +14,17 @@ import org.rundeck.util.gui.pages.project.ProjectAclCreatePage
  * Selenium coverage for stable project ACL policy creation flows.
  *
  * Excluded from Pro: the Pro {@code ui-acl-manager} plugin replaces the legacy raw YAML editor
- * view with a tabbed Rules/Editor UI on the default path.
+ * view with a tabbed Rules/Editor UI on the default path. Gated behind {@code alphaUi} until the
+ * sibling ACL editors and the Pro {@code ui-acl-manager} editor UI are converted.
  */
 @ExcludePro
-@SeleniumCoreTest
+@AlphaUiSeleniumCoreTest
 @UiModeFlag(
     featureName = "menu-create-project-acl-file",
-    status = UiModeStatus.NEXT_UI,
+    status = UiModeStatus.ALPHA_UI,
     mechanism = UiMechanism.COOKIE,
     jiraTicket = "RUN-0000",
-    description = "Vue project ACL creation selected by the nextUi cookie; legacy GSP is the default."
+    description = "Vue project ACL creation behind alphaUi and the nextUi cookie; legacy GSP is the default."
 )
 class ProjectAclCreateSpec extends SeleniumBase {
 

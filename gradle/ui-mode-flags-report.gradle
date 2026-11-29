@@ -42,6 +42,7 @@ task reportUiFlags {
         // Expected helper per status — used to detect mismatches between
         // @UiModeFlag.status and the UiModes.<helper>() bound to UI_MODES.
         final Map STATUS_TO_HELPER = [
+            ALPHA_UI  : 'nextUiAndDefault',
             NEXT_UI   : 'nextUiAndDefault',
             PROMOTED  : 'defaultAndLegacy',
             LEGACY    : 'legacyOnly',
