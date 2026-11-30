@@ -1000,6 +1000,69 @@ class MenuControllerSpec extends Specification implements ControllerUnitTest<Men
     }
 
 
+    @Unroll
+    def "#action reads acl id from params when the command object lacks it"() {
+        given:
+        def input = new SysAclFile(fileType: 'storage')
+        controller.frameworkService = Mock(FrameworkService)
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        controller.aclFileManagerService = Mock(AclFileManagerService)
+        params.id = 'test.aclpolicy'
+
+        when:
+        request.method = 'POST'
+        setupFormTokens(params)
+        controller."$action"(input)
+
+        then:
+        _ * controller.rundeckAuthContextProcessor.authorizeApplicationResourceAny(*_) >> true
+        request.errors == null
+        input.id == 'test.aclpolicy'
+        !input.hasErrors()
+
+        where:
+        action                | _
+        'editSystemAclFile'   | _
+        'deleteSystemAclFile' | _
+    }
+
+    def "jobs reads groupPath from params when the query lacks it"() {
+        given:
+        controller.configurationService = Mock(ConfigurationService)
+        controller.jobListLinkHandlerRegistry = Mock(JobListLinkHandlerRegistry) {
+            getJobListLinkHandlerForProject(_) >> new GroupedJobListLinkHandler()
+        }
+        controller.frameworkService = Mock(FrameworkService){
+            getRundeckFramework() >> Mock(Framework) {
+                getProjectManager() >> Mock(ProjectManager)
+            }
+        }
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        controller.aclFileManagerService = Mock(AclFileManagerService)
+        controller.scheduledExecutionService = Mock(ScheduledExecutionService)
+        controller.scmService = Mock(ScmService)
+        controller.userService = Mock(UserService)
+        controller.jobSchedulesService = Mock(JobSchedulesService)
+        controller.authContextEvaluatorCacheManager = new AuthContextEvaluatorCacheManager()
+        controller.executionService = Mock(ExecutionService)
+        def query = new ScheduledExecutionQuery()
+        params.project = 'test'
+        params.groupPath = 'grp/sub'
+
+        when:
+        controller.jobs(query)
+
+        then:
+        _ * controller.rundeckAuthContextProcessor.authorizeProjectResource(_, _, _, _) >> true
+        _ * controller.rundeckAuthContextProcessor.authorizeProjectResources(_, _, _, _) >> []
+        1 * controller.scheduledExecutionService.listWorkflows({ it.groupPath == 'grp/sub' }, _) >> [schedlist: []]
+        _ * controller.scheduledExecutionService.finishquery(_, _, _) >> [max           : 20,
+                                                                          offset        : 0,
+                                                                          paginateParams: [:],
+                                                                          displayParams : [:]]
+        query.groupPath == 'grp/sub'
+    }
+
     def "projectAcls does not load metadata for policies"() {
         given:
         def id = 'test.aclpolicy'

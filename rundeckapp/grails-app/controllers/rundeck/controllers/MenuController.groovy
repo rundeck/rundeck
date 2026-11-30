@@ -37,6 +37,7 @@ import com.dtolabs.rundeck.plugins.scm.ScmPluginException
 import com.dtolabs.rundeck.server.AuthContextEvaluatorCacheManager
 import grails.converters.JSON
 import grails.gorm.transactions.Transactional
+import grails.validation.Validateable
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import io.micronaut.http.MediaType
@@ -253,7 +254,33 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     def clearJobsFilter(ScheduledExecutionQuery query){
         return redirect(action: 'jobs', params: [project: params.project])
     }
+    /**
+     * Fill URL mapping variables into a command object from {@code params} when it did not receive
+     * them. A command object can be bound from the servlet parameter map, which lacks URL mapping
+     * variables; {@code params} still holds them. Only String values are taken, and the object is
+     * re-validated so a stale error does not survive.
+     * @param command the bound command object
+     * @param names the property names that come from URL mapping variables
+     */
+    private void bindUrlVariablesFromParams(Validateable command, String... names) {
+        if (command == null) {
+            return
+        }
+        boolean filled = false
+        for (String name : names) {
+            if (!command[name] && params[name] instanceof String) {
+                command[name] = (String) params[name]
+                filled = true
+            }
+        }
+        if (filled) {
+            command.clearErrors()
+            command.validate()
+        }
+    }
+
     def jobs (ScheduledExecutionQuery query ){
+        bindUrlVariablesFromParams(query, 'groupPath')
 
         def RdUser u = userService.findOrCreateUser(session.user)
         if(!params.project){
@@ -1113,6 +1140,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def editProjectAclFile(ProjAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         AuthContext authContext = rundeckAuthContextProcessor.getAuthContextForSubject(session.subject)
 
         def project = params.project
@@ -1165,6 +1193,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def deleteProjectAclFile(ProjAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         if (params.cancel) {
             return redirect(controller: 'menu', action: 'projectAcls', params: [project: params.project])
         }
@@ -1452,6 +1481,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def editSystemAclFile(SysAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         input.validate()
         if(!input.id) {
             input.errors.rejectValue('id', 'blank',['id'].toArray(),null)
@@ -1620,6 +1650,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def deleteSystemAclFile(SysAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         if (params.cancel) {
             return redirect(controller: 'menu', action: 'acls')
         }
