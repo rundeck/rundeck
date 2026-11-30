@@ -155,7 +155,8 @@ describe("ActivityListEaTable", () => {
     );
   });
 
-  it("keeps the table shell visible during the initial load", async () => {
+  it("keeps the table shell and shows the loader only for slow initial loads", async () => {
+    jest.useFakeTimers();
     const wrapper = await createWrapper({
       props: {
         reports: [],
@@ -164,21 +165,30 @@ describe("ActivityListEaTable", () => {
       },
     });
 
+    expect(wrapper.find('[data-testid="activity-ea-loading"]').exists()).toBe(
+      false,
+    );
+    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
+      false,
+    );
+    expect(
+      wrapper.find('[data-testid="activity-ea-header-execution"]').text(),
+    ).toBe("Execution");
+
+    jest.advanceTimersByTime(300);
+    await wrapper.vm.$nextTick();
+
     expect(wrapper.find('[data-testid="activity-ea-loading"]').text()).toBe(
       "Loading executions…",
     );
     expect(
       wrapper.find('[data-testid="activity-ea-loading"]').attributes("role"),
     ).toBe("status");
-    expect(
-      wrapper.find('[data-testid="activity-ea-header-execution"]').text(),
-    ).toBe("Execution");
-    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
-      false,
-    );
+    jest.useRealTimers();
   });
 
-  it("replaces existing rows with the inline loader during refresh", async () => {
+  it("keeps the current rows when a page loads quickly", async () => {
+    jest.useFakeTimers();
     const wrapper = await createWrapper({
       props: {
         pagination: { offset: 0, max: 10, total: 30 },
@@ -186,6 +196,36 @@ describe("ActivityListEaTable", () => {
     });
 
     await wrapper.setProps({ loading: true });
+    jest.advanceTimersByTime(200);
+    await wrapper.vm.$nextTick();
+
+    expect(
+      wrapper.find('[data-testid="activity-ea-execution-42"]').text(),
+    ).toBe("#42");
+    expect(wrapper.find('[data-testid="activity-ea-loading"]').exists()).toBe(
+      false,
+    );
+
+    await wrapper.setProps({ loading: false });
+    jest.advanceTimersByTime(500);
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('[data-testid="activity-ea-loading"]').exists()).toBe(
+      false,
+    );
+    jest.useRealTimers();
+  });
+
+  it("swaps in the loader when a page load is slow", async () => {
+    jest.useFakeTimers();
+    const wrapper = await createWrapper({
+      props: {
+        pagination: { offset: 0, max: 10, total: 30 },
+      },
+    });
+
+    await wrapper.setProps({ loading: true });
+    jest.advanceTimersByTime(300);
     await wrapper.vm.$nextTick();
 
     expect(wrapper.find('[data-testid="activity-ea-loading"]').text()).toBe(
@@ -198,12 +238,10 @@ describe("ActivityListEaTable", () => {
     await wrapper.setProps({ loading: false });
     await wrapper.vm.$nextTick();
 
-    expect(wrapper.find('[data-testid="activity-ea-loading"]').exists()).toBe(
-      false,
-    );
     expect(
       wrapper.find('[data-testid="activity-ea-execution-42"]').text(),
     ).toBe("#42");
+    jest.useRealTimers();
   });
 
   it("emits the requested offset and page size", async () => {
@@ -389,7 +427,7 @@ describe("ActivityListEaTable", () => {
 
     expect(
       wrapper.findAllComponents(Column).map((column) => column.props("field")),
-    ).toEqual(["status", "id", "user", "title", "argstring"]);
+    ).toEqual(["__select", "status", "id", "user", "title", "argstring"]);
     expect(
       wrapper.find('[data-testid="activity-ea-execution-count"]').exists(),
     ).toBe(false);
@@ -402,7 +440,7 @@ describe("ActivityListEaTable", () => {
 
     expect(
       wrapper.findAllComponents(Column).map((column) => column.props("field")),
-    ).toEqual(["user", "dateEnded", "id"]);
+    ).toEqual(["__select", "user", "dateEnded", "id"]);
   });
 
   it("adds the relative completion time and legacy tooltip when enabled", async () => {
@@ -647,5 +685,25 @@ describe("ActivityListEaTable", () => {
     expect(wrapper.find('[data-testid="activity-ea-progress-78"]').text()).toBe(
       "Queued",
     );
+  });
+
+  it("moves the checkboxes to a leading column when Execution is not first", async () => {
+    const wrapper = await createWrapper({
+      props: { columns: ["status", "dateEnded", "id"] },
+    });
+
+    expect(wrapper.findAllComponents(Column)[0].props("field")).toBe(
+      "__select",
+    );
+    expect(
+      wrapper
+        .find(".activity-ea-table__select [data-testid=activity-ea-select-42]")
+        .exists(),
+    ).toBe(true);
+    expect(
+      wrapper
+        .find(".activity-ea-table__execution input[type=checkbox]")
+        .exists(),
+    ).toBe(false);
   });
 });

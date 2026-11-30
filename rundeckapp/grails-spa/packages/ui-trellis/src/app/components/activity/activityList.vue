@@ -688,13 +688,13 @@ const knownStatusList = KNOWN_EXECUTION_STATUSES;
 /** Activity columns shown by the next UI history table, in display order. */
 const NEXT_UI_COLUMNS: ActivityColumn[] = [
   "status",
-  "id",
   "dateEnded",
   "nodes",
   "duration",
   "user",
   "title",
   "args",
+  "id",
 ];
 
 /** Maps activity table sort columns to persisted ExecutionQuery fields. */
