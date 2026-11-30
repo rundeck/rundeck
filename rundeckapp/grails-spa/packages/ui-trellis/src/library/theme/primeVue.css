@@ -46,3 +46,22 @@
   border-color: var(--colors-gray-200);
   opacity: 0.6;
 }
+
+/* Dark mode: swap the light-only --colors-* values for semantic theme vars */
+*[data-color-theme="dark"] .p-link {
+  color: var(--link-color);
+}
+
+*[data-color-theme="dark"] .p-inputtext {
+  background: var(--input-bg-color);
+  border-color: var(--input-outline-color);
+  color: var(--font-color);
+}
+
+*[data-color-theme="dark"] .p-inputtext::placeholder {
+  color: var(--grey-300);
+}
+
+*[data-color-theme="dark"] .p-inputtext:disabled {
+  border-color: var(--border-color);
+}
