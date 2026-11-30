@@ -576,6 +576,7 @@
       :selected-ids="eaSelectedIds"
       :show-toolbar="false"
       :job-id-filter="query.jobIdFilter"
+      :has-active-filters="hasActiveFilters"
       :moment-job-format="momentJobFormat"
       :show-relative-date="true"
       :highlight-id="highlightExecutionId"
@@ -586,6 +587,7 @@
       data-testid="activity-list-ea-table"
       @page="onEaPage"
       @row-click="autoBulkEdit"
+      @clear-filters="clearFilters"
       @update:selected-ids="onEaSelection"
     />
     <div
@@ -828,6 +830,15 @@ export default defineComponent({
     /** Running, queued and scheduled executions pinned in the next UI table. */
     runningExecutions(): Execution[] {
       return (this.running && this.running.executions) || [];
+    },
+    /**
+     * Whether the user narrowed the history with any filter. The page's own
+     * job context (jobIdFilter) is not a user filter.
+     */
+    hasActiveFilters(): boolean {
+      return Object.entries(this.query).some(
+        ([key, value]) => key !== "jobIdFilter" && Boolean(value),
+      );
     },
     /** Bulk selection exposed as numeric IDs for the next UI table. */
     eaSelectedIds(): number[] {
@@ -1119,6 +1130,15 @@ export default defineComponent({
         : null;
       this.pagination.max = request.max;
       this.loadActivity(request.offset);
+    },
+    /** Clears every user filter, keeping the page's job context. */
+    clearFilters() {
+      this.query = Object.fromEntries(
+        Object.keys(this.query).map((key) => [
+          key,
+          key === "jobIdFilter" ? this.query[key] : "",
+        ]),
+      );
     },
     /**
      * Stores the bulk selection made in the next UI table.

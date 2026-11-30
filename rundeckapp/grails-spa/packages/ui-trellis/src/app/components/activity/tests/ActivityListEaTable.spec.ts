@@ -150,8 +150,8 @@ describe("ActivityListEaTable", () => {
       },
     });
 
-    expect(wrapper.find('[data-testid="activity-ea-empty"]').text()).toBe(
-      "No results for the query",
+    expect(wrapper.find('[data-testid="activity-ea-no-results"]').text()).toBe(
+      "No executions found",
     );
   });
 
@@ -168,9 +168,9 @@ describe("ActivityListEaTable", () => {
     expect(wrapper.find('[data-testid="activity-ea-loading"]').exists()).toBe(
       false,
     );
-    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
-      false,
-    );
+    expect(
+      wrapper.find('[data-testid="activity-ea-no-results"]').exists(),
+    ).toBe(false);
     expect(
       wrapper.find('[data-testid="activity-ea-header-execution"]').text(),
     ).toBe("Execution");
@@ -719,9 +719,6 @@ describe("ActivityListEaTable", () => {
     const empty = wrapper.find('[data-testid="activity-ea-no-results"]');
     expect(empty.text()).toContain("No executions found");
     expect(empty.text()).toContain("Try adjusting or clearing your filters.");
-    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
-      false,
-    );
 
     await wrapper
       .find('[data-testid="activity-ea-clear-filters"]')
@@ -730,16 +727,16 @@ describe("ActivityListEaTable", () => {
     expect(wrapper.emitted("clear-filters")).toEqual([[]]);
   });
 
-  it("keeps the plain empty text when no filters are active", async () => {
+  it("omits the filter hint and Clear Filters when no filters are active", async () => {
     const wrapper = await createWrapper({
       props: { reports: [], pagination: { offset: 0, max: 10, total: 0 } },
     });
 
-    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
-      true,
+    expect(wrapper.find('[data-testid="activity-ea-no-results"]').text()).toBe(
+      "No executions found",
     );
     expect(
-      wrapper.find('[data-testid="activity-ea-no-results"]').exists(),
+      wrapper.find('[data-testid="activity-ea-clear-filters"]').exists(),
     ).toBe(false);
   });
 
