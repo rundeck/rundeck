@@ -1032,6 +1032,7 @@ export default defineComponent({
   /* Figma grey/600; the rundeck theme remaps --colors-gray-600 to another grey. */
   --colors-activity-table-empty-description: #4a5568;
   --sizes-activity-table-node-icon: 24px;
+  --sizes-activity-table-node-glyph: 18px;
   --sizes-activity-table-empty-icon: 64px;
   --sizes-activity-table-empty-gap: 24px;
   --sizes-activity-table-empty-padding: 72px;
@@ -1130,8 +1131,14 @@ export default defineComponent({
   background: var(--colors-gray-150);
 }
 
+/* Figma: 24px icon slot, 18px glyph (the asset insets it by 3px). */
 .activity-ea-table__node-icon {
-  font-size: var(--sizes-activity-table-node-icon);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sizes-activity-table-node-icon);
+  height: var(--sizes-activity-table-node-icon);
+  font-size: var(--sizes-activity-table-node-glyph);
 }
 
 /* Figma "Activity · empty (filter no results)". */
