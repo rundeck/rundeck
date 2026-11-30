@@ -706,4 +706,59 @@ describe("ActivityListEaTable", () => {
         .exists(),
     ).toBe(false);
   });
+
+  it("shows the filtered empty state and emits clear-filters", async () => {
+    const wrapper = await createWrapper({
+      props: {
+        reports: [],
+        pagination: { offset: 0, max: 10, total: 0 },
+        hasActiveFilters: true,
+      },
+    });
+
+    const empty = wrapper.find('[data-testid="activity-ea-no-results"]');
+    expect(empty.text()).toContain("No executions found");
+    expect(empty.text()).toContain("Try adjusting or clearing your filters.");
+    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
+      false,
+    );
+
+    await wrapper
+      .find('[data-testid="activity-ea-clear-filters"]')
+      .trigger("click");
+
+    expect(wrapper.emitted("clear-filters")).toEqual([[]]);
+  });
+
+  it("keeps the plain empty text when no filters are active", async () => {
+    const wrapper = await createWrapper({
+      props: { reports: [], pagination: { offset: 0, max: 10, total: 0 } },
+    });
+
+    expect(wrapper.find('[data-testid="activity-ea-empty"]').exists()).toBe(
+      true,
+    );
+    expect(
+      wrapper.find('[data-testid="activity-ea-no-results"]').exists(),
+    ).toBe(false);
+  });
+
+  it("uses the 24px PrimeIcons node icons", async () => {
+    const wrapper = await createWrapper({
+      props: {
+        columns: ["nodes"],
+        reports: [{ ...mockReports[0], node: { succeeded: 2, failed: 0 } }],
+      },
+    });
+
+    expect(
+      wrapper.find(".activity-ea-table__nodes-succeeded i").classes(),
+    ).toEqual(
+      expect.arrayContaining([
+        "pi",
+        "pi-check-circle",
+        "activity-ea-table__node-icon",
+      ]),
+    );
+  });
 });

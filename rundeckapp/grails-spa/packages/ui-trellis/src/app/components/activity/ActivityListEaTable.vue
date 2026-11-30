@@ -286,7 +286,10 @@
               class="activity-ea-table__nodes-failed"
               :title="nodesTooltip(data)"
             >
-              <i class="far fa-times-circle" aria-hidden="true"></i>
+              <i
+                class="pi pi-times-circle activity-ea-table__node-icon"
+                aria-hidden="true"
+              ></i>
               {{ data.node.failed }} {{ $t("failed") }}
             </span>
             <span
@@ -294,7 +297,10 @@
               class="activity-ea-table__nodes-succeeded"
               :title="nodesTooltip(data)"
             >
-              <i class="far fa-check-circle" aria-hidden="true"></i>
+              <i
+                class="pi pi-check-circle activity-ea-table__node-icon"
+                aria-hidden="true"
+              ></i>
               {{ data.node.succeeded }} {{ $t("ok") }}
             </span>
           </template>
@@ -446,6 +452,31 @@
           class="activity-ea-table__loading"
           data-testid="activity-ea-loading-pending"
         ></div>
+        <div
+          v-else-if="hasActiveFilters"
+          class="activity-ea-table__no-results"
+          data-testid="activity-ea-no-results"
+        >
+          <div class="activity-ea-table__no-results-content">
+            <div class="activity-ea-table__no-results-icon" aria-hidden="true">
+              <i class="pi pi-filter"></i>
+            </div>
+            <p class="activity-ea-table__no-results-title">
+              {{ $t("activity.table.noResults.title") }}
+            </p>
+            <p class="activity-ea-table__no-results-description">
+              {{ $t("activity.table.noResults.description") }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="activity-ea-table__clear-filters"
+            data-testid="activity-ea-clear-filters"
+            @click="$emit('clear-filters')"
+          >
+            {{ $t("activity.table.noResults.clearFilters") }}
+          </button>
+        </div>
         <span v-else data-testid="activity-ea-empty">
           {{ $t("results.empty.text") }}
         </span>
@@ -504,6 +535,14 @@ export default defineComponent({
     loading: {
       type: Boolean,
       required: true,
+    },
+    /**
+     * Whether filters narrow the results; an empty page then shows the
+     * "no executions found" state with a Clear Filters action.
+     */
+    hasActiveFilters: {
+      type: Boolean,
+      default: false,
     },
     /** Running, queued or scheduled executions pinned above the paged rows. */
     pinnedReports: {
@@ -594,6 +633,7 @@ export default defineComponent({
     "select-saved-filter": (filter: ActivitySavedFilter) =>
       typeof filter.filterName === "string",
     "clear-saved-filter": () => true,
+    "clear-filters": () => true,
   },
   data() {
     return {
@@ -989,6 +1029,14 @@ export default defineComponent({
      table always fits its container instead of forcing a horizontal scroll. */
   --sizes-activity-table-compact-column: 9%;
   --sizes-activity-table-status-column: 3%;
+  /* Figma grey/600; the rundeck theme remaps --colors-gray-600 to another grey. */
+  --colors-activity-table-empty-description: #4a5568;
+  --sizes-activity-table-node-icon: 24px;
+  --sizes-activity-table-empty-icon: 64px;
+  --sizes-activity-table-empty-gap: 24px;
+  --sizes-activity-table-empty-padding: 72px;
+  --sizes-activity-table-clear-vertical-padding: 11.5px;
+  --sizes-activity-table-clear-horizontal-padding: 18.5px;
   --sizes-activity-table-date-column: 17%;
   --sizes-activity-table-plugin-column: 18%;
   --sizes-activity-table-loading-height: 220px;
@@ -1080,6 +1128,74 @@ export default defineComponent({
 
 :deep(.p-datatable-tbody > tr.activity-ea-table__row--selected > td) {
   background: var(--colors-gray-150);
+}
+
+.activity-ea-table__node-icon {
+  font-size: var(--sizes-activity-table-node-icon);
+}
+
+/* Figma "Activity · empty (filter no results)". */
+.activity-ea-table__no-results {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sizes-activity-table-empty-gap);
+  padding: var(--sizes-activity-table-empty-padding) var(--sizes-none);
+  white-space: normal;
+}
+
+.activity-ea-table__no-results-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sizes-activity-table-content-gap);
+}
+
+.activity-ea-table__no-results-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sizes-activity-table-empty-icon);
+  height: var(--sizes-activity-table-empty-icon);
+  border-radius: var(--radii-full);
+  background: var(--colors-gray-50);
+  color: var(--colors-gray-800);
+
+  .pi {
+    font-size: var(--sizes-activity-table-node-icon);
+  }
+}
+
+.activity-ea-table__no-results-title,
+.activity-ea-table__no-results-description {
+  margin: var(--sizes-none);
+  font-family: Inter, var(--fonts-body2);
+  text-align: center;
+}
+
+.activity-ea-table__no-results-title {
+  color: var(--colors-gray-800-original);
+  font-size: 16px;
+  font-weight: var(--fontWeights-semibold);
+}
+
+.activity-ea-table__no-results-description {
+  color: var(--colors-activity-table-empty-description);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.activity-ea-table__clear-filters {
+  padding: var(--sizes-activity-table-clear-vertical-padding)
+    var(--sizes-activity-table-clear-horizontal-padding);
+  border: var(--sizes-px) solid var(--colors-gray-800-original);
+  border-radius: var(--radii-activity-table-control);
+  background: var(--colors-white);
+  color: var(--colors-gray-800-original);
+  font-family: Inter, var(--fonts-body2);
+  font-size: 14px;
+  font-weight: var(--fontWeights-medium);
+  line-height: 16.8px;
 }
 
 .activity-ea-table__progress {

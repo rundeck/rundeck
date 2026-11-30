@@ -205,6 +205,10 @@ const messages = {
   "activity.table.duration": "Duration",
   "activity.table.executor": "Executor",
   "activity.table.status": "Status",
+  "activity.table.noResults.title": "No executions found",
+  "activity.table.noResults.description":
+    "Try adjusting or clearing your filters.",
+  "activity.table.noResults.clearFilters": "Clear Filters",
   "activity.table.running": "Running",
   "activity.table.scheduled": "Scheduled",
   "activity.table.title": "Job / Command",
