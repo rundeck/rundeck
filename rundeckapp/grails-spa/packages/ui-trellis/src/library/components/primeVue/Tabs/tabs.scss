@@ -46,3 +46,47 @@
   background: var(--colors-white);
   color: var(--colors-gray-500);
 }
+
+// Dark mode
+*[data-color-theme="dark"] {
+  .p-tabs {
+    .p-tablist-tab-list {
+      border-bottom-color: var(--border-color);
+      background: var(--background-color-lvl2);
+
+      .p-tab {
+        background: var(--background-color-lvl2);
+        border-bottom-color: var(--border-color);
+
+        &:not(.p-disabled) {
+          color: var(--text-muted-color);
+
+          &:focus-visible {
+            box-shadow: inset 0 0 0 0.1rem var(--font-color);
+          }
+        }
+
+        &.p-tab-active {
+          color: var(--link-color);
+          border-bottom-color: var(--link-color);
+        }
+
+        &:not(.p-tab-active):not(.p-disabled):hover {
+          color: var(--font-color);
+          border-color: var(--grey-300);
+        }
+      }
+    }
+
+    &-nav-btn {
+      &.p-link:focus-visible {
+        box-shadow: inset 0 0 0 0.1rem var(--font-color);
+      }
+    }
+  }
+
+  .p-tabpanels {
+    background: var(--background-color-lvl2);
+    color: var(--font-color);
+  }
+}

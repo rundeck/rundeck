@@ -15,7 +15,6 @@ const config: StorybookConfig = {
   ],
   addons: [
     "@storybook/addon-webpack5-compiler-swc",
-    "storybook-dark-mode",
     {
       name: "@storybook/addon-essentials",
       options: {
@@ -46,6 +45,13 @@ const config: StorybookConfig = {
                 loader: require.resolve("css-loader"),
                 options: {
                   importLoaders: 2,
+                  // app.scss (the app theme) has url() references written for
+                  // the Grails asset pipeline (fonts/images that are not
+                  // resolvable by webpack here), so leave those untouched.
+                  url: {
+                    filter: (_url: string, resourcePath: string) =>
+                      !resourcePath.includes(Path.join("library", "theme", "scss")),
+                  },
                 },
               },
               require.resolve("resolve-url-loader"),
