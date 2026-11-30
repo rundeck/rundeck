@@ -74,13 +74,13 @@ describe("ActivityList next UI table", () => {
     expect(table.exists()).toBe(true);
     expect(table.props("columns")).toEqual([
       "status",
-      "id",
       "dateEnded",
       "nodes",
       "duration",
       "user",
       "title",
       "args",
+      "id",
     ]);
     expect(table.props("showRelativeDate")).toBe(true);
     expect(table.props("legacyRowClasses")).toBe(true);

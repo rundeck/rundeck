@@ -30,12 +30,12 @@ import type { ActivityColumn } from "../activity/ActivityListEaTableTypes";
 /** Ad hoc commands have no job options, so the Commands page has no Options column. */
 const COMMANDS_COLUMNS: ActivityColumn[] = [
   "status",
-  "id",
   "dateEnded",
   "nodes",
   "duration",
   "user",
   "title",
+  "id",
 ];
 
 export default defineComponent({

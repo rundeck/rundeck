@@ -58,7 +58,7 @@
 
     <PtDataTable
       class="text-body"
-      :value="loading ? [] : reports"
+      :value="showLoading ? [] : reports"
       data-key="id"
       :first="pagination.offset"
       :rows="pagination.max"
@@ -82,6 +82,35 @@
       @sort="onSort"
       @row-click="onRowClick"
     >
+      <Column
+        v-if="selectable && !checkboxInIdColumn"
+        field="__select"
+        class="activity-ea-table__select"
+      >
+        <template #header>
+          <input
+            type="checkbox"
+            :checked="allPageSelected"
+            :indeterminate="somePageSelected"
+            :disabled="loading"
+            :aria-label="$t('activity.table.selectAll')"
+            data-testid="activity-ea-select-all"
+            @click.stop
+            @change="togglePageSelection"
+          />
+        </template>
+        <template #body="{ data }">
+          <input
+            type="checkbox"
+            :checked="isSelected(data)"
+            :disabled="isActive(data)"
+            :aria-label="$t('activity.table.selectExecution', { id: data.id })"
+            :data-testid="`activity-ea-select-${data.id}`"
+            @click.stop
+            @change="toggleSelection(data)"
+          />
+        </template>
+      </Column>
       <template v-for="column in columns" :key="column">
         <Column
           v-if="column === 'status'"
@@ -120,7 +149,7 @@
           <template #header>
             <div class="activity-ea-table__header-content text-button">
               <input
-                v-if="selectable"
+                v-if="selectable && checkboxInIdColumn"
                 type="checkbox"
                 :checked="allPageSelected"
                 :indeterminate="somePageSelected"
@@ -138,7 +167,7 @@
           <template #body="{ data }">
             <div class="activity-ea-table__execution-content">
               <input
-                v-if="selectable"
+                v-if="selectable && checkboxInIdColumn"
                 type="checkbox"
                 :checked="isSelected(data)"
                 :disabled="isActive(data)"
@@ -399,7 +428,7 @@
 
       <template #empty>
         <div
-          v-if="loading"
+          v-if="showLoading"
           class="activity-ea-table__loading"
           role="status"
           aria-live="polite"
@@ -412,6 +441,11 @@
           ></i>
           <span>{{ $t("activity.table.loading") }}</span>
         </div>
+        <div
+          v-else-if="loading"
+          class="activity-ea-table__loading"
+          data-testid="activity-ea-loading-pending"
+        ></div>
         <span v-else data-testid="activity-ea-empty">
           {{ $t("results.empty.text") }}
         </span>
@@ -442,6 +476,9 @@ import {
   ActivitySortField,
   ActivitySortOrder,
 } from "./ActivityListEaTableTypes";
+
+/** How long a load may take before the loading indicator replaces the rows. */
+const LOADING_INDICATOR_DELAY_MS = 300;
 
 /**
  * PrimeVue presentation of completed executions for ActivityList's EA mode.
@@ -562,9 +599,16 @@ export default defineComponent({
     return {
       sortField: "dateEnded" as ActivitySortField,
       sortOrder: -1 as ActivitySortOrder,
+      /** True once a load has lasted longer than LOADING_INDICATOR_DELAY_MS. */
+      showLoading: false,
+      loadingTimer: null as ReturnType<typeof setTimeout> | null,
     };
   },
   computed: {
+    /** Ad Hoc Step keeps the checkbox in a leading Execution column. */
+    checkboxInIdColumn(): boolean {
+      return this.columns[0] === "id";
+    },
     timeFilterOptions(): Array<{ label: string; value: string }> {
       return [
         { label: this.$t("activity.table.anyTime"), value: "" },
@@ -640,7 +684,36 @@ export default defineComponent({
       });
     },
   },
+  watch: {
+    /**
+     * Keeps the current rows on screen while a page loads and only swaps in
+     * the loading indicator when the request is slow, so fast pages don't flicker.
+     */
+    loading: {
+      immediate: true,
+      handler(isLoading: boolean) {
+        this.clearLoadingTimer();
+        if (!isLoading) {
+          this.showLoading = false;
+          return;
+        }
+        this.loadingTimer = setTimeout(() => {
+          this.showLoading = true;
+        }, LOADING_INDICATOR_DELAY_MS);
+      },
+    },
+  },
+  unmounted() {
+    this.clearLoadingTimer();
+  },
   methods: {
+    /** Cancels a pending loading indicator. */
+    clearLoadingTimer() {
+      if (this.loadingTimer) {
+        clearTimeout(this.loadingTimer);
+        this.loadingTimer = null;
+      }
+    },
     /** Whether the execution has not completed yet. */
     isActive(execution: ActivityExecution): boolean {
       return ["running", "queued", "scheduled"].includes(
@@ -1020,6 +1093,17 @@ export default defineComponent({
 
 .activity-ea-table__active-icon--running {
   color: var(--colors-blue-500);
+}
+
+:deep(.activity-ea-table__select) {
+  width: var(--sizes-activity-table-status-column);
+
+  input {
+    width: var(--sizes-activity-table-checkbox);
+    height: var(--sizes-activity-table-checkbox);
+    margin: var(--sizes-none);
+    accent-color: var(--colors-blue-500);
+  }
 }
 
 :deep(.activity-ea-table__status) {
