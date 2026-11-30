@@ -102,8 +102,8 @@ Brief summary/description of the plugin.
             }
 
             rundeckSecurityHeadersFilter(RundeckSecurityHeadersFilter) {
-                enabled = grailsApplication.config.getProperty("rundeck.security.httpHeaders.enabled",Boolean.class, false)
-                config = grailsApplication.config.getProperty("rundeck.security.httpHeaders.provider",HashMap.class,[:])
+                // Read on the first request: rundeck-config.properties is not merged yet here.
+                applicationConfig = grailsApplication.config
             }
             rundeckSecHeadersFilterReg(FilterRegistrationBean) {
                 filter = ref("rundeckSecurityHeadersFilter")
