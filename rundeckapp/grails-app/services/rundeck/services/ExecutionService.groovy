@@ -2040,6 +2040,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
             ScheduledExecution se,
@@ -2080,6 +2082,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
         AuthorizingExecution execution,
@@ -2101,7 +2105,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param user username
      * @param killAsUser as username
      * @return AbortResult
+     * Runs without a transaction even when a caller has one: it can wait up to 30s for a cluster
+     * peer to answer, and sleeps between retries, so no connection is held idle meanwhile. Each
+     * retry of the abortedby update then gets a transaction of its own, which a retry after a
+     * concurrency failure needs.
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     def abortExecutionDirect(
             ScheduledExecution se,
             Execution e,
@@ -2220,7 +2229,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             result.reason = 'Job is not running'
         }
         if (result.abortstate == ABORT_FAILED && forceIncomplete) {
-            cleanupExecution(e, cleanupStatus)
+            Execution.withTransaction {
+                cleanupExecution(e, cleanupStatus)
+            }
             result.abortstate = ABORT_ABORTED
             result.jobstate = EXECUTION_ABORTED
             result.reason = 'Marked as ' + cleanupStatus
