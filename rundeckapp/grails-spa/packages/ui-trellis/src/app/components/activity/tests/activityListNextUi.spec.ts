@@ -228,4 +228,46 @@ describe("ActivityList next UI table", () => {
     expect(wrapper.find(".running-executions").exists()).toBe(false);
     expect(wrapper.find(".activity-list-table").exists()).toBe(false);
   });
+
+  it("treats user filters, not the job context, as active filters", async () => {
+    const wrapper = await mountActivityList("next");
+    const vm = wrapper.vm as unknown as {
+      query: Record<string, string>;
+    };
+
+    vm.query = { ...vm.query, jobIdFilter: "job-1" };
+    await wrapper.vm.$nextTick();
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(false);
+
+    vm.query = { ...vm.query, recentFilter: "1d" };
+    await wrapper.vm.$nextTick();
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(true);
+  });
+
+  it("clears user filters but keeps the job context", async () => {
+    const wrapper = await mountActivityList("next");
+    const vm = wrapper.vm as unknown as {
+      query: Record<string, string>;
+    };
+    vm.query = {
+      ...vm.query,
+      jobIdFilter: "job-1",
+      recentFilter: "1d",
+      statFilter: "fail",
+    };
+    await flushPromises();
+    mockQueryExecutions.mockClear();
+
+    await wrapper.findComponent(ActivityListEaTable).vm.$emit("clear-filters");
+    await flushPromises();
+
+    expect(vm.query.jobIdFilter).toBe("job-1");
+    expect(vm.query.recentFilter).toBe("");
+    expect(vm.query.statFilter).toBe("");
+    expect(mockQueryExecutions).toHaveBeenCalled();
+  });
 });

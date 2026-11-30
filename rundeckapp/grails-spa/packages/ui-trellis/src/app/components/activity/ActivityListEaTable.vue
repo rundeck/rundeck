@@ -453,7 +453,7 @@
           data-testid="activity-ea-loading-pending"
         ></div>
         <div
-          v-else-if="hasActiveFilters"
+          v-else
           class="activity-ea-table__no-results"
           data-testid="activity-ea-no-results"
         >
@@ -464,11 +464,15 @@
             <p class="activity-ea-table__no-results-title">
               {{ $t("activity.table.noResults.title") }}
             </p>
-            <p class="activity-ea-table__no-results-description">
+            <p
+              v-if="hasActiveFilters"
+              class="activity-ea-table__no-results-description"
+            >
               {{ $t("activity.table.noResults.description") }}
             </p>
           </div>
           <button
+            v-if="hasActiveFilters"
             type="button"
             class="activity-ea-table__clear-filters"
             data-testid="activity-ea-clear-filters"
@@ -477,9 +481,6 @@
             {{ $t("activity.table.noResults.clearFilters") }}
           </button>
         </div>
-        <span v-else data-testid="activity-ea-empty">
-          {{ $t("results.empty.text") }}
-        </span>
       </template>
     </PtDataTable>
   </div>
@@ -537,8 +538,8 @@ export default defineComponent({
       required: true,
     },
     /**
-     * Whether filters narrow the results; an empty page then shows the
-     * "no executions found" state with a Clear Filters action.
+     * Whether filters narrow the results; an empty page then adds the
+     * "adjust or clear your filters" hint and a Clear Filters action.
      */
     hasActiveFilters: {
       type: Boolean,
