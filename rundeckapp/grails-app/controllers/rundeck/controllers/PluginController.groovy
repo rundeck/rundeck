@@ -77,7 +77,33 @@ class PluginController extends ControllerBase {
     AuthorizedServicesProvider rundeckAuthorizedServicesProvider
     def messageSource
 
+    /**
+     * Fill URL mapping variables into the request object from {@code params} when it did not
+     * receive them. A command object can be bound from the servlet parameter map, which lacks URL
+     * mapping variables such as {@code $service}, {@code $name} and {@code $path}; {@code params}
+     * still holds them. Only String values are taken, and the object is re-validated so a stale
+     * error does not survive.
+     * @param resourceReq the bound command object
+     */
+    private void bindUrlVariablesFromParams(PluginResourceReq resourceReq) {
+        if (resourceReq == null) {
+            return
+        }
+        boolean filled = false
+        for (String name : ['service', 'name', 'path']) {
+            if (!resourceReq[name] && params[name] instanceof String) {
+                resourceReq[name] = (String) params[name]
+                filled = true
+            }
+        }
+        if (filled) {
+            resourceReq.clearErrors()
+            resourceReq.validate()
+        }
+    }
+
     def pluginIcon(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (resourceReq.hasErrors()) {
             request.errors = resourceReq.errors
             response.status = 400
@@ -117,6 +143,7 @@ class PluginController extends ControllerBase {
     }
 
     def pluginFile(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (!resourceReq.path) {
             resourceReq.errors.rejectValue('path', 'blank')
         }
@@ -138,6 +165,7 @@ class PluginController extends ControllerBase {
     }
 
     def pluginMessages(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (!resourceReq.path) {
             resourceReq.errors.rejectValue('path', 'blank')
         }

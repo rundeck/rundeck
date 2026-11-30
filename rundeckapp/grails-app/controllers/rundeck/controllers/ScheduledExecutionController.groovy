@@ -2701,6 +2701,24 @@ Authorization required: `delete` on project resource type `job`, and `delete` on
      * Internal-only: backs the adhoc Vue SPA's session/CSRF-authenticated ajax call, not a
      * documented public API surface. See RUN-4716.
      */
+    /**
+     * Fill {@code project} from {@code params} when the command object did not receive it.
+     * A command object can be bound from the servlet parameter map, which lacks URL mapping
+     * variables such as {@code $project}; {@code params} still holds them. Re-validates so a
+     * stale error does not survive.
+     * @param runAdhocRequest the bound command object
+     */
+    private void bindProjectFromParams(ApiRunAdhocRequest runAdhocRequest) {
+        if (runAdhocRequest == null || runAdhocRequest.project) {
+            return
+        }
+        if (params.project instanceof String) {
+            runAdhocRequest.project = (String) params.project
+            runAdhocRequest.clearErrors()
+            runAdhocRequest.validate()
+        }
+    }
+
     @Hidden
     @Post(uri='/project/{project}/run/command/inline', produces = MediaType.APPLICATION_JSON)
     @Operation(
@@ -2792,6 +2810,7 @@ Since: v56''',
         )
     )
     def runAdhocInline(@Parameter(hidden = true) ApiRunAdhocRequest apiRunAdhocRequest){
+        bindProjectFromParams(apiRunAdhocRequest)
         // Original implementation: use CSRF token validation for backward compatibility
         def results=[:]
         withForm{
@@ -2922,6 +2941,7 @@ Since: v56''',
             return
         }
         
+        bindProjectFromParams(apiRunAdhocRequest)
         def results=[:]
         apiRunAdhocRequest.script=null
         apiRunAdhocRequest.url=null
@@ -5620,6 +5640,7 @@ Since: v14''',
             return
         }
         runAdhocRequest.validate()
+        bindProjectFromParams(runAdhocRequest)
         if(runAdhocRequest.hasErrors()){
             return apiService.renderErrorFormat(
                     response,
