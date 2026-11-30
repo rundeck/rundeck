@@ -533,6 +533,61 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
         0 * service.apiService.generateUserToken(_, _, _, _, _, _)
     }
 
+    def "RUN-5283 authorized update keeps the stored token when the request supplies another"() {
+        given:
+        def mockUserAuth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> { "admin" }
+            getRoles() >> { ["admin", "user"] }
+        }
+        Webhook existing = new Webhook(
+                name: "editor-target",
+                project: "Test",
+                authToken: "preserved-token",
+                eventPlugin: "log-webhook-event",
+                uuid: "existing-uuid-swap",
+                pluginConfigurationJson: '{"jobId":"original"}'
+        )
+        existing.save()
+        service.rundeckAuthTokenManagerService = Mock(AuthTokenManager)
+        service.apiService = Mock(MockApiService)
+        service.userService = Mock(MockUserService) {
+            validateUserExists(_) >> { true }
+        }
+        service.pluginService = Mock(MockPluginService) {
+            validatePluginConfig(_, _, _) >> { return new ValidatedPlugin(report: new Validator.Report(), valid: true) }
+            getPlugin(_, _) >> { new TestWebhookEventPlugin() }
+            listPlugins(WebhookEventPlugin) >> { ["log-webhook-event": new TestWebhookEventPlugin()] }
+        }
+
+        when:
+        def result = service.saveHook(mockUserAuth, [
+                id         : existing.id,
+                uuid       : existing.uuid,
+                name       : "editor-target",
+                project    : "Test",
+                user       : "admin",
+                authToken  : "other-webhook-token",
+                eventPlugin: "log-webhook-event",
+                config     : [cfg1: "val1"]
+        ])
+        Webhook persisted = Webhook.findByUuid(existing.uuid)
+
+        then:
+        result.msg == "Saved webhook"
+        persisted.authToken == "preserved-token"
+        persisted.pluginConfigurationJson == '{"cfg1":"val1"}'
+        1 * service.rundeckAuthTokenManagerService.getTokenWithType("preserved-token", AuthTokenType.WEBHOOK) >> new TestAuthenticationToken(
+                token: "preserved-token",
+                authRoles: ["admin", "user"] as Set,
+                ownerName: "admin",
+                uuid: "token-uuid"
+        )
+        1 * service.apiService.checkTokenAuthorization(mockUserAuth, "admin", ["admin", "user"] as Set) >>
+                new ApiService.TokenRolesAuthCheck(authorized: true, roles: ["admin", "user"] as Set, user: "admin")
+        0 * service.rundeckAuthTokenManagerService.getTokenWithType("other-webhook-token", _)
+        0 * service.apiService.generateUserToken(_, _, _, _, _, _)
+    }
+
     def "RUN-5283 import of an existing webhook does not use the retained-token check"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {

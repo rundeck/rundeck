@@ -220,6 +220,7 @@ class WebhookService {
                 if(retainedTokenError) {
                     return retainedTokenError
                 }
+                validateNulls(hook, saveWebhookRequest)
             }
         } else {
             String checkUser = hookData.user ?: authContext.username
