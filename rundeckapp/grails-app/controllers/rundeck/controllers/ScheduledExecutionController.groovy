@@ -6058,6 +6058,8 @@ Since: v14''',
         description = '''Get the list of executions for a Job.
 
 Authorizations required: `read` or `view` for the Job, and `read` for the project resource type `execution`.
+
+Since API v57 each execution includes jobDeleted. Earlier versions omit that field.
 ''',
         tags = ['Jobs'],
         parameters = [
