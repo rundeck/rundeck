@@ -251,6 +251,8 @@ export default defineComponent({
   --sizes-pt-data-table-paginator-height: 56px;
   --sizes-pt-data-table-paginator-control: 42px;
   --sizes-pt-data-table-paginator-icon: 14px;
+  --sizes-pt-data-table-sort-icon: 14px;
+  --sizes-pt-data-table-sort-icon-offset: 1px;
   --sizes-pt-data-table-control-height: 38px;
   --sizes-pt-data-table-rpp-width: 64px;
   --radii-pt-data-table-control: 6px;
@@ -274,8 +276,17 @@ export default defineComponent({
     border-width: var(--sizes-none) var(--sizes-none) var(--sizes-px);
     border-color: var(--colors-gray-300-original);
     background: var(--colors-gray-50);
-    color: var(--colors-gray-800);
+    color: var(--colors-gray-800-original);
     font-weight: var(--fontWeights-bold);
+  }
+
+  /* Figma places the icon 1.5px below the label's top; nudge it onto the text's visual centre. */
+  :deep(.p-datatable-sort-icon) {
+    position: relative;
+    top: var(--sizes-pt-data-table-sort-icon-offset);
+    width: var(--sizes-pt-data-table-sort-icon);
+    height: var(--sizes-pt-data-table-sort-icon);
+    color: var(--colors-gray-800-original);
   }
 
   :deep(.p-datatable-tbody > tr > td) {
@@ -286,6 +297,8 @@ export default defineComponent({
     border-color: var(--colors-gray-300-original);
     background: var(--colors-white);
     color: var(--colors-gray-800);
+    /* Keep the table's own (Inter) font instead of the legacy global td font. */
+    font-family: inherit;
     font-weight: var(--fontWeights-regular);
     line-height: 21px;
     text-overflow: ellipsis;
