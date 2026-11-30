@@ -408,6 +408,174 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
 
         then:
         result.err ==~ /^Failed to update Auth Token roles: Unauthorized to update roles$/
+        0 * service.rundeckAuthTokenManagerService.getTokenWithType(_, _)
+    }
+
+    @Unroll
+    def "RUN-5283 update without roles is rejected: #label"() {
+        given:
+        def mockUserAuth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> { "editor" }
+            getRoles() >> { ["webhook", "user"] }
+        }
+        Webhook existing = new Webhook(
+                name: "editor-target",
+                project: "Test",
+                authToken: "preserved-token",
+                eventPlugin: "log-webhook-event",
+                uuid: uuid,
+                pluginConfigurationJson: '{"jobId":"original"}'
+        )
+        existing.save()
+        AuthenticationToken token = tokenFound ? new TestAuthenticationToken(
+                token: "preserved-token",
+                authRoles: ["admin", "user"] as Set,
+                ownerName: "admin",
+                uuid: "token-uuid"
+        ) : null
+        service.rundeckAuthTokenManagerService = Mock(AuthTokenManager)
+        service.apiService = Mock(MockApiService)
+        service.userService = Mock(MockUserService) {
+            validateUserExists(_) >> { true }
+        }
+        service.pluginService = Mock(MockPluginService) {
+            validatePluginConfig(_, _, _) >> { return new ValidatedPlugin(report: new Validator.Report(), valid: true) }
+            getPlugin(_, _) >> { new TestWebhookEventPlugin() }
+            listPlugins(WebhookEventPlugin) >> { ["log-webhook-event": new TestWebhookEventPlugin()] }
+        }
+        def payload = [
+                id         : existing.id,
+                uuid       : existing.uuid,
+                name       : "editor-target",
+                project    : "Test",
+                user       : "admin",
+                authToken  : "preserved-token",
+                eventPlugin: "log-webhook-event",
+                config     : [jobId: "retargeted"]
+        ]
+        if (rolesValue != null) {
+            payload.roles = rolesValue
+        }
+
+        when:
+        def result = service.saveHook(mockUserAuth, payload)
+        Webhook persisted = Webhook.findByUuid(existing.uuid)
+
+        then:
+        result.err == expectedErr
+        persisted.pluginConfigurationJson == '{"jobId":"original"}'
+        persisted.authToken == "preserved-token"
+        1 * service.rundeckAuthTokenManagerService.getTokenWithType("preserved-token", AuthTokenType.WEBHOOK) >> token
+        (tokenFound ? 1 : 0) * service.apiService.checkTokenAuthorization(mockUserAuth, "admin", ["admin", "user"] as Set) >>
+                new ApiService.TokenRolesAuthCheck(authorized: false, message: "Unauthorized: generate API token")
+        0 * service.rundeckAuthTokenManagerService.updateAuthRoles(_, _, _)
+        0 * service.apiService.generateUserToken(_, _, _, _, _, _)
+
+        where:
+        label                  | uuid                 | rolesValue | tokenFound | expectedErr
+        "roles omitted"        | "run-5283-omitted"   | null       | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
+        "roles blank"          | "run-5283-blank"     | ""         | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
+        "token record missing" | "run-5283-missing"   | null       | false      | "Failed to update Auth Token roles: Webhook auth token was not found"
+    }
+
+    def "RUN-5283 update without roles succeeds when caller can administer the current token"() {
+        given:
+        def mockUserAuth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> { "admin" }
+            getRoles() >> { ["admin", "user"] }
+        }
+        Webhook existing = new Webhook(
+                name: "editor-target",
+                project: "Test",
+                authToken: "preserved-token",
+                eventPlugin: "log-webhook-event",
+                uuid: "existing-uuid-ok",
+                pluginConfigurationJson: '{"jobId":"original"}'
+        )
+        existing.save()
+        service.rundeckAuthTokenManagerService = Mock(AuthTokenManager)
+        service.apiService = Mock(MockApiService)
+        service.userService = Mock(MockUserService) {
+            validateUserExists(_) >> { true }
+        }
+        service.pluginService = Mock(MockPluginService) {
+            validatePluginConfig(_, _, _) >> { return new ValidatedPlugin(report: new Validator.Report(), valid: true) }
+            getPlugin(_, _) >> { new TestWebhookEventPlugin() }
+            listPlugins(WebhookEventPlugin) >> { ["log-webhook-event": new TestWebhookEventPlugin()] }
+        }
+
+        when:
+        def result = service.saveHook(mockUserAuth, [
+                id         : existing.id,
+                uuid       : existing.uuid,
+                name       : "editor-target",
+                project    : "Test",
+                user       : "admin",
+                authToken  : "preserved-token",
+                eventPlugin: "log-webhook-event",
+                config     : [cfg1: "val1"]
+        ])
+        Webhook persisted = Webhook.findByUuid(existing.uuid)
+
+        then:
+        result.msg == "Saved webhook"
+        persisted.authToken == "preserved-token"
+        persisted.pluginConfigurationJson == '{"cfg1":"val1"}'
+        1 * service.rundeckAuthTokenManagerService.getTokenWithType("preserved-token", AuthTokenType.WEBHOOK) >> new TestAuthenticationToken(
+                token: "preserved-token",
+                authRoles: ["admin", "user"] as Set,
+                ownerName: "admin",
+                uuid: "token-uuid"
+        )
+        1 * service.apiService.checkTokenAuthorization(mockUserAuth, "admin", ["admin", "user"] as Set) >>
+                new ApiService.TokenRolesAuthCheck(authorized: true, roles: ["admin", "user"] as Set, user: "admin")
+        0 * service.rundeckAuthTokenManagerService.updateAuthRoles(_, _, _)
+        0 * service.apiService.generateUserToken(_, _, _, _, _, _)
+    }
+
+    def "RUN-5283 import of an existing webhook does not use the retained-token check"() {
+        given:
+        def mockUserAuth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> { "admin" }
+            getRoles() >> { ["admin", "user"] }
+        }
+        Webhook existing = new Webhook(
+                name: "editor-target",
+                project: "Test",
+                authToken: "preserved-token",
+                eventPlugin: "log-webhook-event",
+                uuid: "existing-uuid-import",
+                pluginConfigurationJson: '{"jobId":"original"}'
+        )
+        existing.save()
+        service.rundeckAuthTokenManagerService = Mock(AuthTokenManager)
+        service.apiService = Mock(MockApiService)
+        service.userService = Mock(MockUserService) {
+            validateUserExists(_) >> { true }
+        }
+        service.pluginService = Mock(MockPluginService) {
+            validatePluginConfig(_, _, _) >> { return new ValidatedPlugin(report: new Validator.Report(), valid: true) }
+            getPlugin(_, _) >> { new TestWebhookEventPlugin() }
+            listPlugins(WebhookEventPlugin) >> { ["log-webhook-event": new TestWebhookEventPlugin()] }
+        }
+
+        when:
+        def result = service.saveHook(mockUserAuth, [
+                id         : existing.id,
+                uuid       : existing.uuid,
+                name       : "editor-target",
+                project    : "Test",
+                user       : "admin",
+                authToken  : "preserved-token",
+                eventPlugin: "log-webhook-event",
+                importData : true,
+                config     : [cfg1: "val1"]
+        ])
+
+        then:
+        result.msg == "Saved webhook"
+        0 * service.rundeckAuthTokenManagerService.getTokenWithType(_, _)
+        0 * service.apiService.checkTokenAuthorization(_, _, _)
     }
 
     def "save new webhook fails due to gorm validation, token should get deleted"() {
@@ -975,6 +1143,7 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
 
     interface MockApiService {
         Map generateUserToken(UserAndRolesAuthContext ctx, long expiration, String user, Set<String> roles, boolean forceExpiration, AuthTokenType tokenType) throws Exception
+        ApiService.TokenRolesAuthCheck checkTokenAuthorization(UserAndRolesAuthContext ctx, String username, Set<String> roles)
     }
 
     interface MockStorageService {
