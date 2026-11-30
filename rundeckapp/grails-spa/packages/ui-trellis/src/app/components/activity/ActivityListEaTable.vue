@@ -69,6 +69,7 @@
       :current-page-report-template="currentPageReportTemplate"
       :rows-per-page-options="rowsPerPageOptions"
       :row-class="rowClass"
+      :frozen-value="pinnedReports.length > 0 ? pinnedReports : null"
       :lazy="true"
       :sort-field="sortField"
       :sort-order="sortOrder"
@@ -93,7 +94,15 @@
             </span>
           </template>
           <template #body="{ data }">
+            <i
+              v-if="isActive(data)"
+              :class="activeStatusIcon(data)"
+              :title="statusState(data)"
+              aria-hidden="true"
+              :data-testid="`activity-ea-status-${data.id}`"
+            ></i>
             <b
+              v-else
               class="exec-status icon"
               :title="statusState(data)"
               :data-execstate="statusState(data).toUpperCase()"
@@ -132,6 +141,7 @@
                 v-if="selectable"
                 type="checkbox"
                 :checked="isSelected(data)"
+                :disabled="isActive(data)"
                 :aria-label="
                   $t('activity.table.selectExecution', { id: data.id })
                 "
@@ -167,6 +177,24 @@
           </template>
           <template #body="{ data }">
             <div
+              v-if="isActive(data)"
+              class="activity-ea-table__date-content"
+              :data-testid="`activity-ea-date-started-${data.id}`"
+            >
+              <span class="activity-ea-table__truncate timeabs">
+                {{ startedDate(data) }}
+              </span>
+              <span
+                v-if="
+                  showRelativeDate && data.dateStarted && data.dateStarted.date
+                "
+                class="activity-ea-table__truncate activity-ea-table__date-relative timerel"
+              >
+                {{ relativeDate(data.dateStarted.date) }}
+              </span>
+            </div>
+            <div
+              v-else
               class="activity-ea-table__date-content"
               :title="completedTooltip(data)"
             >
@@ -255,7 +283,26 @@
             </div>
           </template>
           <template #body="{ data }">
-            <span :data-testid="`activity-ea-duration-${data.id}`">
+            <div
+              v-if="isActive(data)"
+              class="activity-ea-table__progress"
+              :data-testid="`activity-ea-progress-${data.id}`"
+            >
+              <ProgressBar
+                :value="runningPercentage(data)"
+                :mode="
+                  runningPercentage(data) === null
+                    ? 'indeterminate'
+                    : 'determinate'
+                "
+                :show-value="false"
+                class="activity-ea-table__progress-bar"
+              />
+              <span class="activity-ea-table__date-relative">
+                {{ activeStatusLabel(data) }}
+              </span>
+            </div>
+            <span v-else :data-testid="`activity-ea-duration-${data.id}`">
               {{ executionDuration(data) }}
             </span>
           </template>
@@ -378,6 +425,7 @@ import type { PropType } from "vue";
 import { defineComponent } from "vue";
 import moment from "moment";
 import Column from "primevue/column";
+import ProgressBar from "primevue/progressbar";
 import PtDataTable from "../../../library/components/primeVue/PtDataTable/PtDataTable.vue";
 import PtSelect from "../../../library/components/primeVue/PtSelect/PtSelect.vue";
 import PluginIcon from "../../../library/components/plugins/PluginIcon.vue";
@@ -403,6 +451,7 @@ export default defineComponent({
   components: {
     Column,
     PluginIcon,
+    ProgressBar,
     PtDataTable,
     PtSelect,
   },
@@ -418,6 +467,11 @@ export default defineComponent({
     loading: {
       type: Boolean,
       required: true,
+    },
+    /** Running, queued or scheduled executions pinned above the paged rows. */
+    pinnedReports: {
+      type: Array as PropType<ActivityExecution[]>,
+      default: () => [],
     },
     /** Built-in columns to render, in display order. */
     columns: {
@@ -587,6 +641,57 @@ export default defineComponent({
     },
   },
   methods: {
+    /** Whether the execution has not completed yet. */
+    isActive(execution: ActivityExecution): boolean {
+      return ["running", "queued", "scheduled"].includes(
+        String(execution.status),
+      );
+    },
+    /** Font Awesome icon for a running, queued or scheduled execution. */
+    activeStatusIcon(execution: ActivityExecution): string {
+      if (execution.status === "scheduled") {
+        return "fas fa-clock activity-ea-table__active-icon";
+      }
+      if (execution.status === "queued") {
+        return "fas fa-layer-group activity-ea-table__active-icon";
+      }
+      return "fas fa-circle-notch fa-spin activity-ea-table__active-icon activity-ea-table__active-icon--running";
+    },
+    /** Start date in the configured format. */
+    startedDate(execution: ActivityExecution): string {
+      return execution.dateStarted?.date
+        ? DateTimeFormatters.formatDate(
+            execution.dateStarted.date,
+            this.momentJobFormat,
+          )
+        : "";
+    },
+    /**
+     * Progress against the job's average duration, or null when unknown
+     * (ad hoc runs, queued or scheduled executions).
+     */
+    runningPercentage(execution: ActivityExecution): number | null {
+      const average = execution.job?.averageDuration;
+      const started = execution.dateStarted?.date;
+      if (execution.status !== "running" || !average || !started) {
+        return null;
+      }
+      const elapsed = moment().diff(moment(started));
+      return Math.min(Math.floor((elapsed / average) * 100), 100);
+    },
+    /** Short label under the progress bar. */
+    activeStatusLabel(execution: ActivityExecution): string {
+      if (execution.status === "queued") {
+        return this.$t("job.execution.queued");
+      }
+      if (execution.status === "scheduled") {
+        return this.$t("activity.table.scheduled");
+      }
+      const percentage = this.runningPercentage(execution);
+      return percentage === null
+        ? this.$t("activity.table.running")
+        : `${this.$t("activity.table.running")} · ${percentage}%`;
+    },
     /** Row classes for highlighting and the optional legacy markers. */
     rowClass(execution: ActivityExecution): Record<string, boolean> {
       const highlight =
@@ -896,6 +1001,25 @@ export default defineComponent({
   display: inline-block;
   transform: none;
   vertical-align: middle;
+}
+
+.activity-ea-table__progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sizes-activity-table-loading-gap);
+  min-width: var(--sizes-none);
+}
+
+.activity-ea-table__progress-bar {
+  height: var(--sizes-2);
+}
+
+.activity-ea-table__active-icon {
+  color: var(--colors-gray-600);
+}
+
+.activity-ea-table__active-icon--running {
+  color: var(--colors-blue-500);
 }
 
 :deep(.activity-ea-table__status) {

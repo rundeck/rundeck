@@ -205,6 +205,8 @@ const messages = {
   "activity.table.duration": "Duration",
   "activity.table.executor": "Executor",
   "activity.table.status": "Status",
+  "activity.table.running": "Running",
+  "activity.table.scheduled": "Scheduled",
   "activity.table.title": "Job / Command",
   "activity.table.options": "Options",
   "activity.table.loading": "Loading executions…",

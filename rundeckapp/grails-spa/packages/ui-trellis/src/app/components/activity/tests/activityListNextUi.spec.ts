@@ -202,4 +202,21 @@ describe("ActivityList next UI table", () => {
 
     expect(wrapper.find('[data-testid="error-message"]').exists()).toBe(false);
   });
+
+  it("pins running executions in the shared table instead of the legacy one", async () => {
+    mockQueryRunning.mockResolvedValue({
+      results: [{ ...cloneDeep(mockReports[0]), id: 501, status: "running" }],
+      paging: { max: 20, offset: 0, total: 1, count: 1 },
+    });
+    const wrapper = await mountActivityList("next");
+
+    expect(
+      wrapper
+        .findComponent(ActivityListEaTable)
+        .props("pinnedReports")
+        .map((report: { id: number }) => report.id),
+    ).toEqual([501]);
+    expect(wrapper.find(".running-executions").exists()).toBe(false);
+    expect(wrapper.find(".activity-list-table").exists()).toBe(false);
+  });
 });

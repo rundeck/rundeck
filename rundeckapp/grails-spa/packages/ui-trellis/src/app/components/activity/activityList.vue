@@ -228,7 +228,7 @@
         </div>
       </template>
     </modal>
-    <div class="card-content-full-width">
+    <div v-if="!nextUi" class="card-content-full-width">
       <table class="table table-hover table-condensed activity-list-table">
         <tbody
           v-if="running && running.executions && running.executions.length > 0"
@@ -556,8 +556,18 @@
       </table>
     </div>
 
+    <button
+      v-if="nextUi && sincecount > 0"
+      type="button"
+      class="activity-list__new-results"
+      data-testid="since-count-data"
+      @click="reload"
+    >
+      {{ $t("info.newexecutions.since.0", sincecount) }}
+    </button>
     <ActivityListEaTable
       v-if="nextUi"
+      :pinned-reports="runningExecutions"
       :reports="reports"
       :pagination="pagination"
       :loading="loading"
@@ -809,6 +819,10 @@ export default defineComponent({
   computed: {
     Status() {
       return Status;
+    },
+    /** Running, queued and scheduled executions pinned in the next UI table. */
+    runningExecutions(): Execution[] {
+      return (this.running && this.running.executions) || [];
     },
     /** Bulk selection exposed as numeric IDs for the next UI table. */
     eaSelectedIds(): number[] {
@@ -1368,6 +1382,19 @@ export default defineComponent({
   overflow-x: auto;
   max-width: 100%;
   white-space: nowrap;
+}
+
+.activity-list__new-results {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--sizes-2);
+  padding: var(--sizes-2);
+  border: var(--sizes-px) solid var(--colors-blue-500);
+  border-radius: var(--sizes-1);
+  background: var(--colors-white);
+  color: var(--colors-blue-500);
+  cursor: pointer;
+  text-align: center;
 }
 
 .loading-area {
