@@ -14,6 +14,7 @@
             <activity-list
               :event-bus="eventBus"
               :next-ui-columns="nextUiColumns"
+              :include-execution-summary="true"
             ></activity-list>
           </div>
         </div>
