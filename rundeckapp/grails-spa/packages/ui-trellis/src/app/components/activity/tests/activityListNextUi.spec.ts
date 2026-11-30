@@ -115,6 +115,15 @@ describe("ActivityList next UI table", () => {
     );
   });
 
+  it("does not request execution summaries unless the page asks", async () => {
+    await mountActivityList("next");
+
+    expect(mockQueryExecutions).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.not.objectContaining({ executionSummary: "true" }),
+    );
+  });
+
   it("requests the sorted page from the executions API", async () => {
     const wrapper = await mountActivityList("next");
 

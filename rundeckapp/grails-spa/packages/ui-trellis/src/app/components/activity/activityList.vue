@@ -741,6 +741,11 @@ export default defineComponent({
       type: String as PropType<string>,
       required: false,
     },
+    /** Requests each execution's workflow summary (used by the Commands page). */
+    includeExecutionSummary: {
+      type: Boolean,
+      default: false,
+    },
     /** Columns of the next UI history table; pages drop ones they do not show. */
     nextUiColumns: {
       type: Array as PropType<ActivityColumn[]>,
@@ -1277,6 +1282,11 @@ export default defineComponent({
 
       //exclude running executions from history list
       xquery["excludeRunning"] = "true";
+      if (this.includeExecutionSummary) {
+        // Job / Command text for jobless executions, as the old table showed;
+        // the API skips it by default and the cost is bounded by the page size.
+        xquery["executionSummary"] = "true";
+      }
 
       Object.assign(xquery, this.query);
       if (this.sort) {

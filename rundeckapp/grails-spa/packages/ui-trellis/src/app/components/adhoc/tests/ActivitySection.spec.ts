@@ -64,4 +64,16 @@ describe("ActivitySection", () => {
     expect(columns).not.toContain("args");
     expect(columns).toContain("title");
   });
+
+  it("asks for execution summaries so commands show their text", () => {
+    const wrapper = mount(ActivitySection, {
+      props: {
+        eventBus: mockEventBus,
+      },
+    });
+
+    expect(
+      wrapper.findComponent(ActivityList).props("includeExecutionSummary"),
+    ).toBe(true);
+  });
 });
