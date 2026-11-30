@@ -382,7 +382,14 @@ beans={
         pluginManagerService=ref('rundeckServerServiceProviderLoader')
     }
 
-    rundeckFramework(frameworkFactory:'createFramework'){
+    rundeckFramework(frameworkFactory:'createFramework'){ bean ->
+        /*
+         * rundeckFramework is a factory-method bean, so it cannot be exposed early to break a cycle, and
+         * frameworkService reaches it again through the execution services, runner and license beans. The cycle
+         * only resolves when frameworkService (a setter-injected singleton, exposable early) is entered first.
+         * Make that the case regardless of which bean the context happens to pre-instantiate first.
+         */
+        bean.dependsOn = ['frameworkService']
     }
 
     clusterInfoService(ClusterInfo) {
