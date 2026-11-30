@@ -592,4 +592,60 @@ describe("ActivityListEaTable", () => {
         .attributes("target"),
     ).toBe("_self");
   });
+
+  it("pins running executions above the paged rows", async () => {
+    const running = {
+      ...mockReports[0],
+      id: 77,
+      status: "running",
+      dateEnded: undefined,
+      dateStarted: {
+        unixtime: Date.now() - 1000,
+        date: new Date().toISOString(),
+      },
+      job: { ...mockReports[0].job, averageDuration: 0 },
+    };
+    const wrapper = await createWrapper({
+      props: {
+        columns: ["status", "id", "dateEnded", "duration"],
+        pinnedReports: [running],
+      },
+    });
+
+    expect(
+      wrapper.find('[data-testid="activity-ea-status-77"]').classes(),
+    ).toContain("fa-spin");
+    expect(
+      wrapper.find('[data-testid="activity-ea-date-started-77"]').exists(),
+    ).toBe(true);
+    expect(wrapper.find('[data-testid="activity-ea-progress-77"]').text()).toBe(
+      "Running",
+    );
+    expect(
+      wrapper
+        .find('[data-testid="activity-ea-select-77"]')
+        .attributes("disabled"),
+    ).toBeDefined();
+    expect(
+      wrapper.find('[data-testid="activity-ea-execution-42"]').exists(),
+    ).toBe(true);
+  });
+
+  it("shows the queued label for queued executions", async () => {
+    const wrapper = await createWrapper({
+      props: {
+        columns: ["status", "id", "dateEnded", "duration"],
+        pinnedReports: [
+          { ...mockReports[0], id: 78, status: "queued", dateEnded: undefined },
+        ],
+      },
+    });
+
+    expect(
+      wrapper.find('[data-testid="activity-ea-status-78"]').classes(),
+    ).toContain("fa-layer-group");
+    expect(wrapper.find('[data-testid="activity-ea-progress-78"]').text()).toBe(
+      "Queued",
+    );
+  });
 });
