@@ -412,7 +412,7 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
     }
 
     @Unroll
-    def "RUN-5283 update without roles is rejected: #label"() {
+    def "update without roles is rejected: #label"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {
             getUsername() >> { "editor" }
@@ -473,12 +473,12 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
 
         where:
         label                  | uuid                 | rolesValue | tokenFound | expectedErr
-        "roles omitted"        | "run-5283-omitted"   | null       | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
-        "roles blank"          | "run-5283-blank"     | ""         | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
-        "token record missing" | "run-5283-missing"   | null       | false      | "Failed to update Auth Token roles: Webhook auth token was not found"
+        "roles omitted"        | "retained-omitted"   | null       | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
+        "roles blank"          | "retained-blank"     | ""         | true       | "Failed to update Auth Token roles: Unauthorized: generate API token"
+        "token record missing" | "retained-missing"   | null       | false      | "Failed to update Auth Token roles: Webhook auth token was not found"
     }
 
-    def "RUN-5283 update without roles succeeds when caller can administer the current token"() {
+    def "update without roles succeeds when caller can administer the current token"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {
             getUsername() >> { "admin" }
@@ -533,7 +533,7 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
         0 * service.apiService.generateUserToken(_, _, _, _, _, _)
     }
 
-    def "RUN-5283 authorized update keeps the stored token when the request supplies another"() {
+    def "authorized update keeps the stored token when the request supplies another"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {
             getUsername() >> { "admin" }
@@ -588,7 +588,7 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
         0 * service.apiService.generateUserToken(_, _, _, _, _, _)
     }
 
-    def "RUN-5283 import of an existing webhook does not use the retained-token check"() {
+    def "import of an existing webhook does not use the retained-token check"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {
             getUsername() >> { "admin" }
