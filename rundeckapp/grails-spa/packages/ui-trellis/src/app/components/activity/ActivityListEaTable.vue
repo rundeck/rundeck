@@ -770,8 +770,9 @@ export default defineComponent({
       const highlight =
         this.highlightId !== null &&
         String(this.highlightId) === String(execution.id);
+      const selected = this.isSelected(execution);
       if (!this.legacyRowClasses) {
-        return { highlight };
+        return { highlight, "activity-ea-table__row--selected": selected };
       }
       return {
         link: true,
@@ -784,6 +785,7 @@ export default defineComponent({
         job: Boolean(execution.job),
         adhoc: !execution.job,
         highlight,
+        "activity-ea-table__row--selected": selected,
       };
     },
     /** Opens the middle-clicked row's execution in a new tab. */
@@ -1074,6 +1076,10 @@ export default defineComponent({
   display: inline-block;
   transform: none;
   vertical-align: middle;
+}
+
+:deep(.p-datatable-tbody > tr.activity-ea-table__row--selected > td) {
+  background: var(--colors-gray-150);
 }
 
 .activity-ea-table__progress {
