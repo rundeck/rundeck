@@ -1,5 +1,5 @@
 <template>
-  <div class="activity-ea-table">
+  <div class="activity-ea-table" @auxclick="onAuxClick">
     <div v-if="showToolbar" class="activity-ea-table__toolbar">
       <span
         class="activity-ea-table__count text-heading--md"
@@ -181,9 +181,16 @@
                 @click.stop
                 @change="toggleSelection(data)"
               />
-              <span :data-testid="`activity-ea-execution-${data.id}`">
+              <a
+                :href="data.permalink"
+                :target="executionLinkTarget"
+                rel="noopener noreferrer"
+                :data-testid="`activity-ea-execution-${data.id}`"
+                @click.stop
+                @click.middle.stop
+              >
                 #{{ data.id }}
-              </span>
+              </a>
             </div>
           </template>
         </Column>
@@ -588,6 +595,16 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Where the execution ID link opens: "_blank" (new tab) or "_self". */
+    executionLinkTarget: {
+      type: String as PropType<"_blank" | "_self">,
+      default: "_blank",
+    },
+    /** Opens the execution in a new tab when a row is middle-clicked. */
+    middleClickOpensTab: {
+      type: Boolean,
+      default: false,
+    },
     /** Job ID filter of the current query, used to flag referenced jobs. */
     jobIdFilter: {
       type: String,
@@ -821,6 +838,29 @@ export default defineComponent({
         highlight,
         "activity-ea-table__row--selected": selected,
       };
+    },
+    /** Opens the middle-clicked row's execution in a new tab. */
+    onAuxClick(event: MouseEvent) {
+      if (!this.middleClickOpensTab || event.button !== 1) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest("a")) {
+        return;
+      }
+      // Identify the row by its execution link, so pinned (running) rows and
+      // paged rows resolve the same way regardless of their position.
+      const testId = target
+        .closest("tr")
+        ?.querySelector("a[data-testid^='activity-ea-execution-']")
+        ?.getAttribute("data-testid");
+      const id = Number(testId?.slice("activity-ea-execution-".length));
+      const execution = [...this.pinnedReports, ...this.reports].find(
+        (candidate) => candidate.id === id,
+      );
+      if (execution?.permalink) {
+        window.open(execution.permalink, "_blank");
+      }
     },
     /** Relative completion time; calendar wording within the last week. */
     relativeDate(date: string): string {
