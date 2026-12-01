@@ -45,6 +45,7 @@ describe("ActivityListEaTable", () => {
 
   it("renders the default Ad Hoc Step table", async () => {
     const wrapper = await createWrapper();
+    const link = wrapper.find('[data-testid="activity-ea-execution-42"]');
 
     expect(
       wrapper.find('[data-testid="activity-ea-execution-count"]').text(),
@@ -67,9 +68,9 @@ describe("ActivityListEaTable", () => {
       "Duration",
       "Executor",
     ]);
-    expect(
-      wrapper.find('[data-testid="activity-ea-execution-42"]').text(),
-    ).toBe("#42");
+    expect(link.text()).toBe("#42");
+    expect(link.attributes("target")).toBe("_blank");
+    expect(link.attributes("rel")).toBe("noopener noreferrer");
     expect(wrapper.find('[data-testid="activity-ea-select-42"]').exists()).toBe(
       true,
     );
@@ -401,8 +402,13 @@ describe("ActivityListEaTable", () => {
       ]);
     });
 
-    it("emits the execution of a clicked row", async () => {
+    it("emits the execution of a clicked row, but not of a clicked link", async () => {
       const wrapper = await createWrapper();
+
+      await wrapper
+        .find('[data-testid="activity-ea-execution-42"]')
+        .trigger("click");
+      expect(wrapper.emitted("row-click")).toBeUndefined();
 
       await wrapper
         .findComponent(PtDataTable)
@@ -466,6 +472,21 @@ describe("ActivityListEaTable", () => {
           .some((column) => column.props("sortable")),
       ).toBe(false);
     });
+
+    it.each(["_blank", "_self"])(
+      "opens the execution link with target %s",
+      async (target) => {
+        const wrapper = await createWrapper({
+          props: { executionLinkTarget: target },
+        });
+
+        expect(
+          wrapper
+            .find('[data-testid="activity-ea-execution-42"]')
+            .attributes("target"),
+        ).toBe(target);
+      },
+    );
   });
 
   describe("Activity list behaviour", () => {
@@ -608,6 +629,37 @@ describe("ActivityListEaTable", () => {
         expect(
           wrapper.find('[data-testid="activity-ea-execution-42"]').exists(),
         ).toBe(true);
+      },
+    );
+
+    it.each([
+      { row: "a paged", id: 42, pinned: false },
+      { row: "a pinned running", id: 77, pinned: true },
+    ])(
+      "opens $row execution in a new tab on a middle-click",
+      async ({ id, pinned }) => {
+        const open = jest.spyOn(window, "open").mockImplementation(() => null);
+        const permalink = `/project/aaa/execution/show/${id}`;
+        const row = {
+          ...report,
+          id,
+          permalink,
+          status: pinned ? "running" : report.status,
+        };
+        const wrapper = await createWrapper({
+          props: {
+            middleClickOpensTab: true,
+            reports: pinned ? [report] : [row],
+            pinnedReports: pinned ? [row] : [],
+          },
+        });
+
+        await wrapper
+          .find(`[data-testid="activity-ea-execution-cell-${id}"]`)
+          .trigger("auxclick", { button: 1 });
+
+        expect(open).toHaveBeenCalledWith(permalink, "_blank");
+        open.mockRestore();
       },
     );
   });
