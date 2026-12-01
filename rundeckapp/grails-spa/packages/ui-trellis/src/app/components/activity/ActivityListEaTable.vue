@@ -1356,4 +1356,37 @@ export default defineComponent({
   font-size: var(--sizes-activity-table-loading-icon);
   line-height: var(--sizes-activity-table-loading-icon);
 }
+
+/* Dark theme: the legacy Activity table's scheme, via the theme variables. */
+[data-color-theme="dark"] .activity-ea-table {
+  .activity-ea-table__execution-content a {
+    color: var(--link-color);
+  }
+
+  .activity-ea-table__date-relative,
+  .activity-ea-table__no-results-description {
+    color: var(--text-secondary-color);
+  }
+
+  :deep(.p-datatable-tbody > tr.activity-ea-table__row--selected > td) {
+    background: var(--background-color-accent-lvl2);
+  }
+
+  .activity-ea-table__no-results-icon {
+    background: var(--background-color-lvl3);
+    color: var(--font-color);
+  }
+
+  .activity-ea-table__no-results-title,
+  .activity-ea-table__loading,
+  .activity-ea-table__loading-icon {
+    color: var(--font-color);
+  }
+
+  .activity-ea-table__clear-filters {
+    border-color: var(--font-color);
+    background: transparent;
+    color: var(--font-color);
+  }
+}
 </style>

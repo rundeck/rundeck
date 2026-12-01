@@ -364,4 +364,50 @@ export default defineComponent({
     border-radius: var(--radii-pt-data-table-control);
   }
 }
+
+/* Dark theme: the legacy Activity table's scheme, via the theme variables. */
+[data-color-theme="dark"] .pt-data-table {
+  :deep(.p-datatable-table-container) {
+    border-color: var(--table-line-color);
+  }
+
+  :deep(.p-datatable-thead > tr > th) {
+    border-color: var(--table-line-color);
+    background: var(--background-color);
+    color: var(--font-color);
+  }
+
+  :deep(.p-datatable-sort-icon) {
+    color: var(--font-color);
+  }
+
+  :deep(.p-datatable-tbody > tr > td),
+  :deep(.p-datatable-tbody > tr:hover > td) {
+    border-color: var(--table-line-color);
+    background: var(--background-color-lvl2);
+    color: var(--font-color);
+  }
+
+  :deep(.p-paginator),
+  :deep(.p-paginator-current),
+  :deep(.p-paginator-first),
+  :deep(.p-paginator-prev),
+  :deep(.p-paginator-page),
+  :deep(.p-paginator-next),
+  :deep(.p-paginator-last) {
+    background: transparent;
+    color: var(--font-color);
+  }
+
+  :deep(.p-paginator-page.p-paginator-page-selected) {
+    background: var(--background-color-accent-lvl2);
+    color: var(--font-color);
+  }
+
+  :deep(.p-paginator-rpp-dropdown) {
+    border-color: var(--border-color);
+    background: var(--input-bg-color);
+    color: var(--input-color);
+  }
+}
 </style>
