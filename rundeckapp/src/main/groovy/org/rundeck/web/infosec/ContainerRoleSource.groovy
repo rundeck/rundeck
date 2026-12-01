@@ -28,8 +28,19 @@ import java.util.regex.Pattern
  * Returns list of known roles that user is in via {@link HttpServletRequest#isUserInRole(java.lang.String)}
  */
 class ContainerRoleSource implements AuthorizationRoleSource {
+    /** Prefix of the authorities Spring Security 7 adds to describe the authentication factor used. */
+    static final String FACTOR_AUTHORITY_PREFIX = 'FACTOR_'
+
     String delimiter
     boolean enabled
+
+    /**
+     * @param authority the granted authority name
+     * @return true if it is a Spring Security factor authority such as {@code FACTOR_PASSWORD}, not a role
+     */
+    static boolean isFactorAuthority(String authority) {
+        authority != null && authority.startsWith(FACTOR_AUTHORITY_PREFIX)
+    }
 
     @Override
     Collection<String> getUserRoles(final String username, final HttpServletRequest request) {
@@ -38,6 +49,11 @@ class ContainerRoleSource implements AuthorizationRoleSource {
         def roles=new ArrayList<String>()
 
         authorities?.each {GrantedAuthority grantedAuthority ->
+            // Spring Security 7 adds FACTOR_* authorities (e.g. FACTOR_PASSWORD) to every login.
+            // They describe how the user authenticated, they are not roles, so never expose them as groups.
+            if (isFactorAuthority(grantedAuthority.authority)) {
+                return
+            }
             roles.addAll((grantedAuthority.authority).split(" *${Pattern.quote(delimiter)} *")
                     .collect{it.trim()} as List<String>)
         }
