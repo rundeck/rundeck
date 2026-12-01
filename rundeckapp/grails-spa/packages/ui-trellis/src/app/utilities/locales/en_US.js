@@ -1472,7 +1472,7 @@ const messages = {
   learnMore: "Learn more",
   plugins: "plugins",
   hideIncompleteNodes: "Hide incomplete nodes",
-  hideIncompleteNodesDescription: "Hide nodes where no step ran.",
+  hideIncompleteNodesDescription: "Hide nodes with steps that did not run.",
   "markdown.help.link.label": "Markdown syntax help",
   "job.tree.browse.group.label": "Browse job group: {0}",
   "repository.plugin.sourceLink.label": "Plugin source code",

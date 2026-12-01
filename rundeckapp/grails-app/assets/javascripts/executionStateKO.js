@@ -1033,8 +1033,8 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
      */
     self.hideSkippedSteps = ko.observable(false);
     /**
-     * When true, nodes where no step ran (all steps skipped, or the node is incomplete) are left out
-     * of the Nodes tab and the log output.
+     * When true, nodes with steps that did not run (all steps skipped, or the node is incomplete) are
+     * left out of the Nodes tab and the log output.
      */
     self.hideIncompleteNodes = ko.observable(false);
     /**

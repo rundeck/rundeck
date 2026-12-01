@@ -1352,7 +1352,7 @@ const messages = {
   workflowSteps: "\u00c9tapes du flux de traitement",
   hideIncompleteNodes: "Masquer les n\u0153uds incomplets",
   hideIncompleteNodesDescription:
-    "Masquer les n\u0153uds o\u00f9 aucune \u00e9tape n\u02bca \u00e9t\u00e9 ex\u00e9cut\u00e9e.",
+    "Masquer les n\u0153uds dont des \u00e9tapes n\u02bcont pas \u00e9t\u00e9 ex\u00e9cut\u00e9es.",
   "user.list.title": "Utilisateurs",
   "user.list.edit": "modifier",
   Configuration: "Configuration",

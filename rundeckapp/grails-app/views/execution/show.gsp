@@ -629,7 +629,7 @@ search
                                          id="hide-incomplete-nodes"
                                          data-testid="hide-incomplete-nodes"
                                          title="${g.message(code: 'execution.show.nodes.hideIncompleteNodes.description',
-                                                 default: 'Hide nodes where no step ran.')}"/>
+                                                 default: 'Hide nodes with steps that did not run.')}"/>
                                   <label for="hide-incomplete-nodes">
                                       <g:message code="execution.show.nodes.hideIncompleteNodes.label" default="Hide incomplete nodes"/>
                                   </label>
