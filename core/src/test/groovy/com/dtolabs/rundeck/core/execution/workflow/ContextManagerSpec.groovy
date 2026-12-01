@@ -17,6 +17,7 @@
 package com.dtolabs.rundeck.core.execution.workflow
 
 import com.dtolabs.rundeck.core.common.INodeEntry
+import com.dtolabs.rundeck.core.execution.ExecutionContext
 import com.dtolabs.rundeck.core.execution.StepExecutionItem
 import com.dtolabs.rundeck.core.execution.workflow.steps.StepExecutionResult
 import spock.lang.Specification
@@ -45,6 +46,29 @@ class ContextManagerSpec extends Specification {
             cm.finishWorkflowItem(1, Mock(StepExecutionItem), Mock(StepExecutionResult))
         then:
             cm.getContext() == null
+    }
+
+    /**
+     * A skip is a single notification with no matching finish call, so the context manager must not push any
+     * context for it. A push would never be popped and would corrupt the step context of every later step.
+     */
+    def "skipped steps leave the step context unchanged"() {
+        given:
+            def cm = new ContextManager()
+            cm.beginWorkflowExecution(Mock(StepExecutionContext), Mock(WorkflowExecutionItem))
+
+        when:
+            cm.skipWorkflowItem(1, Mock(StepExecutionItem))
+            cm.skipExecuteNodeStep(Mock(ExecutionContext), Mock(StepExecutionItem), Mock(INodeEntry))
+
+        then:
+            cm.getContext() == null
+
+        when:
+            cm.beginWorkflowItem(2, Mock(StepExecutionItem))
+
+        then: "the next step reports under its own number"
+            cm.getContext() == [step: '2', stepctx: '2']
     }
 
     def "finish eh should reset stepctx"() {
