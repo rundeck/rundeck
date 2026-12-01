@@ -4707,6 +4707,7 @@ by:
             } catch (UploadTooLargeException ignored) {
                 return renderAclUploadTooLarge(respFormat)
             } catch (Throwable e) {
+                log.error("Failed to read system ACL request body", e)
                 error = ClientErrorMessages.publicMessage(e)
             }
         }else{

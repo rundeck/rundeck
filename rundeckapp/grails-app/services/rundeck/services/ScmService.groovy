@@ -787,6 +787,7 @@ class ScmService {
                 loaded?.close()
             }
         }catch (ScmPluginInvalidInput e) {
+            log.error("Failed to clean SCM ${integration} plugin for project ${project}", e)
             return [valid: false, message: ClientErrorMessages.publicMessage(e)]
         }
     }
