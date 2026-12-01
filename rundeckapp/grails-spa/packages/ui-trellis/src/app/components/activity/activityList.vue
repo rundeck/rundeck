@@ -1427,11 +1427,6 @@ export default defineComponent({
   text-align: center;
 }
 
-/* The divider under the paginator belongs to the Ad Hoc Step design only. */
-.activity-list .p-datatable-paginator-bottom {
-  border-bottom-width: 0;
-}
-
 .loading-area {
   padding: 50px;
   background: var(--background-color-accent-lvl2);
