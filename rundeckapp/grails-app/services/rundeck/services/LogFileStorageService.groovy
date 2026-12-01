@@ -2357,10 +2357,14 @@ class LogFileStorageService
     }
 
     /**
-     * Remove log storage file
-     * @param execution
-     * @param file type
-     * @return Map containing success: true/false, and error: String indicating the error if there was one
+     * Remove a remote log file. Removal is best-effort: if the plugin does not delete remote
+     * files, or the remote store cannot be reached, this returns {@code started: false} and does
+     * not throw. Callers still delete the local execution record.
+     *
+     * @param e execution whose remote log should be removed
+     * @param filetype file type
+     * @param delay unused, retained for existing callers
+     * @return map with {@code started} true when the remote delete was submitted, and {@code error} when it was not
      */
    Map removeRemoteLogFile(Execution e, String filetype, int delay=0) {
         def plugin = getConfiguredPluginForExecution(e, frameworkService.getFrameworkPropertyResolverFactory(e.project))
@@ -2369,9 +2373,19 @@ class LogFileStorageService
            return [started: false, error: "Not plugin enabled"]
        }
 
-        def remote = plugin.isAvailable(filetype)
+        if (plugin instanceof ExecutionFileStorageOptions && !((ExecutionFileStorageOptions) plugin).getDeleteSupported()) {
+            return [started: false, error: "Remote file deletion is not enabled"]
+        }
+
         def started=false
         def errorMessage=null
+        boolean remote
+        try {
+            remote = plugin.isAvailable(filetype)
+        } catch (Exception ex) {
+            log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
+            return [started: false, error: "Failed to remove remote log file: ${ex.message}"]
+        }
 
         if(remote){
             try{
@@ -2382,8 +2396,8 @@ class LogFileStorageService
                 started = true
 
             }catch(Exception ex){
-                errorMessage = "Failed retrieve log file: ${ex.message}"
-                log.warn("removing the remote log file failed: ${ex.message}")
+                errorMessage = "Failed to remove remote log file: ${ex.message}"
+                log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
             }
         }else{
             errorMessage = "Remote file is not available"

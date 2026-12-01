@@ -256,6 +256,12 @@ class LogFileStorageServiceTests extends Specification implements DataTest, Serv
     public static class testOptionsStoragePlugin extends testStoragePlugin implements ExecutionFileStorageOptions{
         boolean retrieveSupported
         boolean storeSupported
+        boolean deleteFilesEnabled = true
+
+        @Override
+        boolean getDeleteSupported() {
+            return deleteFilesEnabled
+        }
     }
     public static class testMultiStoragePlugin extends testStoragePlugin implements ExecutionMultiFileStorage{
         Map<String,Boolean> storeMultipleResponseSet=[:]
@@ -1412,6 +1418,43 @@ class LogFileStorageServiceTests extends Specification implements DataTest, Serv
         expect:
         // asserts validate test
         1 == 1
+    }
+
+    void testRemoveWhenRemoteAvailabilityFails(){
+        grailsApplication.config.clear()
+        grailsApplication.config.rundeck.execution.logs.fileStoragePlugin = "test1"
+
+        def test = new testStoragePluginWithDelete()
+        test.available = true
+        test.availableException = true
+        assertTrue(testLogFile1.exists())
+
+        when:
+        Map remove = performDeleteStorage(test, "rdlog", createExecution(), testLogFile1, [:])
+
+        then:
+        !remove.started
+        remove.error == "Failed to remove remote log file: testStoragePlugin.available"
+        testLogFile1.exists()
+    }
+
+    void testRemoveSkipsRemoteWhenDeleteNotSupported(){
+        grailsApplication.config.clear()
+        grailsApplication.config.rundeck.execution.logs.fileStoragePlugin = "test1"
+
+        def test = new testOptionsStoragePlugin()
+        test.deleteFilesEnabled = false
+        test.available = true
+        test.availableException = true
+
+        when:
+        Map remove = performDeleteStorage(test, "rdlog", createExecution(), testLogFile1, [:])
+
+        then:
+        !remove.started
+        remove.error == "Remote file deletion is not enabled"
+        test.availableFiletype == null
+        testLogFile1.exists()
     }
 
 }
