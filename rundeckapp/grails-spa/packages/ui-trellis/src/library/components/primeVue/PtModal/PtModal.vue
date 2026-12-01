@@ -133,26 +133,20 @@ export default defineComponent({
     padding: 0 var(--sizes-8) var(--sizes-8);
   }
 }
-</style>
 
-<style scoped lang="scss">
-// PrimeVue's own dark preset is gated behind a ".dark" class the app never
-// sets (we use the "data-color-theme" attribute instead), so the Dialog
-// chrome needs its own explicit dark-mode colors here. :global() because the
-// Dialog is teleported out of this component's subtree.
-:global(*[data-color-theme="dark"] .p-dialog.pt-modal),
-:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-header),
-:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-footer) {
-  background: var(--background-color-lvl2);
+// Dark theme: the light colours above, swapped. The dialog is teleported to
+// <body>, so the theme attribute on <html> is matched globally.
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal) {
+  border-color: var(--grey-400);
+  background: var(--grey-700);
 }
 
 :global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-title),
 :global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-close-button) {
-  color: var(--font-color);
+  color: var(--white, #fff);
 }
 
 :global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-content) {
-  background: var(--background-color-lvl2);
-  color: var(--text-secondary-color);
+  color: var(--grey-200);
 }
 </style>
