@@ -710,12 +710,12 @@ class StateMappingSpec extends Specification {
     }
 
     /**
-     * RUN-4757 (6.3.0) added total, SUCCEEDED and NOT_STARTED to the summary of NOT_STARTED and
-     * PARTIAL_NOT_STARTED nodes so the client could infer skipped steps. A real SKIPPED state replaces that,
-     * so the fields were removed on purpose; this guards against them coming back by accident.
+     * The summary of a NOT_STARTED or PARTIAL_NOT_STARTED node no longer carries total, SUCCEEDED and
+     * NOT_STARTED. The client used them to infer skipped steps; a real SKIPPED state replaces that, so they
+     * were removed on purpose and this guards against them coming back by accident.
      */
     @spock.lang.Unroll
-    def "summarizeForNode no longer exposes the RUN-4757 skip counts on a #expectedState node"() {
+    def "summarizeForNode no longer exposes total, SUCCEEDED and NOT_STARTED on a #expectedState node"() {
         given:
             def sut = new StateMapping()
             def steps = states.withIndex().collect { st, i ->
