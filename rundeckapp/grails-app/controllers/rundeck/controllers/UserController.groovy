@@ -372,33 +372,55 @@ Since: v21''',
     protected def apiUserData_docs(){}
 
     /**
-     * Public profile validation text. Leaves out the domain class and the rejected value.
+     * Message codes whose translations do not include the rejected value or the domain class.
+     */
+    private static final Set<String> SAFE_PROFILE_MESSAGE_CODES = [
+            'rundeck.User.email.email.invalid',
+            'rundeck.User.firstName.maxSize.exceeded',
+            'rundeck.User.firstName.maxSize.error',
+            'rundeck.User.lastName.maxSize.exceeded',
+            'rundeck.User.lastName.maxSize.error',
+            'user.firstName.maxSize.exceeded',
+            'user.firstName.maxSize.error',
+            'user.lastName.maxSize.exceeded',
+            'user.lastName.maxSize.error',
+            'rdUserCommandObject.firstName.maxSize.exceeded',
+            'rdUserCommandObject.firstName.maxSize.error',
+            'rundeck.commandObjects.RdUserCommandObject.firstName.maxSize.exceeded',
+            'rundeck.commandObjects.RdUserCommandObject.firstName.maxSize.error',
+            'rdUserCommandObject.lastName.maxSize.exceeded',
+            'rdUserCommandObject.lastName.maxSize.error',
+            'rundeck.commandObjects.RdUserCommandObject.lastName.maxSize.exceeded',
+            'rundeck.commandObjects.RdUserCommandObject.lastName.maxSize.error',
+    ] as Set<String>
+
+    /**
+     * Public profile validation text. Resolves only allowlisted codes so the response
+     * stays localized without the domain class or the rejected value.
      * @param errors validation errors from the profile save
      * @return a client-safe message
      */
-    private static String profileValidationMessage(def errors) {
-        List<String> fields = errors?.fieldErrors?.collect { it.field }?.unique()?.findAll { it }
-        if (!fields) {
-            return ClientErrorMessages.VALIDATION_FAILED
+    private String profileValidationMessage(def errors) {
+        List<String> messages = []
+        errors?.fieldErrors?.each { fieldError ->
+            String text = profileFieldMessage(fieldError)
+            if (text && !messages.contains(text)) {
+                messages.add(text)
+            }
         }
-        return fields.collect { profileFieldMessage(it as String) }.join(';')
+        return messages ? messages.join(';') : ClientErrorMessages.VALIDATION_FAILED
     }
 
     /**
-     * @param field profile property that failed validation
-     * @return a client-safe message for that field
+     * @param fieldError profile field error
+     * @return the localized allowlisted message, or a generic validation message
      */
-    private static String profileFieldMessage(String field) {
-        switch (field) {
-            case 'firstName':
-                return 'First name must be 255 characters or fewer.'
-            case 'lastName':
-                return 'Last name must be 255 characters or fewer.'
-            case 'email':
-                return 'Email is invalid.'
-            default:
-                return ClientErrorMessages.VALIDATION_FAILED
+    private String profileFieldMessage(def fieldError) {
+        String code = fieldError?.codes?.find { SAFE_PROFILE_MESSAGE_CODES.contains(it) }
+        if (!code) {
+            return ClientErrorMessages.VALIDATION_FAILED
         }
+        return message(code: code, default: ClientErrorMessages.VALIDATION_FAILED)?.toString()
     }
 
     @Get(uris=['/user/info/{username}'])
