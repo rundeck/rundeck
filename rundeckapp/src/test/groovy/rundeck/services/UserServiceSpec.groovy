@@ -25,6 +25,7 @@ import com.dtolabs.rundeck.server.plugins.RundeckPluginRegistry
 import grails.testing.gorm.DataTest
 import grails.testing.services.ServiceUnitTest
 import org.rundeck.app.data.model.v1.user.LoginStatus
+import org.rundeck.app.data.model.v1.user.dto.SaveUserResponse
 import org.rundeck.app.data.providers.GormUserDataProvider
 import rundeck.CommandExec
 import rundeck.Execution
@@ -69,6 +70,29 @@ class UserServiceSpec extends Specification implements ServiceUnitTest<UserServi
         user.firstName == "The"
         user.lastName == "User"
         user.email == "the@user.com"
+    }
+
+    def "updateUserProfile returns the save result"() {
+        given:
+        String login = "saveduser"
+        service.findOrCreateUser(login)
+
+        when:
+        SaveUserResponse saved = service.updateUserProfile(login, "User", "The", "the@user.com")
+
+        then:
+        saved.isSaved
+        saved.user.firstName == "The"
+        saved.user.lastName == "User"
+        saved.user.email == "the@user.com"
+        !saved.errors?.hasErrors()
+
+        when:
+        SaveUserResponse rejected = service.updateUserProfile(login, "User", "x" * 256, "the@user.com")
+
+        then:
+        !rejected.isSaved
+        rejected.errors?.getFieldError("firstName")
     }
 
     @Unroll

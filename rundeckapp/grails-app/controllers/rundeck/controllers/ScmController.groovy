@@ -2065,6 +2065,7 @@ Export plugin values for `$synchState`:
         try {
             loadJobStatus(isExport, scheduledExecution, jobStatJobReq, scmJobStatus)
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${jobStatJobReq.integration} status for job ${jobStatJobReq.id}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.job.status",
                     args: [jobStatJobReq.integration, jobStatJobReq.id, ClientErrorMessages.publicMessage(e)]
@@ -2245,6 +2246,7 @@ For `import` only, `incomingCommit` will indicate the to-be-imported change.
             }
             scmJobDiff.diffContent = CDataString.from(diffResult?.content)
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${jobDiffJobReq.integration} diff for job ${jobDiffJobReq.id}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.job.status",
                     args: [jobDiffJobReq.integration, jobDiffJobReq.id, ClientErrorMessages.publicMessage(e)]

@@ -3797,6 +3797,7 @@ if executed in cluster mode.
                         results.putAll(pluginData)
                     }
                 } catch (ScmPluginException e) {
+                    log.error("Failed to update SCM export status for project ${params.project}", e)
                     results.warning = "Failed to update SCM Export status: ${ClientErrorMessages.publicMessage(e)}"
                 }
             }
@@ -3825,6 +3826,7 @@ if executed in cluster mode.
                         }
                     }
                 } catch (ScmPluginException e) {
+                    log.error("Failed to update SCM import status for project ${params.project}", e)
                     results.warning = "Failed to update SCM Import status: ${ClientErrorMessages.publicMessage(e)}"
                 }
             }
