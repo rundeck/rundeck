@@ -121,7 +121,7 @@ search
             <div class="col-xs-12">
                 <div class="card" id="activity_section">
                     <div class="card-content">
-                        <activity-list :event-bus="EventBus"></activity-list>
+                        <activity-list :event-bus="EventBus" :is-activity-page="true"></activity-list>
                     </div>
                 </div>
             </div>
