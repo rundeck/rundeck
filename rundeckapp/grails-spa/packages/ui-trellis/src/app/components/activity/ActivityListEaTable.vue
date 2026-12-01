@@ -1132,6 +1132,12 @@ export default defineComponent({
   background: var(--colors-gray-150);
 }
 
+/* Separate the pinned running executions from the finished ones. */
+.activity-ea-table
+  :deep(.p-datatable .p-datatable-frozen-tbody > tr:last-child > td) {
+  border-bottom: var(--sizes-px) solid var(--colors-gray-300-original);
+}
+
 /* Figma: 24px icon slot, 18px glyph (the asset insets it by 3px). */
 .activity-ea-table__node-icon {
   display: inline-flex;
@@ -1359,6 +1365,10 @@ export default defineComponent({
 
 /* Dark theme: the legacy Activity table's scheme, via the theme variables. */
 [data-color-theme="dark"] .activity-ea-table {
+  :deep(.p-datatable .p-datatable-frozen-tbody > tr:last-child > td) {
+    border-bottom-color: var(--table-line-color);
+  }
+
   .activity-ea-table__execution-content a {
     color: var(--link-color);
   }
