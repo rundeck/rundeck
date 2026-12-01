@@ -18,6 +18,7 @@ package rundeck.controllers
 
 import com.dtolabs.rundeck.app.api.ApiVersions
 import com.dtolabs.rundeck.core.authorization.AuthContext
+import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.config.Features
 import grails.converters.JSON
@@ -370,6 +371,58 @@ Since: v21''',
     )
     protected def apiUserData_docs(){}
 
+    /**
+     * Message codes whose translations do not include the rejected value or the domain class.
+     */
+    private static final Set<String> SAFE_PROFILE_MESSAGE_CODES = [
+            'rundeck.User.email.email.invalid',
+            'rundeck.User.firstName.maxSize.exceeded',
+            'rundeck.User.firstName.maxSize.error',
+            'rundeck.User.lastName.maxSize.exceeded',
+            'rundeck.User.lastName.maxSize.error',
+            'user.firstName.maxSize.exceeded',
+            'user.firstName.maxSize.error',
+            'user.lastName.maxSize.exceeded',
+            'user.lastName.maxSize.error',
+            'rdUserCommandObject.firstName.maxSize.exceeded',
+            'rdUserCommandObject.firstName.maxSize.error',
+            'rundeck.commandObjects.RdUserCommandObject.firstName.maxSize.exceeded',
+            'rundeck.commandObjects.RdUserCommandObject.firstName.maxSize.error',
+            'rdUserCommandObject.lastName.maxSize.exceeded',
+            'rdUserCommandObject.lastName.maxSize.error',
+            'rundeck.commandObjects.RdUserCommandObject.lastName.maxSize.exceeded',
+            'rundeck.commandObjects.RdUserCommandObject.lastName.maxSize.error',
+    ] as Set<String>
+
+    /**
+     * Public profile validation text. Resolves only allowlisted codes so the response
+     * stays localized without the domain class or the rejected value.
+     * @param errors validation errors from the profile save
+     * @return a client-safe message
+     */
+    private String profileValidationMessage(def errors) {
+        List<String> messages = []
+        errors?.fieldErrors?.each { fieldError ->
+            String text = profileFieldMessage(fieldError)
+            if (text && !messages.contains(text)) {
+                messages.add(text)
+            }
+        }
+        return messages ? messages.join(';') : ClientErrorMessages.VALIDATION_FAILED
+    }
+
+    /**
+     * @param fieldError profile field error
+     * @return the localized allowlisted message, or a generic validation message
+     */
+    private String profileFieldMessage(def fieldError) {
+        String code = fieldError?.codes?.find { SAFE_PROFILE_MESSAGE_CODES.contains(it) }
+        if (!code) {
+            return ClientErrorMessages.VALIDATION_FAILED
+        }
+        return message(code: code, default: ClientErrorMessages.VALIDATION_FAILED)?.toString()
+    }
+
     @Get(uris=['/user/info/{username}'])
     @Operation(
         method='GET',
@@ -444,10 +497,9 @@ Since: v21''',
             String email = (config.containsKey("email")) ? config.email : u.email
             def updateResponse = userDataProvider.updateUserProfile(username, lastName, firstName, email)
             if(!updateResponse.isSaved){
-                def errorMsg= updateResponse.errors.allErrors.collect { g.message(error:it) }.join(";")
                 return apiService.renderErrorFormat(response,[
                         status: HttpServletResponse.SC_BAD_REQUEST,
-                        message:errorMsg,
+                        message: profileValidationMessage(updateResponse.errors),
                         format:respFormat
                 ])
             }
@@ -894,8 +946,8 @@ For APIv53+, the results will also include:
             )
             result = [result: true, apitoken: token.clearToken, tokenid: token.uuid]
         } catch (Exception e) {
-            e.printStackTrace()
-            result = [result: false, error: e.getCause()?.message ?: e.message]
+            log.error("Failed to generate user token", e)
+            result = [result: false, error: ClientErrorMessages.publicMessage(e.getCause() ?: e)]
         }
         return renderTokenGenerateResult(result, params.login)
     }
@@ -933,7 +985,8 @@ For APIv53+, the results will also include:
             }
             renderTokenGenerateResult([result: true, apitoken: token.token, tokenid: token.uuid], authContext.username)
         } catch (Exception e) {
-            renderTokenGenerateResult([result: false, error: e.message], authContext.username)
+            log.error("Failed to render user token", e)
+            renderTokenGenerateResult([result: false, error: ClientErrorMessages.publicMessage(e)], authContext.username)
         }
     }
 

@@ -17,6 +17,7 @@
 package rundeck.controllers
 
 import com.dtolabs.rundeck.app.api.ApiVersions
+import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import com.dtolabs.rundeck.app.api.CDataString
 import com.dtolabs.rundeck.app.api.scm.*
 import com.dtolabs.rundeck.app.support.ScheduledExecutionQuery
@@ -1026,9 +1027,10 @@ Since: v15''',
                 scmProjectStatus.actions = actions?.collect { it.id }
             }
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${apiProjStatusIntRequest.integration} status for project ${apiProjStatusIntRequest.project}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.status",
-                    args: [apiProjStatusIntRequest.integration, apiProjStatusIntRequest.project, e.message]
+                    args: [apiProjStatusIntRequest.integration, apiProjStatusIntRequest.project, ClientErrorMessages.publicMessage(e)]
             )
             return respond(
                     new ScmActionResult(success: false, message: message),
@@ -2064,9 +2066,10 @@ Export plugin values for `$synchState`:
         try {
             loadJobStatus(isExport, scheduledExecution, jobStatJobReq, scmJobStatus)
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${jobStatJobReq.integration} status for job ${jobStatJobReq.id}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.job.status",
-                    args: [jobStatJobReq.integration, jobStatJobReq.id, e.message]
+                    args: [jobStatJobReq.integration, jobStatJobReq.id, ClientErrorMessages.publicMessage(e)]
             )
             return respond(
                     new ScmActionResult(success: false, message: message),
@@ -2244,9 +2247,10 @@ For `import` only, `incomingCommit` will indicate the to-be-imported change.
             }
             scmJobDiff.diffContent = CDataString.from(diffResult?.content)
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${jobDiffJobReq.integration} diff for job ${jobDiffJobReq.id}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.job.status",
-                    args: [jobDiffJobReq.integration, jobDiffJobReq.id, e.message]
+                    args: [jobDiffJobReq.integration, jobDiffJobReq.id, ClientErrorMessages.publicMessage(e)]
             )
             return respond(
                     new ScmActionResult(success: false, message: message),
