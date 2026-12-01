@@ -1350,6 +1350,9 @@ const messages = {
   sysConfigMenuHeader: "Syst\u00e8me",
   nodeSteps: "N\u0153ud \u00e9tapes",
   workflowSteps: "\u00c9tapes du flux de traitement",
+  hideIncompleteNodes: "Masquer les n\u0153uds incomplets",
+  hideIncompleteNodesDescription:
+    "Masquer les n\u0153uds o\u00f9 aucune \u00e9tape n\u02bca \u00e9t\u00e9 ex\u00e9cut\u00e9e.",
   "user.list.title": "Utilisateurs",
   "user.list.edit": "modifier",
   Configuration: "Configuration",

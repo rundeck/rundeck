@@ -625,6 +625,17 @@ search
                           <div data-bind="visible: activeTab()==='nodes'" class="pull-right" style="margin-left: 10px;">
                               <div class="checkbox-inline">
                                   <input type="checkbox"
+                                         data-bind="checked: hideIncompleteNodes, enable: hideIncompleteNodesApplies"
+                                         id="hide-incomplete-nodes"
+                                         data-testid="hide-incomplete-nodes"
+                                         title="${g.message(code: 'execution.show.nodes.hideIncompleteNodes.description',
+                                                 default: 'Hide nodes where no step ran.')}"/>
+                                  <label for="hide-incomplete-nodes">
+                                      <g:message code="execution.show.nodes.hideIncompleteNodes.label" default="Hide incomplete nodes"/>
+                                  </label>
+                              </div>
+                              <div class="checkbox-inline">
+                                  <input type="checkbox"
                                          data-bind="checked: hideSkippedSteps"
                                          id="hide-skipped-steps"
                                          data-testid="hide-skipped-steps"

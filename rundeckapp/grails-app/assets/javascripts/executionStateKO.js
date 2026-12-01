@@ -740,6 +740,18 @@ function RDNode(name, steps,flow){
             return step.executionState() !== 'SKIPPED';
         });
     });
+    /**
+     * True when every step of this node was skipped. Set from the loaded steps and from the server summary.
+     */
+    self.allStepsSkipped=ko.observable(false);
+    /**
+     * True when no step ran on this node: every step was skipped, or the node is still incomplete
+     * (NOT_STARTED or PARTIAL_NOT_STARTED). Used by the hide-incomplete-nodes toggle.
+     */
+    self.noStepRan=ko.pureComputed(function(){
+        var state = self.summaryState();
+        return self.allStepsSkipped() || state === 'NOT_STARTED' || state === 'PARTIAL_NOT_STARTED';
+    });
     self.expanded=ko.observable(false);
     var mapping = {
         'steps': {
@@ -881,6 +893,7 @@ function RDNode(name, steps,flow){
             }
         });
         self.currentStep(currentStep);
+        self.allStepsSkipped(summarydata.total > 0 && summarydata.SKIPPED === summarydata.total);
 
         //based on step states set the summary for this node
         if (summarydata.total > 0) {
@@ -939,6 +952,8 @@ function RDNode(name, steps,flow){
         self.lastUpdated(nodesummary.lastUpdated);
         self._serverSummary=nodesummary;
         self.summaryState(nodesummary.summaryState);
+        self.allStepsSkipped(nodesummary.summaryState === 'SUCCEEDED' && nodesummary.SKIPPED > 0
+            && nodesummary.SKIPPED >= nodesummary.total);
         self.summary(self.summaryDescriptionForState(nodesummary));
 
         self.durationMs(nodesummary.duration);
@@ -1017,6 +1032,18 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
      * When true, steps in the SKIPPED state are left out of the step rows shown for each node.
      */
     self.hideSkippedSteps = ko.observable(false);
+    /**
+     * When true, nodes where no step ran (all steps skipped, or the node is incomplete) are left out
+     * of the Nodes tab and the log output.
+     */
+    self.hideIncompleteNodes = ko.observable(false);
+    /**
+     * Skipped steps can only be told apart from steps that were never reached once the
+     * execution has finished successfully, so the toggle has no effect on any other execution.
+     */
+    self.hideIncompleteNodesApplies = ko.pureComputed(function () {
+        return !!self.completed() && self.executionState() === 'SUCCEEDED';
+    });
     self.activeView = ko.observable("nodes");
     /**
      * synonym with activeView, to maintain compatibility
@@ -1060,6 +1087,35 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
     self.activeNodes=ko.pureComputed(function(){
         return ko.utils.arrayFilter(self.nodes(), function (n) {
             return n.summaryState() !== 'NONE';
+        });
+    });
+    /**
+     * Names of nodes where no step ran.
+     */
+    self.incompleteNodeNames=ko.pureComputed(function(){
+        var names=[];
+        ko.utils.arrayForEach(self.nodes(), function (n) {
+            if (n.noStepRan()) {
+                names.push(n.name);
+            }
+        });
+        return names;
+    });
+    /**
+     * Nodes shown in the Nodes tab. When the hide-incomplete toggle is on, nodes where no step ran
+     * are omitted from the list (completion counts are unchanged).
+     */
+    self.visibleNodes=ko.pureComputed(function(){
+        var nodes=self.activeNodes();
+        if (!self.hideIncompleteNodes() || !self.hideIncompleteNodesApplies()) {
+            return nodes;
+        }
+        var hide={};
+        ko.utils.arrayForEach(self.incompleteNodeNames(), function (name) {
+            hide[name]=true;
+        });
+        return ko.utils.arrayFilter(nodes, function (n) {
+            return !hide[n.name];
         });
     });
     self.displayStatusString = ko.computed(function () {
@@ -1227,6 +1283,44 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
     self.percentageFixed = function(a,b){
         return (b==0)?0:(100*(a/b)).toFixed(0);
     };
+
+    /**
+     * Tell the log viewer which nodes to hide, so it can filter their log lines.
+     */
+    self.publishHideIncompleteState = function () {
+        var bus = window._rundeck && window._rundeck.eventBus;
+        if (!bus || typeof bus.emit !== 'function') {
+            return;
+        }
+        var hide = !!(self.hideIncompleteNodes() && self.hideIncompleteNodesApplies());
+        bus.emit('execution-hide-incomplete-nodes-state', {
+            hide: hide,
+            applies: self.hideIncompleteNodesApplies(),
+            nodeNames: hide ? self.incompleteNodeNames() : []
+        });
+    };
+    self.hideIncompleteNodes.subscribe(function () {
+        self.publishHideIncompleteState();
+    });
+    self.hideIncompleteNodesApplies.subscribe(function () {
+        self.publishHideIncompleteState();
+    });
+    self.incompleteNodeNames.subscribe(function () {
+        self.publishHideIncompleteState();
+    });
+    (function bindHideIncompleteEventBus() {
+        var bus = window._rundeck && window._rundeck.eventBus;
+        if (!bus || typeof bus.on !== 'function') {
+            return;
+        }
+        bus.on('execution-hide-incomplete-nodes-toggle', function (hide) {
+            self.hideIncompleteNodes(!!hide);
+        });
+        bus.on('execution-hide-incomplete-nodes-request', function () {
+            self.publishHideIncompleteState();
+        });
+        self.publishHideIncompleteState();
+    })();
 
     self.stopShowingOutput= function () {
         if(self.followingControl){

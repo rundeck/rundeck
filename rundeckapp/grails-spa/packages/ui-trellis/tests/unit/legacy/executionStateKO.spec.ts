@@ -3,7 +3,8 @@
  *
  * The script is a Sprockets asset that declares globals, so it is evaluated in the test
  * environment's global scope after its dependencies. This covers the node summary, node duration
- * and the "Hide skipped steps" step filter, which mirror StateMapping.groovy on the server.
+ * the "Hide skipped steps" step filter and the "Hide incomplete nodes" predicate, which mirror
+ * StateMapping.groovy on the server.
  */
 import * as fs from "fs";
 import * as path from "path";
@@ -152,5 +153,33 @@ describe("executionStateKO RDNode.visibleSteps", () => {
     expect(node.visibleSteps()).toHaveLength(2);
     flow.hideSkippedSteps(false);
     expect(node.visibleSteps()).toHaveLength(3);
+  });
+});
+
+describe("executionStateKO RDNode.noStepRan (hide incomplete nodes)", () => {
+  it.each([
+    [["SKIPPED", "SKIPPED"], true],
+    [["NOT_STARTED", "NOT_STARTED"], true],
+    [["SUCCEEDED", "NOT_STARTED"], true],
+    [["SUCCEEDED", "SKIPPED"], false],
+    [["SUCCEEDED", "SUCCEEDED"], false],
+    [["FAILED", "NOT_STARTED"], false],
+  ])("loaded steps %j gives %s", (states: string[], expected: boolean) => {
+    const node = nodeWithSteps(states);
+    node.summarize();
+    expect(node.noStepRan()).toBe(expected);
+  });
+
+  it("uses the server summary when steps are not loaded", () => {
+    const node = new RDNode("node1", null, fakeFlow());
+    node.updateSummary({ summaryState: "SUCCEEDED", total: 2, SKIPPED: 2 });
+    expect(node.noStepRan()).toBe(true);
+    node.updateSummary({ summaryState: "SUCCEEDED", total: 2, SKIPPED: 1 });
+    expect(node.noStepRan()).toBe(false);
+    node.updateSummary({
+      summaryState: "PARTIAL_NOT_STARTED",
+      PARTIAL_NOT_STARTED: 1,
+    });
+    expect(node.noStepRan()).toBe(true);
   });
 });
