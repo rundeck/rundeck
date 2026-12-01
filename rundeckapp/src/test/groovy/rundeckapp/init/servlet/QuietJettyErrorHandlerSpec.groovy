@@ -1,5 +1,6 @@
 package rundeckapp.init.servlet
 
+import groovy.json.JsonSlurper
 import jakarta.servlet.http.HttpServletRequest
 import org.eclipse.jetty.ee10.servlet.ErrorPageErrorHandler
 import org.eclipse.jetty.ee10.webapp.WebAppContext
@@ -32,6 +33,58 @@ class QuietJettyErrorHandlerSpec extends Specification {
         !body.contains("CAUSED BY")
         !handler.showStacks
         !handler.showServlet
+    }
+
+    def "plain error page uses the http status and omits the reason and exception"() {
+        given:
+        QuietJettyErrorHandler handler = new QuietJettyErrorHandler()
+        StringWriter writer = new StringWriter()
+        PrintWriter printer = new PrintWriter(writer)
+        String reason = "SQL syntax error at /var/lib/rundeck/secret"
+        HttpServletRequest request = Stub(HttpServletRequest) {
+            getAttribute(_) >> new IllegalStateException("max length exceeded: 26214400")
+            getRequestURI() >> "/api/45/job/run"
+        }
+
+        when:
+        handler.writeErrorPlain(request, printer, 500, reason)
+        printer.flush()
+        String body = writer.toString()
+
+        then:
+        body.contains("HTTP ERROR 500")
+        body.contains("Server Error")
+        body.contains("/api/45/job/run")
+        !body.contains(reason)
+        !body.contains("max length")
+        !body.contains("IllegalStateException")
+        !body.contains("/var/lib/rundeck")
+    }
+
+    def "json error page is the http status and omits the reason and exception"() {
+        given:
+        QuietJettyErrorHandler handler = new QuietJettyErrorHandler()
+        StringWriter writer = new StringWriter()
+        PrintWriter printer = new PrintWriter(writer)
+        String reason = "SQL syntax error at /var/lib/rundeck/secret"
+        HttpServletRequest request = Stub(HttpServletRequest) {
+            getAttribute(_) >> new IllegalStateException("max length exceeded: 26214400")
+            getRequestURI() >> "/api/45/job/run"
+        }
+
+        when:
+        handler.writeErrorJson(request, printer, 500, reason)
+        printer.flush()
+        String body = writer.toString()
+        def parsed = new JsonSlurper().parseText(body)
+
+        then:
+        parsed.status == "500"
+        parsed.message == "Server Error"
+        !body.contains(reason)
+        !body.contains("max length")
+        !body.contains("IllegalStateException")
+        !body.contains("/var/lib/rundeck")
     }
 
     def "bad message body does not include the parser reason"() {
