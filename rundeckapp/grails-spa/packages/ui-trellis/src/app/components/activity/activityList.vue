@@ -2,7 +2,9 @@
   <div class="activity-list">
     <section class="section-space-bottom spacing-x">
       <span
-        v-if="pagination.total > 0 && pagination.total > pagination.max"
+        v-if="
+          !nextUi && pagination.total > 0 && pagination.total > pagination.max
+        "
         class="text-muted"
         data-testid="page-info"
       >
@@ -226,11 +228,15 @@
         </div>
       </template>
     </modal>
-    <div class="card-content-full-width">
-      <table class="table table-hover table-condensed activity-list-table">
+    <div v-if="!nextUi" class="card-content-full-width">
+      <table
+        class="table table-hover table-condensed activity-list-table"
+        data-testid="activity-list-legacy-table"
+      >
         <tbody
           v-if="running && running.executions && running.executions.length > 0"
           class="running-executions"
+          data-testid="activity-list-running-rows"
         >
           <tr
             v-for="exec in running.executions"
@@ -401,7 +407,11 @@
             </td>
           </tr>
         </tbody>
-        <tbody v-if="reports.length > 0" class="history-executions">
+        <tbody
+          v-if="!nextUi && reports.length > 0"
+          class="history-executions"
+          data-testid="activity-list-history-rows"
+        >
           <tr
             v-for="rpt in reports"
             :key="rpt.id"
@@ -554,7 +564,49 @@
       </table>
     </div>
 
-    <div v-if="reports.length < 1" class="loading-area">
+    <button
+      v-if="nextUi && sincecount > 0"
+      type="button"
+      class="activity-list__new-results"
+      data-testid="since-count-data"
+      @click="reload"
+    >
+      {{ $t("info.newexecutions.since.0", sincecount) }}
+    </button>
+    <ActivityListEaTable
+      v-if="nextUi"
+      :pinned-reports="runningExecutions"
+      :reports="reports"
+      :pagination="pagination"
+      :loading="loading"
+      :columns="nextUiColumns"
+      :selectable="bulkEditMode"
+      :selected-ids="eaSelectedIds"
+      :show-toolbar="false"
+      :job-id-filter="query.jobIdFilter"
+      :has-active-filters="hasActiveFilters"
+      :moment-job-format="momentJobFormat"
+      :show-relative-date="true"
+      :highlight-id="highlightExecutionId"
+      :legacy-row-classes="true"
+      :middle-click-opens-tab="true"
+      execution-link-target="_self"
+      :sortable="true"
+      data-testid="activity-list-ea-table"
+      @page="onEaPage"
+      @row-click="autoBulkEdit"
+      @clear-filters="clearFilters"
+      @update:selected-ids="onEaSelection"
+    />
+    <div
+      v-if="historyLoadError && nextUi"
+      class="text-warning"
+      data-testid="error-message"
+    >
+      <i class="fas fa-error"></i>
+      {{ $t("error.message.0", [historyLoadError]) }}
+    </div>
+    <div v-if="!nextUi && reports.length < 1" class="loading-area">
       <span
         v-if="!loading && !loadError"
         data-testid="no-data-message"
@@ -573,6 +625,7 @@
     </div>
 
     <offset-pagination
+      v-if="!nextUi"
       :pagination="pagination"
       :disabled="loading"
       :show-prefix="false"
@@ -592,6 +645,16 @@ import { defineComponent, PropType } from "vue";
 import moment, { MomentInput } from "moment";
 import OffsetPagination from "../../../library/components/utils/OffsetPagination.vue";
 import ActivityFilter from "./activityFilter.vue";
+import ActivityListEaTable from "./ActivityListEaTable.vue";
+import type {
+  ActivityColumn,
+  ActivityPageRequest,
+} from "./ActivityListEaTableTypes";
+import {
+  executionState as normalizeExecutionState,
+  KNOWN_EXECUTION_STATUSES,
+} from "./executionState";
+import { loadJsonData } from "../../utilities/loadJsonData";
 
 import { EventBus, getRundeckContext } from "../../../library";
 import { ExecutionBulkDeleteResponse } from "@rundeck/client/dist/lib/models";
@@ -630,21 +693,26 @@ function _genUrl(url: string, params: any) {
   );
 }
 
-const knownStatusList = [
-  "scheduled",
-  "running",
-  "queued",
-  "succeed",
-  "succeeded",
-  "failed",
-  "missed",
-  "cancel",
-  "aborted",
-  "retry",
-  "timedout",
-  "timeout",
-  "fail",
+const knownStatusList = KNOWN_EXECUTION_STATUSES;
+
+/** Activity columns shown by the next UI history table, in display order. */
+const NEXT_UI_COLUMNS: ActivityColumn[] = [
+  "status",
+  "dateEnded",
+  "nodes",
+  "duration",
+  "user",
+  "title",
+  "args",
+  "id",
 ];
+
+/** Maps activity table sort columns to persisted ExecutionQuery fields. */
+const SERVER_SORT_FIELDS: Record<string, string> = {
+  id: "id",
+  dateEnded: "dateCompleted",
+  user: "user",
+};
 
 function nodeStats(execution: any) {
   const info = {
@@ -672,6 +740,7 @@ export default defineComponent({
   components: {
     OffsetPagination,
     ActivityFilter,
+    ActivityListEaTable,
   },
   props: {
     eventBus: {
@@ -681,6 +750,25 @@ export default defineComponent({
     displayMode: {
       type: String as PropType<string>,
       required: false,
+    },
+    /**
+     * Set by the standalone Activity page. There, filters sync to the URL and
+     * jobIdFilter is a user search filter; on pages that embed this list the
+     * job is the hosting page's context.
+     */
+    isActivityPage: {
+      type: Boolean,
+      default: false,
+    },
+    /** Requests each execution's workflow summary (used by the Commands page). */
+    includeExecutionSummary: {
+      type: Boolean,
+      default: false,
+    },
+    /** Columns of the next UI history table; pages drop ones they do not show. */
+    nextUiColumns: {
+      type: Array as PropType<ActivityColumn[]>,
+      default: () => [...NEXT_UI_COLUMNS],
     },
   },
 
@@ -742,11 +830,37 @@ export default defineComponent({
       currentFilter: "",
       disableRefresh: false,
       rundeckContext: getRundeckContext(),
+      /** Whether the page renders the next UI history table. */
+      nextUi: loadJsonData("pageUiMeta")?.uiType === "next",
+      /** Error from the latest history query, cleared on each new query. */
+      historyLoadError: null as null | string,
+      /** Identifies the latest history query; older responses are ignored. */
+      activityRequestSequence: 0,
+      /** Server sort requested by the next UI table, if any. */
+      sort: null as null | { sortBy: string; sortOrder: string },
     };
   },
   computed: {
     Status() {
       return Status;
+    },
+    /** Running, queued and scheduled executions pinned in the next UI table. */
+    runningExecutions(): Execution[] {
+      return (this.running && this.running.executions) || [];
+    },
+    /**
+     * Whether the user narrowed the history with any filter. The page's own
+     * job context (jobIdFilter) is not a user filter.
+     */
+    hasActiveFilters(): boolean {
+      const context = this.pageContextKeys();
+      return Object.entries(this.query).some(
+        ([key, value]) => !context.includes(key) && Boolean(value),
+      );
+    },
+    /** Bulk selection exposed as numeric IDs for the next UI table. */
+    eaSelectedIds(): number[] {
+      return this.bulkSelectedIds.map(Number);
     },
     activityHref(): string {
       return _genUrl(this.activityPageHref, this.fullQueryParams());
@@ -1016,34 +1130,51 @@ export default defineComponent({
       return calculatedLastDate;
     },
     executionState(status: string) {
-      if (status == "scheduled") {
-        return "scheduled";
-      }
-      if (status == "succeed" || status == "succeeded") {
-        return "succeeded";
-      }
-      if (status == "fail" || status == "failed") {
-        return "failed";
-      }
-      if (status == "cancel" || status == "aborted") {
-        return "aborted";
-      }
-      if (status == "running") {
-        return "running";
-      }
-      if (status == "queued") {
-        return "queued";
-      }
-      if (status == "missed") {
-        return "missed";
-      }
-      if (status == "timedout") {
-        return "timedout";
-      }
-      if (status == "retry") {
-        return "failed-with-retry";
-      }
-      return "other";
+      return normalizeExecutionState(status);
+    },
+    /**
+     * Applies a page, page size or sort change from the next UI table.
+     * @param request requested offset, page size and sort column
+     */
+    onEaPage(request: ActivityPageRequest) {
+      const sortBy = request.sortField
+        ? SERVER_SORT_FIELDS[request.sortField]
+        : undefined;
+      this.sort = sortBy
+        ? {
+            sortBy,
+            sortOrder: request.sortOrder === 1 ? "ascending" : "descending",
+          }
+        : null;
+      this.pagination.max = request.max;
+      this.loadActivity(request.offset);
+    },
+    /** Clears every user filter, keeping the page's job context. */
+    clearFilters() {
+      const context = this.pageContextKeys();
+      this.query = Object.fromEntries(
+        Object.keys(this.query).map((key) => [
+          key,
+          context.includes(key) ? this.query[key] : "",
+        ]),
+      );
+    },
+    /**
+     * Query keys set by the hosting page rather than by the user: `adhoc` on the
+     * Commands page, and the job of a page that embeds this list (on the
+     * Activity page itself, a job ID is the user's search, see isActivityPage).
+     */
+    pageContextKeys(): string[] {
+      return this.isActivityPage ? ["adhoc"] : ["adhoc", "jobIdFilter"];
+    },
+    /**
+     * Stores the bulk selection made in the next UI table.
+     * @param ids selected execution IDs
+     */
+    onEaSelection(ids: number[]) {
+      // Row clicks and the legacy checkboxes store the execution's numeric id,
+      // so keep the same runtime values despite the legacy string typing.
+      this.bulkSelectedIds = [...ids] as unknown as string[];
     },
     reportState(rpt: Execution) {
       return this.executionState(rpt.status);
@@ -1142,6 +1273,8 @@ export default defineComponent({
       }
     },
     async loadActivity(offset: number) {
+      const requestId = ++this.activityRequestSequence;
+      this.historyLoadError = null;
       this.loading = true;
       this.pagination.offset = offset;
       const xquery = this.parseToExecutionQuery();
@@ -1151,6 +1284,9 @@ export default defineComponent({
           this.projectName,
           Object.assign({ offset: offset, max: this.pagination.max }, xquery),
         );
+        if (requestId !== this.activityRequestSequence) {
+          return;
+        }
         this.loading = false;
         if (response) {
           this.pagination.offset = response.paging.offset;
@@ -1165,8 +1301,12 @@ export default defineComponent({
             this.eventBus.emit("activity-query-result", response);
         }
       } catch (error) {
+        if (requestId !== this.activityRequestSequence) {
+          return;
+        }
         this.loading = false;
         this.loadError = (error as Error).message;
+        this.historyLoadError = this.loadError;
       }
     },
     parseToExecutionQuery() {
@@ -1189,8 +1329,16 @@ export default defineComponent({
 
       //exclude running executions from history list
       xquery["excludeRunning"] = "true";
+      if (this.includeExecutionSummary) {
+        // Job / Command text for jobless executions, as the old table showed;
+        // the API skips it by default and the cost is bounded by the page size.
+        xquery["executionSummary"] = "true";
+      }
 
       Object.assign(xquery, this.query);
+      if (this.sort) {
+        Object.assign(xquery, this.sort);
+      }
       return xquery;
     },
     changePageOffset(offset: number) {
@@ -1245,19 +1393,9 @@ export default defineComponent({
       // This component is also embedded on other pages that share the same
       // bootstrap data shape (e.g. the ad hoc Command page sets
       // activityPageHref to the standalone Activity page's URL even though
-      // the browser is actually on /command/run). Only touch the address bar
-      // when it already matches the Activity page itself, otherwise this
-      // would clobber the URL of whatever page embeds this component.
-      let activityPathname;
-      try {
-        activityPathname = new URL(
-          this.activityPageHref,
-          window.location.origin,
-        ).pathname;
-      } catch (e) {
-        return;
-      }
-      if (window.location.pathname !== activityPathname) {
+      // the browser is on /command/run). Only the Activity page itself
+      // (isActivityPage) owns the address bar.
+      if (!this.isActivityPage) {
         return;
       }
       // Merge into the existing query string rather than reusing activityHref
@@ -1270,7 +1408,8 @@ export default defineComponent({
         params.set(key, value);
       });
       const queryString = params.toString();
-      const url = activityPathname + (queryString ? `?${queryString}` : "");
+      const activityPath = this.activityPageHref.split("?")[0];
+      const url = activityPath + (queryString ? `?${queryString}` : "");
       history.replaceState(history.state, "", url);
     },
   },
@@ -1291,6 +1430,19 @@ export default defineComponent({
   overflow-x: auto;
   max-width: 100%;
   white-space: nowrap;
+}
+
+.activity-list__new-results {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--sizes-2);
+  padding: var(--sizes-2);
+  border: var(--sizes-px) solid var(--colors-blue-500);
+  border-radius: var(--sizes-1);
+  background: var(--colors-white);
+  color: var(--colors-blue-500);
+  cursor: pointer;
+  text-align: center;
 }
 
 .loading-area {
