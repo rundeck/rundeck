@@ -1369,6 +1369,15 @@ export default defineComponent({
     color: var(--font-color);
   }
 
+  /* The lighter theme shades keep node results readable on dark rows. */
+  .activity-ea-table__nodes-succeeded {
+    color: var(--success-states-color);
+  }
+
+  .activity-ea-table__nodes-failed {
+    color: var(--danger-states-color);
+  }
+
   :deep(.p-datatable .p-datatable-frozen-tbody > tr:last-child > td) {
     border-bottom-color: var(--table-line-color);
   }
