@@ -63,7 +63,9 @@ describe("ActivityList next UI table", () => {
     const wrapper = await mountActivityList("current");
 
     expect(wrapper.findComponent(ActivityListEaTable).exists()).toBe(false);
-    expect(wrapper.find(".history-executions").exists()).toBe(true);
+    expect(
+      wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
+    ).toBe(true);
     expect(wrapper.findComponent(OffsetPagination).exists()).toBe(true);
   });
 
@@ -90,7 +92,9 @@ describe("ActivityList next UI table", () => {
     expect(table.props("showToolbar")).toBe(false);
     expect(table.props("selectable")).toBe(false);
     expect(table.props("reports")).toHaveLength(mockReports.length);
-    expect(wrapper.find(".history-executions").exists()).toBe(false);
+    expect(
+      wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
+    ).toBe(false);
     expect(wrapper.findComponent(OffsetPagination).exists()).toBe(false);
   });
 
@@ -225,8 +229,12 @@ describe("ActivityList next UI table", () => {
         .props("pinnedReports")
         .map((report: { id: number }) => report.id),
     ).toEqual([501]);
-    expect(wrapper.find(".running-executions").exists()).toBe(false);
-    expect(wrapper.find(".activity-list-table").exists()).toBe(false);
+    expect(
+      wrapper.find('[data-testid="activity-list-running-rows"]').exists(),
+    ).toBe(false);
+    expect(
+      wrapper.find('[data-testid="activity-list-legacy-table"]').exists(),
+    ).toBe(false);
   });
 
   it("treats user filters, not the job context, as active filters", async () => {
@@ -269,5 +277,51 @@ describe("ActivityList next UI table", () => {
     expect(vm.query.recentFilter).toBe("");
     expect(vm.query.statFilter).toBe("");
     expect(mockQueryExecutions).toHaveBeenCalled();
+  });
+
+  it("keeps the Commands page's adhoc context when clearing filters", async () => {
+    const wrapper = await mountActivityList("next");
+    const vm = wrapper.vm as unknown as { query: Record<string, unknown> };
+    vm.query = { ...vm.query, adhoc: true, statFilter: "fail" };
+    await flushPromises();
+
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(true);
+
+    await wrapper.findComponent(ActivityListEaTable).vm.$emit("clear-filters");
+    await flushPromises();
+
+    expect(vm.query.adhoc).toBe(true);
+    expect(vm.query.statFilter).toBe("");
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(false);
+  });
+
+  it("treats a job ID as a user filter on the Activity page", async () => {
+    (loadJsonData as jest.Mock).mockReturnValue({ uiType: "next" });
+    const wrapper = shallowMount(ActivityList, {
+      props: { eventBus: mockEventBus, isActivityPage: true },
+      global: {
+        components: { OffsetPagination, Modal, Btn },
+        stubs: { modal: false, btn: false, "i18n-t": true, ProgressBar: true },
+        mocks: { ...i18nMocks },
+        directives: { tooltip: () => {} },
+      },
+    });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as { query: Record<string, string> };
+    vm.query = { ...vm.query, jobIdFilter: "job-1" };
+    await flushPromises();
+
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(true);
+
+    await wrapper.findComponent(ActivityListEaTable).vm.$emit("clear-filters");
+    await flushPromises();
+
+    expect(vm.query.jobIdFilter).toBe("");
   });
 });

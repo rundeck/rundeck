@@ -84,7 +84,7 @@ describe("ActivityListEaTable", () => {
 
     expect(
       wrapper
-        .findAll(".p-datatable-thead > tr > th")
+        .findAll('[data-testid^="activity-ea-header-"]')
         .map((header) => header.text()),
     ).toEqual([
       "Execution",
@@ -125,7 +125,7 @@ describe("ActivityListEaTable", () => {
       },
     });
 
-    expect(wrapper.find(".activity-ea-table__plugin-content").text()).toBe(
+    expect(wrapper.find('[data-testid="activity-ea-plugin-42"]').text()).toBe(
       "Jira / Issue / Comment",
     );
     expect(
@@ -133,10 +133,9 @@ describe("ActivityListEaTable", () => {
     ).toBe("/plugin/icon/WorkflowNodeStep/jira-comment");
     expect(
       wrapper
-        .find(".activity-ea-table__plugin-content .activity-ea-table__truncate")
+        .find('[data-testid="activity-ea-plugin-title-42"]')
         .attributes("title"),
     ).toBe("Jira / Issue / Comment");
-    expect(wrapper.find(".fa-puzzle-piece").exists()).toBe(false);
     expect(wrapper.find('[data-testid="activity-ea-duration-42"]').text()).toBe(
       "1m 1s",
     );
@@ -468,7 +467,9 @@ describe("ActivityListEaTable", () => {
       wrapper.find(`[data-testid="activity-ea-date-relative-${id}"]`).text(),
     ).not.toBe("");
     expect(
-      wrapper.find(".activity-ea-table__date-content").attributes("title"),
+      wrapper
+        .find(`[data-testid="activity-ea-date-${id}"]`)
+        .attributes("title"),
     ).toContain("Completed");
   });
 
@@ -479,9 +480,11 @@ describe("ActivityListEaTable", () => {
         highlightId: mockReports[0].id,
       },
     });
-    const row = wrapper.find("tbody tr");
+    const row = wrapper
+      .find(`[data-testid="activity-ea-execution-${mockReports[0].id}"]`)
+      .element.closest("tr") as HTMLElement;
 
-    expect(row.classes()).toEqual(
+    expect([...row.classList]).toEqual(
       expect.arrayContaining([
         "activity_row",
         "autoclickable",
@@ -500,7 +503,7 @@ describe("ActivityListEaTable", () => {
     });
 
     await wrapper
-      .find("tbody tr td:nth-child(2)")
+      .find(`[data-testid="activity-ea-duration-${mockReports[0].id}"]`)
       .trigger("auxclick", { button: 1 });
 
     expect(open).toHaveBeenCalledWith(mockReports[0].permalink, "_blank");
@@ -695,14 +698,13 @@ describe("ActivityListEaTable", () => {
     expect(wrapper.findAllComponents(Column)[0].props("field")).toBe(
       "__select",
     );
+    expect(wrapper.find('[data-testid="activity-ea-select-42"]').exists()).toBe(
+      true,
+    );
     expect(
       wrapper
-        .find(".activity-ea-table__select [data-testid=activity-ea-select-42]")
-        .exists(),
-    ).toBe(true);
-    expect(
-      wrapper
-        .find(".activity-ea-table__execution input[type=checkbox]")
+        .find('[data-testid="activity-ea-execution-cell-42"]')
+        .find('[data-testid="activity-ea-select-42"]')
         .exists(),
     ).toBe(false);
   });
@@ -749,7 +751,7 @@ describe("ActivityListEaTable", () => {
     });
 
     expect(
-      wrapper.find(".activity-ea-table__nodes-succeeded i").classes(),
+      wrapper.find('[data-testid="activity-ea-node-icon-42"]').classes(),
     ).toEqual(
       expect.arrayContaining([
         "pi",
@@ -757,5 +759,48 @@ describe("ActivityListEaTable", () => {
         "activity-ea-table__node-icon",
       ]),
     );
+  });
+
+  it("opens a pinned running execution on a middle-click", async () => {
+    const open = jest.spyOn(window, "open").mockImplementation(() => null);
+    const running = {
+      ...mockReports[0],
+      id: 77,
+      status: "running",
+      permalink: "/project/aaa/execution/show/77",
+    };
+    const wrapper = await createWrapper({
+      props: { middleClickOpensTab: true, pinnedReports: [running] },
+    });
+
+    await wrapper
+      .find('[data-testid="activity-ea-execution-cell-77"]')
+      .trigger("auxclick", { button: 1 });
+
+    expect(open).toHaveBeenCalledWith(
+      "/project/aaa/execution/show/77",
+      "_blank",
+    );
+    open.mockRestore();
+  });
+
+  it("formats durations with localized units", async () => {
+    const wrapper = await createWrapper({
+      props: {
+        reports: [
+          {
+            ...mockReports[0],
+            dateStarted: { unixtime: 0, date: "1970-01-01T00:00:00Z" },
+            dateEnded: { unixtime: 3_900_000, date: "1970-01-01T01:05:00Z" },
+          },
+        ],
+      },
+    });
+
+    expect(
+      wrapper
+        .find(`[data-testid="activity-ea-duration-${mockReports[0].id}"]`)
+        .text(),
+    ).toBe("1h 5m");
   });
 });

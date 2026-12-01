@@ -165,7 +165,10 @@
             </div>
           </template>
           <template #body="{ data }">
-            <div class="activity-ea-table__execution-content">
+            <div
+              class="activity-ea-table__execution-content"
+              :data-testid="`activity-ea-execution-cell-${data.id}`"
+            >
               <input
                 v-if="selectable && checkboxInIdColumn"
                 type="checkbox"
@@ -226,6 +229,7 @@
               v-else
               class="activity-ea-table__date-content"
               :title="completedTooltip(data)"
+              :data-testid="`activity-ea-date-${data.id}`"
             >
               <span class="activity-ea-table__truncate timeabs">
                 {{ completedDate(data) }}
@@ -253,7 +257,10 @@
             </div>
           </template>
           <template #body="{ data }">
-            <div class="activity-ea-table__plugin-content">
+            <div
+              class="activity-ea-table__plugin-content"
+              :data-testid="`activity-ea-plugin-${data.id}`"
+            >
               <PluginIcon
                 v-if="hasPluginIcon(data)"
                 :detail="data.plugin"
@@ -262,6 +269,7 @@
               <span
                 class="activity-ea-table__truncate"
                 :title="executionTitle(data)"
+                :data-testid="`activity-ea-plugin-title-${data.id}`"
               >
                 {{ executionTitle(data) }}
               </span>
@@ -288,6 +296,7 @@
             >
               <i
                 class="pi pi-times-circle activity-ea-table__node-icon"
+                :data-testid="`activity-ea-node-icon-${data.id}`"
                 aria-hidden="true"
               ></i>
               {{ data.node.failed }} {{ $t("failed") }}
@@ -299,6 +308,7 @@
             >
               <i
                 class="pi pi-check-circle activity-ea-table__node-icon"
+                :data-testid="`activity-ea-node-icon-${data.id}`"
                 aria-hidden="true"
               ></i>
               {{ data.node.succeeded }} {{ $t("ok") }}
@@ -838,12 +848,16 @@ export default defineComponent({
       if (!target || target.closest("a")) {
         return;
       }
-      const index = Number(
-        target.closest("tr[data-p-index]")?.getAttribute("data-p-index"),
+      // Identify the row by its execution link, so pinned (running) rows and
+      // paged rows resolve the same way regardless of their position.
+      const testId = target
+        .closest("tr")
+        ?.querySelector("a[data-testid^='activity-ea-execution-']")
+        ?.getAttribute("data-testid");
+      const id = Number(testId?.slice("activity-ea-execution-".length));
+      const execution = [...this.pinnedReports, ...this.reports].find(
+        (candidate) => candidate.id === id,
       );
-      const execution = Number.isInteger(index)
-        ? this.reports[index]
-        : undefined;
       if (execution?.permalink) {
         window.open(execution.permalink, "_blank");
       }
@@ -998,16 +1012,26 @@ export default defineComponent({
       }
       const totalSeconds = Math.floor(duration.asSeconds());
       if (totalSeconds < 60) {
-        return `${totalSeconds}s`;
+        return this.$t("activity.table.duration.seconds", { s: totalSeconds });
       }
       const totalMinutes = Math.floor(totalSeconds / 60);
       const seconds = totalSeconds % 60;
       if (totalMinutes < 60) {
-        return `${totalMinutes}m${seconds > 0 ? ` ${seconds}s` : ""}`;
+        return seconds > 0
+          ? this.$t("activity.table.duration.minutesSeconds", {
+              m: totalMinutes,
+              s: seconds,
+            })
+          : this.$t("activity.table.duration.minutes", { m: totalMinutes });
       }
       const hours = Math.floor(totalMinutes / 60);
       const minutes = totalMinutes % 60;
-      return `${hours}h${minutes > 0 ? ` ${minutes}m` : ""}`;
+      return minutes > 0
+        ? this.$t("activity.table.duration.hoursMinutes", {
+            h: hours,
+            m: minutes,
+          })
+        : this.$t("activity.table.duration.hours", { h: hours });
     },
   },
 });

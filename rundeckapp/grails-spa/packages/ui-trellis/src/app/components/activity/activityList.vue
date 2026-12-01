@@ -229,10 +229,14 @@
       </template>
     </modal>
     <div v-if="!nextUi" class="card-content-full-width">
-      <table class="table table-hover table-condensed activity-list-table">
+      <table
+        class="table table-hover table-condensed activity-list-table"
+        data-testid="activity-list-legacy-table"
+      >
         <tbody
           v-if="running && running.executions && running.executions.length > 0"
           class="running-executions"
+          data-testid="activity-list-running-rows"
         >
           <tr
             v-for="exec in running.executions"
@@ -403,7 +407,11 @@
             </td>
           </tr>
         </tbody>
-        <tbody v-if="!nextUi && reports.length > 0" class="history-executions">
+        <tbody
+          v-if="!nextUi && reports.length > 0"
+          class="history-executions"
+          data-testid="activity-list-history-rows"
+        >
           <tr
             v-for="rpt in reports"
             :key="rpt.id"
@@ -743,6 +751,15 @@ export default defineComponent({
       type: String as PropType<string>,
       required: false,
     },
+    /**
+     * Set by the standalone Activity page. There, filters sync to the URL and
+     * jobIdFilter is a user search filter; on pages that embed this list the
+     * job is the hosting page's context.
+     */
+    isActivityPage: {
+      type: Boolean,
+      default: false,
+    },
     /** Requests each execution's workflow summary (used by the Commands page). */
     includeExecutionSummary: {
       type: Boolean,
@@ -836,8 +853,9 @@ export default defineComponent({
      * job context (jobIdFilter) is not a user filter.
      */
     hasActiveFilters(): boolean {
+      const context = this.pageContextKeys();
       return Object.entries(this.query).some(
-        ([key, value]) => key !== "jobIdFilter" && Boolean(value),
+        ([key, value]) => !context.includes(key) && Boolean(value),
       );
     },
     /** Bulk selection exposed as numeric IDs for the next UI table. */
@@ -1133,12 +1151,21 @@ export default defineComponent({
     },
     /** Clears every user filter, keeping the page's job context. */
     clearFilters() {
+      const context = this.pageContextKeys();
       this.query = Object.fromEntries(
         Object.keys(this.query).map((key) => [
           key,
-          key === "jobIdFilter" ? this.query[key] : "",
+          context.includes(key) ? this.query[key] : "",
         ]),
       );
+    },
+    /**
+     * Query keys set by the hosting page rather than by the user: `adhoc` on the
+     * Commands page, and the job of a page that embeds this list (on the
+     * Activity page itself, a job ID is the user's search, see isActivityPage).
+     */
+    pageContextKeys(): string[] {
+      return this.isActivityPage ? ["adhoc"] : ["adhoc", "jobIdFilter"];
     },
     /**
      * Stores the bulk selection made in the next UI table.
@@ -1366,19 +1393,9 @@ export default defineComponent({
       // This component is also embedded on other pages that share the same
       // bootstrap data shape (e.g. the ad hoc Command page sets
       // activityPageHref to the standalone Activity page's URL even though
-      // the browser is actually on /command/run). Only touch the address bar
-      // when it already matches the Activity page itself, otherwise this
-      // would clobber the URL of whatever page embeds this component.
-      let activityPathname;
-      try {
-        activityPathname = new URL(
-          this.activityPageHref,
-          window.location.origin,
-        ).pathname;
-      } catch (e) {
-        return;
-      }
-      if (window.location.pathname !== activityPathname) {
+      // the browser is on /command/run). Only the Activity page itself
+      // (isActivityPage) owns the address bar.
+      if (!this.isActivityPage) {
         return;
       }
       // Merge into the existing query string rather than reusing activityHref
@@ -1391,7 +1408,8 @@ export default defineComponent({
         params.set(key, value);
       });
       const queryString = params.toString();
-      const url = activityPathname + (queryString ? `?${queryString}` : "");
+      const activityPath = this.activityPageHref.split("?")[0];
+      const url = activityPath + (queryString ? `?${queryString}` : "");
       history.replaceState(history.state, "", url);
     },
   },

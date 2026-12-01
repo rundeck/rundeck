@@ -39,7 +39,12 @@ const EXECUTION_STATES: Record<string, string> = {
  * @returns normalized execution state
  */
 export function executionState(status?: string): string {
-  return (status && EXECUTION_STATES[status]) || "other";
+  // Own properties only: statuses such as "constructor" must not resolve to
+  // inherited Object members.
+  return status &&
+    Object.prototype.hasOwnProperty.call(EXECUTION_STATES, status)
+    ? EXECUTION_STATES[status]
+    : "other";
 }
 
 /**

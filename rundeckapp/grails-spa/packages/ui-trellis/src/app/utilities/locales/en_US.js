@@ -205,6 +205,11 @@ const messages = {
   "activity.table.duration": "Duration",
   "activity.table.executor": "Executor",
   "activity.table.status": "Status",
+  "activity.table.duration.seconds": "{s}s",
+  "activity.table.duration.minutes": "{m}m",
+  "activity.table.duration.minutesSeconds": "{m}m {s}s",
+  "activity.table.duration.hours": "{h}h",
+  "activity.table.duration.hoursMinutes": "{h}h {m}m",
   "activity.table.noResults.title": "No executions found",
   "activity.table.noResults.description":
     "Try adjusting or clearing your filters.",
