@@ -745,10 +745,10 @@ function RDNode(name, steps,flow){
      */
     self.allStepsSkipped=ko.observable(false);
     /**
-     * True when no step ran on this node: every step was skipped, or the node is still incomplete
+     * True when this node has steps that did not run: every step was skipped, or the node is still incomplete
      * (NOT_STARTED or PARTIAL_NOT_STARTED). Used by the hide-incomplete-nodes toggle.
      */
-    self.noStepRan=ko.pureComputed(function(){
+    self.hasUnrunSteps=ko.pureComputed(function(){
         var state = self.summaryState();
         return self.allStepsSkipped() || state === 'NOT_STARTED' || state === 'PARTIAL_NOT_STARTED';
     });
@@ -1090,19 +1090,19 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
         });
     });
     /**
-     * Names of nodes where no step ran.
+     * Names of nodes with steps that did not run.
      */
     self.incompleteNodeNames=ko.pureComputed(function(){
         var names=[];
         ko.utils.arrayForEach(self.nodes(), function (n) {
-            if (n.noStepRan()) {
+            if (n.hasUnrunSteps()) {
                 names.push(n.name);
             }
         });
         return names;
     });
     /**
-     * Nodes shown in the Nodes tab. When the hide-incomplete toggle is on, nodes where no step ran
+     * Nodes shown in the Nodes tab. When the hide-incomplete toggle is on, nodes with steps that did not run
      * are omitted from the list (completion counts are unchanged).
      */
     self.visibleNodes=ko.pureComputed(function(){

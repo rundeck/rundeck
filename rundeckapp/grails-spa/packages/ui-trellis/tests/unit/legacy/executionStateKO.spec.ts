@@ -156,7 +156,7 @@ describe("executionStateKO RDNode.visibleSteps", () => {
   });
 });
 
-describe("executionStateKO RDNode.noStepRan (hide incomplete nodes)", () => {
+describe("executionStateKO RDNode.hasUnrunSteps (hide incomplete nodes)", () => {
   it.each([
     [["SKIPPED", "SKIPPED"], true],
     [["NOT_STARTED", "NOT_STARTED"], true],
@@ -167,19 +167,19 @@ describe("executionStateKO RDNode.noStepRan (hide incomplete nodes)", () => {
   ])("loaded steps %j gives %s", (states: string[], expected: boolean) => {
     const node = nodeWithSteps(states);
     node.summarize();
-    expect(node.noStepRan()).toBe(expected);
+    expect(node.hasUnrunSteps()).toBe(expected);
   });
 
   it("uses the server summary when steps are not loaded", () => {
     const node = new RDNode("node1", null, fakeFlow());
     node.updateSummary({ summaryState: "SUCCEEDED", total: 2, SKIPPED: 2 });
-    expect(node.noStepRan()).toBe(true);
+    expect(node.hasUnrunSteps()).toBe(true);
     node.updateSummary({ summaryState: "SUCCEEDED", total: 2, SKIPPED: 1 });
-    expect(node.noStepRan()).toBe(false);
+    expect(node.hasUnrunSteps()).toBe(false);
     node.updateSummary({
       summaryState: "PARTIAL_NOT_STARTED",
       PARTIAL_NOT_STARTED: 1,
     });
-    expect(node.noStepRan()).toBe(true);
+    expect(node.hasUnrunSteps()).toBe(true);
   });
 });
