@@ -354,6 +354,7 @@ class ProjectController extends ControllerBase{
                     Streams.copy(instream, response.outputStream, false)
                 }
             } catch (Exception e) {
+                log.error("Failed to deliver project export file for ${params.project}", e)
                 throw new ProjectServiceException("Failed to deliver export file: ${ClientErrorMessages.publicMessage(e)}", e)
             } finally {
                 projectService.releasePromise(session.user, token)
@@ -1747,6 +1748,7 @@ Since: v14""",
             try {
                 text = request.inputStream.text
             } catch (Throwable e) {
+                log.error("Failed to read project ACL request body", e)
                 error = ClientErrorMessages.publicMessage(e)
             }
         }else{
@@ -2063,6 +2065,7 @@ Authorization required: `configure` access for `project` resource type or `admin
             try {
                 text = request.inputStream.text
             } catch (Throwable e) {
+                log.error("Failed to read project file request body", e)
                 error = ClientErrorMessages.publicMessage(e)
             }
         }else{
@@ -3578,6 +3581,7 @@ Since: v19""",
                 Streams.copy(instream, response.outputStream, false)
             }
         } catch (Exception e) {
+            log.error("Failed to deliver project export file for ${params.project}", e)
             throw new ProjectServiceException("Failed to deliver export file: ${ClientErrorMessages.publicMessage(e)}", e)
         } finally {
             projectService.releasePromise(session.user, token)
@@ -3885,16 +3889,17 @@ Note: `other_errors` included since API v35""",
     @RdAuthorizeProject(RundeckAccess.Project.AUTH_APP_IMPORT)
     def apiProjectAsyncImportStatus(){
         def statusFileContent
+        def projectName = params.project as String
         try{
-            if( !params.project ){
+            if( !projectName ){
                 return apiService.renderErrorFormat(response,[
                         status: HttpServletResponse.SC_BAD_REQUEST,
                         code: 'api.error.async.import.projectName.param.missing',
                 ])
             }
-            def projectName = params.project as String
             statusFileContent = projectService.getAsyncImportStatusFileForProject(projectName)
         }catch(Exception e){
+            log.error("Failed to read async import status for project ${projectName}", e)
             return apiService.renderErrorFormat(response,[
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     code: 'api.error.async.import.status.file.retrieval.error',

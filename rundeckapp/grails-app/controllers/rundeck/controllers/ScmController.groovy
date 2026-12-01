@@ -1027,6 +1027,7 @@ Since: v15''',
                 scmProjectStatus.actions = actions?.collect { it.id }
             }
         } catch (ScmPluginException e) {
+            log.error("Failed to get SCM ${apiProjStatusIntRequest.integration} status for project ${apiProjStatusIntRequest.project}", e)
             def message = message(
                     code: "api.scm.failed.to.get.scm.plugin.status",
                     args: [apiProjStatusIntRequest.integration, apiProjStatusIntRequest.project, ClientErrorMessages.publicMessage(e)]

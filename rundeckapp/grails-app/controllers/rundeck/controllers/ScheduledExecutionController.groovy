@@ -4559,6 +4559,7 @@ This is a ISO-8601 date and time stamp with timezone, with optional milliseconds
             try {
                 data = com.dtolabs.rundeck.util.JsonUtil.parseRequestBody(request)
             } catch (IOException e) {
+                log.error("Failed to parse job run request body", e)
                 return apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_BAD_REQUEST,
                     code: 'api.error.invalid.request',

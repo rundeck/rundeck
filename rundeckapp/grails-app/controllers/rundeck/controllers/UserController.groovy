@@ -946,7 +946,7 @@ For APIv53+, the results will also include:
             )
             result = [result: true, apitoken: token.clearToken, tokenid: token.uuid]
         } catch (Exception e) {
-            e.printStackTrace()
+            log.error("Failed to generate user token", e)
             result = [result: false, error: ClientErrorMessages.publicMessage(e.getCause() ?: e)]
         }
         return renderTokenGenerateResult(result, params.login)
