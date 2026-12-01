@@ -55,7 +55,7 @@ public interface Condition extends Predicate<StateObj> {
      * @param operator   joining operator
      * @return description
      */
-    static String describe(final Iterable<Condition> conditions, final String operator) {
+    private static String describe(final Iterable<Condition> conditions, final String operator) {
         return StreamSupport.stream(conditions.spliterator(), false)
                             .map(String::valueOf)
                             .collect(Collectors.joining(" " + operator + " ", "(", ")"));
