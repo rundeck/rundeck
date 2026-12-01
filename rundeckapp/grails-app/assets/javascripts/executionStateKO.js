@@ -945,8 +945,13 @@ function RDNode(name, steps,flow){
         self.currentStep(new RDNodeStep(data, self, self.flow));
     };
     self.updateSummary=function(nodesummary){
+        //lastUpdated has one second resolution, so a skipped step that then ran within the same second leaves
+        //the state unchanged: the skipped and total counts must match too for the cached summary to be current
+        var cached = self._serverSummary;
         if(nodesummary.lastUpdated && self.lastUpdated()==nodesummary.lastUpdated
-            && self._serverSummary && nodesummary.summaryState==self._serverSummary.summaryState){
+            && cached && nodesummary.summaryState==cached.summaryState
+            && (nodesummary.SKIPPED||0)==(cached.SKIPPED||0)
+            && (nodesummary.total||0)==(cached.total||0)){
             return;
         }
         self.lastUpdated(nodesummary.lastUpdated);

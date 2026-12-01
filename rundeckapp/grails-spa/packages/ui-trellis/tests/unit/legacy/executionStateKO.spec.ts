@@ -170,6 +170,32 @@ describe("executionStateKO RDNode.hasUnrunSteps (hide incomplete nodes)", () => 
     expect(node.hasUnrunSteps()).toBe(expected);
   });
 
+  it("refreshes a cached summary when only the skipped count changes", () => {
+    const node = new RDNode("node1", null, fakeFlow());
+    const summary = { lastUpdated: "t1", summaryState: "SUCCEEDED", total: 2 };
+    node.updateSummary({ ...summary, SKIPPED: 2 });
+    expect(node.hasUnrunSteps()).toBe(true);
+    expect(node.summary()).toBe("All Steps skipped");
+    // same second, same state: one skipped step ran
+    node.updateSummary({ ...summary, SKIPPED: 1 });
+    expect(node.hasUnrunSteps()).toBe(false);
+    expect(node.summary()).toBe("All Steps OK (1 skipped)");
+  });
+
+  it("keeps a cached summary when nothing changed", () => {
+    const node = new RDNode("node1", null, fakeFlow());
+    const summary = {
+      lastUpdated: "t1",
+      summaryState: "SUCCEEDED",
+      total: 2,
+      SKIPPED: 1,
+    };
+    node.updateSummary(summary);
+    node.summary("edited");
+    node.updateSummary({ ...summary });
+    expect(node.summary()).toBe("edited");
+  });
+
   it("uses the server summary when steps are not loaded", () => {
     const node = new RDNode("node1", null, fakeFlow());
     node.updateSummary({ summaryState: "SUCCEEDED", total: 2, SKIPPED: 2 });
