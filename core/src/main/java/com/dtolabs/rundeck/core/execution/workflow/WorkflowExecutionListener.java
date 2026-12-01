@@ -25,7 +25,6 @@ package com.dtolabs.rundeck.core.execution.workflow;
 
 import com.dtolabs.rundeck.core.common.INodeEntry;
 import com.dtolabs.rundeck.core.execution.ExecutionContext;
-import com.dtolabs.rundeck.core.execution.ExecutionListener;
 import com.dtolabs.rundeck.core.execution.StatusResult;
 import com.dtolabs.rundeck.core.execution.StepExecutionItem;
 import com.dtolabs.rundeck.core.execution.workflow.steps.StepExecutionResult;
@@ -52,8 +51,9 @@ public interface WorkflowExecutionListener  {
         if (null != wlistener) {
             return wlistener;
         }
-        final ExecutionListener elistener = executionContext.getExecutionListener();
-        return elistener instanceof WorkflowExecutionListener ? (WorkflowExecutionListener) elistener : null;
+        return executionContext.getExecutionListener() instanceof WorkflowExecutionListener fallback
+               ? fallback
+               : null;
     }
 
     public void beginWorkflowExecution(StepExecutionContext executionContext, WorkflowExecutionItem item);
