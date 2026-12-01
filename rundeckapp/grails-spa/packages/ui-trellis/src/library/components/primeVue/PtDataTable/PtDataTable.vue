@@ -313,6 +313,11 @@ export default defineComponent({
     background: var(--colors-white);
   }
 
+  /* The design has no divider under the paginator. */
+  :deep(.p-datatable-paginator-bottom) {
+    border-bottom-width: var(--sizes-none);
+  }
+
   :deep(.p-paginator) {
     justify-content: flex-end;
     flex-wrap: nowrap;

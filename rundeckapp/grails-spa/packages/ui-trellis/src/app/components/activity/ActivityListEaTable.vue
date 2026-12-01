@@ -1365,6 +1365,10 @@ export default defineComponent({
 
 /* Dark theme: the legacy Activity table's scheme, via the theme variables. */
 [data-color-theme="dark"] .activity-ea-table {
+  .activity-ea-table__count {
+    color: var(--font-color);
+  }
+
   :deep(.p-datatable .p-datatable-frozen-tbody > tr:last-child > td) {
     border-bottom-color: var(--table-line-color);
   }
