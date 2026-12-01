@@ -59,9 +59,7 @@
         </span>
         <!-- bulk edit controls -->
         <span
-          v-if="
-            !nextUi && auth.deleteExec && pagination.total > 0 && showBulkDelete
-          "
+          v-if="auth.deleteExec && pagination.total > 0 && showBulkDelete"
           class="spacing-x"
         >
           <span v-if="bulkEditMode">
@@ -582,8 +580,8 @@
       :pagination="pagination"
       :loading="loading"
       :columns="nextUiColumns"
-      :selectable="false"
-      :selected-ids="[]"
+      :selectable="bulkEditMode"
+      :selected-ids="eaSelectedIds"
       :show-toolbar="false"
       :job-id-filter="query.jobIdFilter"
       :has-active-filters="hasActiveFilters"
@@ -598,6 +596,7 @@
       @page="onEaPage"
       @row-click="autoBulkEdit"
       @clear-filters="clearFilters"
+      @update:selected-ids="onEaSelection"
     />
     <div
       v-if="nextUiLoadError && nextUi"
@@ -881,6 +880,10 @@ export default defineComponent({
           Boolean(value),
       );
     },
+    /** Bulk selection exposed as numeric IDs for the next UI table. */
+    eaSelectedIds(): number[] {
+      return this.bulkSelectedIds.map(Number);
+    },
     activityHref(): string {
       return _genUrl(this.activityPageHref, this.fullQueryParams());
     },
@@ -1071,8 +1074,6 @@ export default defineComponent({
     autoBulkEdit(rpt: Execution) {
       if (!this.bulkEditMode) {
         window.location = rpt.permalink;
-      } else if (rpt.id) {
-        this.toggleSelectId(rpt.id);
       } else if (
         rpt.id &&
         rpt.status !== "running" &&
@@ -1185,6 +1186,15 @@ export default defineComponent({
      */
     pageContextKeys(): string[] {
       return this.isActivityPage ? ["adhoc"] : ["adhoc", "jobIdFilter"];
+    },
+    /**
+     * Stores the bulk selection made in the next UI table.
+     * @param ids selected execution IDs
+     */
+    onEaSelection(ids: number[]) {
+      // Row clicks and the legacy checkboxes store the execution's numeric id,
+      // so keep the same runtime values despite the legacy string typing.
+      this.bulkSelectedIds = [...ids] as unknown as string[];
     },
     reportState(rpt: Execution) {
       return this.executionState(rpt.status);
