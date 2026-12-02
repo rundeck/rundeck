@@ -1170,4 +1170,4 @@ workflows:
           <<: *require-build-jre-17
 
 functions:
-  node: github.com/circleci-functions/setup-node@v0.4.0
+  node: github.com/circleci-functions/setup-node@v0.6.0
