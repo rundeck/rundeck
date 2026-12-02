@@ -54,7 +54,7 @@ const messages = {
   },
   message_communityNews: "Community News",
   message_connectionError:
-    "It appears an error occured when connecting to Community News.",
+    "It appears an error occurred when connecting to Community News.",
   message_readMore: "Read More",
   message_refresh: "Please refresh the page or visit us at",
   message_delete: "Delete this field",
@@ -1156,7 +1156,7 @@ const messages = {
     "The first line of the description will be shown in plain text, the rest will be rendered with Markdown.\n\n" +
     "See [Markdown](http://en.wikipedia.org/wiki/Markdown).\n\n" +
     "Within the extended description you can link to the job using {'`{{job.permalink}}`'} as the URL to the job, e.g. `[run job]({'{{job.permalink}}#runjob'})`\n\n" +
-    "You can add a Readme by using a HR separater `---` by itself on a line, and everything following that will be rendered in a separate tab using [Markdeep](https://casual-effects.com/markdeep).",
+    "You can add a Readme by using a HR separator `---` by itself on a line, and everything following that will be rendered in a separate tab using [Markdeep](https://casual-effects.com/markdeep).",
   "scheduledExecution.groupPath.description": "Group is a / separated path",
   more: "More\u2026",
   less: "Less\u2026",
