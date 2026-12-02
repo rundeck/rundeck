@@ -401,21 +401,18 @@ describe("ActivityList next UI table", () => {
       paging: { max: 20, offset: 0, total: 3, count: 3 },
     });
     const wrapper = await mountActivityList("next");
-    const vm = wrapper.vm as unknown as {
-      bulkEditMode: boolean;
-      bulkSelectedIds: string[];
-    };
-    vm.bulkEditMode = true;
-    await wrapper.vm.$nextTick();
+    await wrapper
+      .find('[data-testid="activity-list-bulk-delete"]')
+      .trigger("click");
 
     const table = wrapper.findComponent(ActivityListEaTable);
+    expect(table.props("selectable")).toBe(true);
     await table.vm.$emit("row-click", { id: "501", status: "running" });
     await table.vm.$emit("row-click", { id: "502", status: "queued" });
     await table.vm.$emit("row-click", { id: "503", status: "scheduled" });
     await table.vm.$emit("row-click", { id: "42", status: "succeeded" });
     await wrapper.vm.$nextTick();
 
-    expect(vm.bulkSelectedIds).toEqual(["42"]);
     expect(table.props("selectedIds")).toEqual([42]);
   });
 });
