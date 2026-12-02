@@ -140,7 +140,7 @@
             id="add-new-modal"
             ref="modal"
             v-model="modalAddOpen"
-            :title="serviceName"
+            title="Plugin Config"
             size="lg"
             append-to-body
           >
