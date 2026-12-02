@@ -52,6 +52,7 @@ const mockEmit = getRundeckContext().eventBus.emit as jest.Mock;
 
 const mountWidget = async (
   props: Record<string, any> = {},
+  stubs: Record<string, any> = {},
 ): Promise<VueWrapper<any>> => {
   const wrapper = mount(ProjectPluginGroups, {
     props: {
@@ -66,6 +67,7 @@ const mountWidget = async (
         Expandable: true,
         modal: true,
         btn: true,
+        ...stubs,
       },
     },
   });
@@ -155,6 +157,34 @@ describe("ProjectPluginGroups editing-state event", () => {
     expect(mockEmit).toHaveBeenCalledWith(
       "project-plugin-group-editing",
       false,
+    );
+  });
+});
+
+describe("ProjectPluginGroups add-plugin labels", () => {
+  beforeEach(() => {
+    (window as any)._rundeck = {
+      projectName: "testProject",
+      data: { pluginGroups: { config: [] } },
+    };
+  });
+
+  it("titles the add-plugin modal with the same label as the add button", async () => {
+    const wrapper = await mountWidget(
+      {},
+      {
+        btn: { template: "<button><slot /></button>" },
+        modal: {
+          props: ["title"],
+          template: '<div class="modal-stub" :data-title="title" />',
+        },
+      },
+    );
+
+    const buttonLabel = wrapper.find("button").text();
+    expect(buttonLabel).toContain("Plugin Config");
+    expect(wrapper.find(".modal-stub").attributes("data-title")).toBe(
+      buttonLabel,
     );
   });
 });

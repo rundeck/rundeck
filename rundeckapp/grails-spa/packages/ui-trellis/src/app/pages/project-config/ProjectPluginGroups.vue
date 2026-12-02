@@ -133,14 +133,14 @@
         <div v-if="mode === 'edit' && editFocus === -1" class="card-footer">
           <btn type="primary" @click="modalAddOpen = true">
             <i class="fas fa-plus"></i>
-            {{ "Plugin Config" }}
+            {{ $t("Plugin Config") }}
           </btn>
 
           <modal
             id="add-new-modal"
             ref="modal"
             v-model="modalAddOpen"
-            title="Plugin Config"
+            :title="$t('Plugin Config')"
             size="lg"
             append-to-body
           >
