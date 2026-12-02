@@ -1491,6 +1491,11 @@ const messages = {
   "security.groups.description":
     "The list of groups/roles names provided by the login system. (Cannot be modified via User Profile.)",
   "not.set": "Not set",
+  entityAutocomplete: {
+    emptySelectionMessage: "No selected item",
+    singleSelectionMessage: "1 item selected",
+    multipleSelectionMessage: "{0} items selected",
+  },
 };
 
 export default messages;
