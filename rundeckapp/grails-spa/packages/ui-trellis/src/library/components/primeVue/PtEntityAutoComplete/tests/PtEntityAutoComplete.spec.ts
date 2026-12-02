@@ -247,14 +247,18 @@ describe("PtEntityAutoComplete", () => {
       (console.error as jest.Mock).mockRestore();
     });
 
-    it("renders the empty slot when supplied and a search returns no matches", async () => {
+    it("renders the empty slot when supplied and a search returns no matches, and hides it below minChars", async () => {
       jest.useFakeTimers();
-      const search = jest.fn().mockResolvedValue([]);
+      const search = jest
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(JOBS);
       const wrapper = mount(PtEntityAutoComplete, {
         props: {
           modelValue: [],
           multiple: true,
           search,
+          minChars: 3,
           delay: 0,
           inputTestid: "entity-search-input",
         },
@@ -266,7 +270,7 @@ describe("PtEntityAutoComplete", () => {
       try {
         expect(
           wrapper.findComponent(AutoComplete).props("showEmptyMessage"),
-        ).toBe(true);
+        ).toBe(false);
         expect(
           wrapper.findComponent(AutoComplete).props("suggestions"),
         ).toBeFalsy();
@@ -278,12 +282,32 @@ describe("PtEntityAutoComplete", () => {
         await wrapper.vm.$nextTick();
 
         expect(
+          wrapper.findComponent(AutoComplete).props("showEmptyMessage"),
+        ).toBe(true);
+        expect(
           wrapper.findComponent(AutoComplete).props("suggestions"),
         ).toEqual([]);
         expect(
           document.body.querySelector('[data-testid="custom-empty"]')
             ?.textContent,
         ).toBe("No nodes");
+
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        await input.setValue("De");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        expect(
+          wrapper.findComponent(AutoComplete).props("showEmptyMessage"),
+        ).toBe(false);
+        expect(
+          document.body.querySelector('[data-testid="custom-empty"]'),
+        ).toBeNull();
       } finally {
         wrapper.unmount();
         jest.useRealTimers();
@@ -524,6 +548,46 @@ describe("PtEntityAutoComplete", () => {
         expect(options).toHaveLength(2);
         expect(options[0].getAttribute("aria-selected")).toBe("true");
         expect(options[1].getAttribute("aria-selected")).toBe("false");
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("announces the selected entity count in the live status region regardless of query length", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([], {
+        search,
+        minChars: 0,
+        delay: 0,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        const status = wrapper.find(
+          '[data-testid="pt-entity-autocomplete-selection-status"]',
+        );
+        expect(status.text()).toBe("No selected item");
+        expect(document.body.querySelectorAll('[role="status"]')).toHaveLength(
+          0,
+        );
+
+        await wrapper.setProps({ modelValue: [JOBS[0], JOBS[1]] });
+        await wrapper.vm.$nextTick();
+
+        expect(status.text()).toBe("2 items selected");
+
+        await input.setValue("");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        expect(status.text()).toBe("2 items selected");
       } finally {
         wrapper.unmount();
         jest.useRealTimers();

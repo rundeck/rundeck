@@ -38,7 +38,9 @@
         :delay="delay"
         :auto-option-focus="true"
         :complete-on-focus="minChars === 0 && !readOnly"
-        :show-empty-message="hasEmptySlot"
+        :show-empty-message="hasEmptySlot && hasCompletedSearch"
+        :selection-message="multipleSelectionAnnouncement"
+        :empty-selection-message="multipleSelectionAnnouncement"
         :pt="inputPassThrough"
         @update:model-value="onValueUpdate"
         @complete="onComplete"
@@ -92,6 +94,15 @@
         </template>
       </AutoComplete>
     </div>
+    <span
+      v-if="multiple"
+      role="status"
+      aria-live="polite"
+      class="p-hidden-accessible"
+      data-testid="pt-entity-autocomplete-selection-status"
+    >
+      {{ multipleSelectionAnnouncement }}
+    </span>
     <slot
       v-if="multiple && selectedValues.length > 0"
       name="selected-items"
@@ -265,6 +276,52 @@ export default defineComponent({
       return Boolean(this.$slots.empty);
     },
     /**
+     * Live-region selection summary in multiple mode.
+     *
+     * PrimeVue's internal model holds `queryValue` rather than `selectedValues`,
+     * so both its filled and empty selection messages must reflect
+     * `selectedValues.length`.
+     */
+    multipleSelectionAnnouncement(): string | undefined {
+      if (!this.multiple) {
+        return undefined;
+      }
+      const locale = (
+        this as unknown as {
+          $primevue?: {
+            config?: {
+              locale?: {
+                selectionMessage?: string;
+                emptySelectionMessage?: string;
+              };
+            };
+          };
+        }
+      ).$primevue?.config?.locale;
+      const count = this.selectedValues.length;
+      if (count === 0) {
+        return this.translateMessage(
+          "entityAutocomplete.emptySelectionMessage",
+          locale?.emptySelectionMessage ?? "No selected item",
+        );
+      }
+      if (count === 1) {
+        return this.translateMessage(
+          "entityAutocomplete.singleSelectionMessage",
+          (locale?.selectionMessage ?? "{0} items selected").replaceAll(
+            "{0}",
+            "1",
+          ),
+        );
+      }
+      const template = this.translateMessage(
+        "entityAutocomplete.multipleSelectionMessage",
+        locale?.selectionMessage ?? "{0} items selected",
+        [count],
+      );
+      return template.replaceAll("{0}", String(count));
+    },
+    /**
      * Suggestions handed to PrimeVue, or `undefined` when there are none.
      *
      * PrimeVue treats an empty array as a completed search and keeps
@@ -301,6 +358,11 @@ export default defineComponent({
         pt.list = {
           "aria-multiselectable": "true",
         };
+        pt.hiddenSelectedMessage = {
+          role: undefined,
+          "aria-live": undefined,
+          "aria-hidden": "true",
+        };
         pt.option = ({
           context,
         }: {
@@ -327,6 +389,19 @@ export default defineComponent({
     }
   },
   methods: {
+    /** Looks up a vue-i18n message when registered, falling back to PrimeVue locale text. */
+    translateMessage(key: string, fallback: string, args?: unknown[]): string {
+      const i18n = this as unknown as {
+        $t?: (msg: string, values?: unknown[]) => string;
+      };
+      if (typeof i18n.$t === "function") {
+        const translated = args ? i18n.$t(key, args) : i18n.$t(key);
+        if (translated && translated !== key) {
+          return translated;
+        }
+      }
+      return fallback;
+    },
     /** Resolves a string or boolean field from an entity suggestion. */
     resolve<T>(
       option: EntitySuggestion,
@@ -561,5 +636,16 @@ export default defineComponent({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+*[data-color-theme="dark"] {
+  .pt-entity-autocomplete__help,
+  .p-autocomplete-option .entity-autocomplete-option-name {
+    color: var(--colors-white);
+  }
+
+  .p-autocomplete-option .entity-autocomplete-option-secondary {
+    color: var(--colors-gray-400);
+  }
 }
 </style>
