@@ -50,4 +50,30 @@ describe("ActivitySection", () => {
     expect(activityList.exists()).toBe(true);
     expect(activityList.props("eventBus")).toStrictEqual(mockEventBus);
   });
+
+  it("does not show the Options column for ad hoc commands", () => {
+    const wrapper = mount(ActivitySection, {
+      props: {
+        eventBus: mockEventBus,
+      },
+    });
+
+    const columns = wrapper
+      .findComponent(ActivityList)
+      .props("nextUiColumns") as string[];
+    expect(columns).not.toContain("args");
+    expect(columns).toContain("title");
+  });
+
+  it("asks for execution summaries so commands show their text", () => {
+    const wrapper = mount(ActivitySection, {
+      props: {
+        eventBus: mockEventBus,
+      },
+    });
+
+    expect(
+      wrapper.findComponent(ActivityList).props("includeExecutionSummary"),
+    ).toBe(true);
+  });
 });
