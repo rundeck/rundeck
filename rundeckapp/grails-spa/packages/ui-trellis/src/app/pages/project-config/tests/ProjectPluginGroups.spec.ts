@@ -181,10 +181,14 @@ describe("ProjectPluginGroups add-plugin labels", () => {
       },
     );
 
-    const buttonLabel = wrapper.find("button").text();
+    const buttonLabel = wrapper
+      .find('[data-testid="project-plugin-groups-add-button"]')
+      .text();
     expect(buttonLabel).toContain("Plugin Config");
-    expect(wrapper.find(".modal-stub").attributes("data-title")).toBe(
-      buttonLabel,
-    );
+    expect(
+      wrapper
+        .find('[data-testid="project-plugin-groups-add-modal"]')
+        .attributes("data-title"),
+    ).toBe(buttonLabel);
   });
 });

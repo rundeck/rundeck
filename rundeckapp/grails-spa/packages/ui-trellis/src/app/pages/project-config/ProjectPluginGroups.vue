@@ -131,13 +131,18 @@
           </div>
         </div>
         <div v-if="mode === 'edit' && editFocus === -1" class="card-footer">
-          <btn type="primary" @click="modalAddOpen = true">
+          <btn
+            type="primary"
+            data-testid="project-plugin-groups-add-button"
+            @click="modalAddOpen = true"
+          >
             <i class="fas fa-plus"></i>
             {{ $t("Plugin Config") }}
           </btn>
 
           <modal
             id="add-new-modal"
+            data-testid="project-plugin-groups-add-modal"
             ref="modal"
             v-model="modalAddOpen"
             :title="$t('Plugin Config')"
