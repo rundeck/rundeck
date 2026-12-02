@@ -595,7 +595,7 @@ export default defineComponent({
     },
     selectedIds: {
       type: Array as PropType<number[]>,
-      required: true,
+      default: () => [],
     },
     recentFilter: {
       type: String,
