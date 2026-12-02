@@ -597,12 +597,12 @@
       @clear-filters="clearFilters"
     />
     <div
-      v-if="historyLoadError && nextUi"
+      v-if="nextUiLoadError && nextUi"
       class="text-warning"
       data-testid="error-message"
     >
       <i class="fas fa-error"></i>
-      {{ $t("error.message.0", [historyLoadError]) }}
+      {{ $t("error.message.0", [nextUiLoadError]) }}
     </div>
     <div v-if="!nextUi && reports.length < 1" class="loading-area">
       <span
@@ -711,6 +711,15 @@ const SERVER_SORT_FIELDS: Record<string, string> = {
   dateEnded: "dateCompleted",
   user: "user",
 };
+
+/** Query keys that carry filter UI metadata or date-enable toggles rather than narrowing criteria. */
+const NON_FILTER_QUERY_KEYS = new Set([
+  "filterName",
+  "dostartafterFilter",
+  "dostartbeforeFilter",
+  "doendafterFilter",
+  "doendbeforeFilter",
+]);
 
 function nodeStats(execution: any) {
   const info = {
@@ -832,6 +841,10 @@ export default defineComponent({
       nextUi: loadJsonData("pageUiMeta")?.uiType === "next",
       /** Error from the latest history query, cleared on each new query. */
       historyLoadError: null as null | string,
+      /** Error from the latest running-executions query, cleared when running reloads succeed. */
+      runningLoadError: null as null | string,
+      /** Error from the latest since-updated query, cleared when since reloads succeed. */
+      sinceLoadError: null as null | string,
       /** Identifies the latest history query; older responses are ignored. */
       activityRequestSequence: 0,
       /** Server sort requested by the next UI table, if any. */
@@ -846,6 +859,12 @@ export default defineComponent({
     runningExecutions(): Execution[] {
       return (this.running && this.running.executions) || [];
     },
+    /** Combined error surfaced by the next UI for history, running, or since-updated queries. */
+    nextUiLoadError(): string | null {
+      return (
+        this.historyLoadError || this.runningLoadError || this.sinceLoadError
+      );
+    },
     /**
      * Whether the user narrowed the history with any filter. The page's own
      * job context (jobIdFilter) is not a user filter.
@@ -853,7 +872,11 @@ export default defineComponent({
     hasActiveFilters(): boolean {
       const context = this.pageContextKeys();
       return Object.entries(this.query).some(
-        ([key, value]) => !context.includes(key) && Boolean(value),
+        ([key, value]) =>
+          !context.includes(key) &&
+          !NON_FILTER_QUERY_KEYS.has(key) &&
+          Boolean(value) &&
+          String(value) !== "false",
       );
     },
     activityHref(): string {
@@ -1206,6 +1229,7 @@ export default defineComponent({
       if (this.lastDate < 0) {
         return;
       }
+      this.sinceLoadError = null;
       try {
         const response = await axios.get(this.sinceUpdatedUrl, {
           headers: { "x-rundeck-ajax": true },
@@ -1227,10 +1251,12 @@ export default defineComponent({
       } catch (error) {
         this.disableRefresh = !this.disableRefresh;
         this.loadError = (error as Error).message;
+        this.sinceLoadError = this.loadError;
       }
     },
     async loadRunning() {
       this.loadingRunning = true;
+      this.runningLoadError = null;
       const qparams: { [key: string]: string } = {};
 
       // include scheduled and queued on running list.
@@ -1255,6 +1281,7 @@ export default defineComponent({
         this.disableRefresh = !this.disableRefresh;
         this.loadingRunning = false;
         this.loadError = (error as Error).message;
+        this.runningLoadError = this.loadError;
       }
     },
     async loadActivity(offset: number) {
