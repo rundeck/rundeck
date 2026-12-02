@@ -1316,7 +1316,7 @@ export default defineComponent({
 }
 
 .activity-ea-table__nodes-succeeded {
-  color: var(--colors-green-500);
+  color: var(--colors-green-700);
 }
 
 .activity-ea-table__nodes-failed,

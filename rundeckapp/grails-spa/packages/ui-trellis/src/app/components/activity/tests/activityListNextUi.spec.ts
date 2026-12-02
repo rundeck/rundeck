@@ -11,6 +11,7 @@ import { flushPromises, shallowMount } from "@vue/test-utils";
 import { cloneDeep } from "lodash";
 import { Btn, Modal } from "uiv";
 import ActivityList from "../activityList.vue";
+import ActivityFilter from "../activityFilter.vue";
 import ActivityListEaTable from "../ActivityListEaTable.vue";
 import OffsetPagination from "../../../../library/components/utils/OffsetPagination.vue";
 import { loadJsonData } from "../../../utilities/loadJsonData";
@@ -301,5 +302,43 @@ describe("ActivityList next UI table", () => {
     await flushPromises();
 
     expect(vm.query.jobIdFilter).toBe("");
+  });
+
+  it("surfaces running-executions load errors in the next UI independently of history reloads", async () => {
+    mockQueryRunning.mockRejectedValueOnce(
+      new Error("running endpoint unavailable"),
+    );
+    const wrapper = await mountActivityList("next");
+
+    expect(wrapper.find('[data-testid="error-message"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="error-message"]').text()).toContain(
+      "running endpoint unavailable",
+    );
+
+    await wrapper
+      .findComponent(ActivityListEaTable)
+      .vm.$emit("page", { offset: 0, max: 10 });
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.find('[data-testid="error-message"]').exists()).toBe(true);
+  });
+
+  it("ignores disabled date-filter flags and saved-filter metadata when checking active filters", async () => {
+    const wrapper = await mountActivityList("next");
+
+    await wrapper.findComponent(ActivityFilter).vm.$emit("update:modelValue", {
+      filterName: "My Saved Filter",
+      dostartafterFilter: "false",
+      dostartbeforeFilter: "false",
+      doendafterFilter: "false",
+      doendbeforeFilter: "false",
+    });
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(false);
   });
 });
