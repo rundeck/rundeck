@@ -341,4 +341,18 @@ describe("ActivityList next UI table", () => {
       wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
     ).toBe(false);
   });
+
+  it('treats a search for the literal text "false" as an active filter', async () => {
+    const wrapper = await mountActivityList("next");
+
+    await wrapper.findComponent(ActivityFilter).vm.$emit("update:modelValue", {
+      titleFilter: "false",
+    });
+    await flushPromises();
+    await wrapper.vm.$nextTick();
+
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
+    ).toBe(true);
+  });
 });

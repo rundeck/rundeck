@@ -875,8 +875,7 @@ export default defineComponent({
         ([key, value]) =>
           !context.includes(key) &&
           !NON_FILTER_QUERY_KEYS.has(key) &&
-          Boolean(value) &&
-          String(value) !== "false",
+          Boolean(value),
       );
     },
     activityHref(): string {
