@@ -390,4 +390,32 @@ describe("ActivityList next UI table", () => {
       wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
     ).toBe(true);
   });
+
+  it("ignores clicks on pinned active rows while in bulk edit mode", async () => {
+    mockQueryRunning.mockResolvedValue({
+      results: [
+        { ...cloneDeep(mockReports[0]), id: "501", status: "running" },
+        { ...cloneDeep(mockReports[0]), id: "502", status: "queued" },
+        { ...cloneDeep(mockReports[0]), id: "503", status: "scheduled" },
+      ],
+      paging: { max: 20, offset: 0, total: 3, count: 3 },
+    });
+    const wrapper = await mountActivityList("next");
+    const vm = wrapper.vm as unknown as {
+      bulkEditMode: boolean;
+      bulkSelectedIds: string[];
+    };
+    vm.bulkEditMode = true;
+    await wrapper.vm.$nextTick();
+
+    const table = wrapper.findComponent(ActivityListEaTable);
+    await table.vm.$emit("row-click", { id: "501", status: "running" });
+    await table.vm.$emit("row-click", { id: "502", status: "queued" });
+    await table.vm.$emit("row-click", { id: "503", status: "scheduled" });
+    await table.vm.$emit("row-click", { id: "42", status: "succeeded" });
+    await wrapper.vm.$nextTick();
+
+    expect(vm.bulkSelectedIds).toEqual(["42"]);
+    expect(table.props("selectedIds")).toEqual([42]);
+  });
 });
