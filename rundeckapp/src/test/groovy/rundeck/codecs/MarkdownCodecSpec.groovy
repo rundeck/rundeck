@@ -229,4 +229,90 @@ class MarkdownCodecSpec extends Specification {
         '<!-- a --> <img>'                             | false
         '<div>'                                             | false
     }
+
+    /**
+     * Locale bundles shipped with the application. Each one carries its own
+     * copy of the markdown i18n messages covered by RUN-5303.
+     */
+    private static final List<String> MESSAGE_BUNDLES = [
+        'messages.properties',
+        'messages_de.properties',
+        'messages_es_419.properties',
+        'messages_fr_FR.properties',
+        'messages_ja.properties',
+        'messages_nl.properties',
+        'messages_pt_BR.properties',
+        'messages_zh_cn.properties'
+    ].asImmutable()
+
+    /**
+     * Loads a locale bundle from the i18n source directory, resolving it from
+     * either the module directory or the repository root.
+     *
+     * @param bundle the properties file name
+     * @return the loaded properties
+     */
+    private static Properties loadBundle(String bundle) {
+        File file = ['grails-app/i18n', 'rundeckapp/grails-app/i18n']
+            .collect { new File(it, bundle) }
+            .find { it.exists() }
+        assert file != null: "Could not locate ${bundle}"
+        Properties props = new Properties()
+        file.withInputStream { props.load(it) }
+        props
+    }
+
+    /**
+     * RUN-5303: the welcome page message must render as real links. Since
+     * RUN-4543 escapes raw HTML, the message has to be plain CommonMark, not
+     * an HTML table. {{help/docs}} is expanded by g:autoLink before markdown
+     * runs, so a sample URL stands in for it here.
+     */
+    @Unroll
+    def "app.firstRun.md in #bundle renders links without escaped HTML"() {
+        given:
+        String message = loadBundle(bundle).getProperty('app.firstRun.md')
+
+        when:
+        String rendered = MarkdownCodec.decodeStr(
+            message.replace('{{help/docs}}', 'https://docs.example.com/docs')
+        )
+
+        then:
+        message != null
+        rendered.contains('<a href=')
+        rendered.contains('https://docs.example.com/docs')
+        rendered.contains('https://github.com/rundeck/rundeck/issues')
+        rendered.contains('https://community.pagerduty.com/')
+        !rendered.contains('&lt;table')
+        !rendered.contains('&lt;a')
+        !rendered.contains('&lt;td')
+
+        where:
+        bundle << MESSAGE_BUNDLES
+    }
+
+    /**
+     * RUN-5303: the project readme and MOTD help texts must render their
+     * Markdown link as a real anchor rather than escaped inline HTML.
+     */
+    @Unroll
+    def "#key in #bundle renders a link without escaped HTML"() {
+        given:
+        String message = loadBundle(bundle).getProperty(key)
+
+        when:
+        String rendered = MarkdownCodec.decodeStr(message)
+
+        then:
+        message != null
+        rendered.contains('<a href=')
+        !rendered.contains('&lt;a')
+
+        where:
+        [bundle, key] << [
+            MESSAGE_BUNDLES,
+            ['project.file.readme.md.help.markdown', 'project.file.motd.md.help.markdown']
+        ].combinations()
+    }
 }
