@@ -100,6 +100,18 @@ describe("ActivityList next UI table", () => {
     expect(wrapper.findComponent(OffsetPagination).exists()).toBe(false);
   });
 
+  it("navigates to the execution permalink when a row is clicked in the next UI", async () => {
+    const wrapper = await mountActivityList("next");
+    const permalink = "/project/aaa/execution/show/42";
+
+    await wrapper
+      .findComponent(ActivityListEaTable)
+      .vm.$emit("row-click", { ...cloneDeep(mockReports[0]), permalink });
+    await flushPromises();
+
+    expect(window.location.pathname).toBe(permalink);
+  });
+
   it("renders the columns a page asks for", async () => {
     (loadJsonData as jest.Mock).mockReturnValue({ uiType: "next" });
     const wrapper = shallowMount(ActivityList, {

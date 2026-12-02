@@ -675,7 +675,7 @@ describe("ActivityListEaTable", () => {
       });
 
       await wrapper
-        .find("tr.activity-ea-row-42 td")
+        .find('[data-testid="activity-ea-status-42"]')
         .trigger("auxclick", { button: 1 });
 
       expect(open).toHaveBeenCalledWith(permalink, "_blank");
