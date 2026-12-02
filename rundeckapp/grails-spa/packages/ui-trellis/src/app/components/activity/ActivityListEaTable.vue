@@ -822,10 +822,19 @@ export default defineComponent({
         this.highlightId !== null &&
         String(this.highlightId) === String(execution.id);
       const selected = this.isSelected(execution);
+      const rowIdClass =
+        execution.id !== undefined
+          ? { [`activity-ea-row-${execution.id}`]: true }
+          : {};
       if (!this.legacyRowClasses) {
-        return { highlight, "activity-ea-table__row--selected": selected };
+        return {
+          ...rowIdClass,
+          highlight,
+          "activity-ea-table__row--selected": selected,
+        };
       }
       return {
+        ...rowIdClass,
         link: true,
         activity_row: true,
         autoclickable: true,
@@ -845,19 +854,25 @@ export default defineComponent({
         return;
       }
       const target = event.target as HTMLElement | null;
-      if (!target || target.closest("a")) {
+      if (
+        !target ||
+        target.closest("a, button, input, label, select, textarea")
+      ) {
         return;
       }
-      // Identify the row by its execution link, so pinned (running) rows and
-      // paged rows resolve the same way regardless of their position.
-      const testId = target
-        .closest("tr")
-        ?.querySelector("a[data-testid^='activity-ea-execution-']")
-        ?.getAttribute("data-testid");
-      const id = Number(testId?.slice("activity-ea-execution-".length));
-      const execution = [...this.pinnedReports, ...this.reports].find(
-        (candidate) => candidate.id === id,
+      // Identify the row by its row-level metadata class so pinned and paged
+      // rows resolve even when the `id` column is omitted.
+      const row = target.closest("tr");
+      const idClass = Array.from(row?.classList ?? []).find((name) =>
+        name.startsWith("activity-ea-row-"),
       );
+      const rawId = idClass?.slice("activity-ea-row-".length);
+      const execution =
+        rawId !== undefined
+          ? [...this.pinnedReports, ...this.reports].find(
+              (candidate) => String(candidate.id) === rawId,
+            )
+          : undefined;
       if (execution?.permalink) {
         window.open(execution.permalink, "_blank");
       }

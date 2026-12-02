@@ -662,5 +662,24 @@ describe("ActivityListEaTable", () => {
         open.mockRestore();
       },
     );
+
+    it("opens a middle-clicked row in a new tab even when columns omit id", async () => {
+      const open = jest.spyOn(window, "open").mockImplementation(() => null);
+      const permalink = "/project/aaa/execution/show/42";
+      const wrapper = await createWrapper({
+        props: {
+          columns: ["status", "title"],
+          middleClickOpensTab: true,
+          reports: [{ ...report, id: 42, permalink }],
+        },
+      });
+
+      await wrapper
+        .find("tr.activity-ea-row-42 td")
+        .trigger("auxclick", { button: 1 });
+
+      expect(open).toHaveBeenCalledWith(permalink, "_blank");
+      open.mockRestore();
+    });
   });
 });
