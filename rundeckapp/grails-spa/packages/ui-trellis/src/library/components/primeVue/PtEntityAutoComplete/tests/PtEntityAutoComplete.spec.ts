@@ -246,6 +246,49 @@ describe("PtEntityAutoComplete", () => {
       ).toBeFalsy();
       (console.error as jest.Mock).mockRestore();
     });
+
+    it("renders the empty slot when supplied and a search returns no matches", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue([]);
+      const wrapper = mount(PtEntityAutoComplete, {
+        props: {
+          modelValue: [],
+          multiple: true,
+          search,
+          delay: 0,
+          inputTestid: "entity-search-input",
+        },
+        slots: {
+          empty: () => h("div", { "data-testid": "custom-empty" }, "No nodes"),
+        },
+        global: { components: { AutoComplete } },
+      });
+      try {
+        expect(
+          wrapper.findComponent(AutoComplete).props("showEmptyMessage"),
+        ).toBe(true);
+        expect(
+          wrapper.findComponent(AutoComplete).props("suggestions"),
+        ).toBeFalsy();
+
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("missing");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        expect(
+          wrapper.findComponent(AutoComplete).props("suggestions"),
+        ).toEqual([]);
+        expect(
+          document.body.querySelector('[data-testid="custom-empty"]')
+            ?.textContent,
+        ).toBe("No nodes");
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe("selecting an entity", () => {
@@ -452,6 +495,70 @@ describe("PtEntityAutoComplete", () => {
 
         expect(order).toEqual(["native-hide", "show"]);
       } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("sets aria-multiselectable and option aria-selected from selectedValues in multiple mode", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([JOBS[0]], {
+        search,
+        delay: 0,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        const list = document.body.querySelector<HTMLElement>(
+          ".p-autocomplete-list",
+        );
+        expect(list?.getAttribute("aria-multiselectable")).toBe("true");
+
+        const options = document.body.querySelectorAll<HTMLElement>(
+          ".p-autocomplete-option",
+        );
+        expect(options).toHaveLength(2);
+        expect(options[0].getAttribute("aria-selected")).toBe("true");
+        expect(options[1].getAttribute("aria-selected")).toBe("false");
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("does not reopen the overlay when Tab selects the focused option with keepOpenOnSelect enabled", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([], {
+        search,
+        delay: 0,
+        keepOpenOnSelect: true,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        const autoComplete = wrapper.findComponent(AutoComplete);
+        const showSpy = jest.spyOn(
+          autoComplete.vm as unknown as { show: () => void },
+          "show",
+        );
+
+        await input.trigger("keydown", { code: "Tab", key: "Tab" });
+        await wrapper.vm.$nextTick();
+        jest.runAllTimers();
+
+        expect(wrapper.emitted("update:modelValue")![0]).toEqual([[JOBS[0]]]);
+        expect(showSpy).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
         jest.useRealTimers();
       }
     });

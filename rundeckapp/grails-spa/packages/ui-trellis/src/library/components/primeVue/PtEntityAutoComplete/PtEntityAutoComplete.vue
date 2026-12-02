@@ -38,7 +38,7 @@
         :delay="delay"
         :auto-option-focus="true"
         :complete-on-focus="minChars === 0 && !readOnly"
-        :show-empty-message="false"
+        :show-empty-message="hasEmptySlot"
         :pt="inputPassThrough"
         @update:model-value="onValueUpdate"
         @complete="onComplete"
@@ -77,9 +77,6 @@
         </template>
         <template v-if="$slots.loader" #loader="slotProps">
           <slot name="loader" v-bind="slotProps" />
-        </template>
-        <template v-if="$slots.content" #content="slotProps">
-          <slot name="content" v-bind="slotProps" />
         </template>
         <template v-if="$slots.optiongroup" #optiongroup="slotProps">
           <slot name="optiongroup" v-bind="slotProps" />
@@ -246,6 +243,7 @@ export default defineComponent({
         : "") as string,
       queryValue: "",
       items: [] as EntitySuggestion[],
+      hasCompletedSearch: false,
       /** Sequence of the most recently issued search, to drop stale results. */
       requestSeq: 0,
       reopenTimer: null as ReturnType<typeof setTimeout> | null,
@@ -262,27 +260,36 @@ export default defineComponent({
         ? this.modelValue
         : [];
     },
+    /** Whether the caller provided custom empty-state content. */
+    hasEmptySlot(): boolean {
+      return Boolean(this.$slots.empty);
+    },
     /**
      * Suggestions handed to PrimeVue, or `undefined` when there are none.
      *
      * PrimeVue treats an empty array as a completed search and keeps
      * re-opening the overlay, which makes it flicker while editing a value with
-     * no matches; `undefined` keeps it closed. Same approach as `PtAutoComplete`.
+     * no matches; `undefined` keeps it closed unless an `empty` slot is supplied
+     * and a search has completed. Same base approach as `PtAutoComplete`.
      */
     visibleSuggestions(): EntitySuggestion[] | undefined {
-      return this.items.length > 0 ? this.items : undefined;
+      if (this.items.length > 0) {
+        return this.items;
+      }
+      return this.hasEmptySlot && this.hasCompletedSearch
+        ? this.items
+        : undefined;
     },
     /**
-     * Attributes forwarded to the inner input element.
+     * Attributes forwarded to PrimeVue internals through its PassThrough API.
      *
      * PrimeVue exposes no `inputProps`, so `readonly` and the test id are
-     * applied through its PassThrough API. `readonly` is used rather than
-     * `disabled` so the value stays visible and selectable, matching the field
-     * this component replaced; suggestions are suppressed separately in
-     * `onComplete`.
+     * applied via `pcInputText.root`. In multiple mode the query string stays
+     * separate from `selectedValues`, so `list` and `option` pass-throughs keep
+     * `aria-multiselectable` and `aria-selected` aligned with `selectedValues`.
      */
     inputPassThrough(): Record<string, unknown> {
-      return {
+      const pt: Record<string, unknown> = {
         pcInputText: {
           root: {
             readonly: this.readOnly || undefined,
@@ -290,6 +297,21 @@ export default defineComponent({
           },
         },
       };
+      if (this.multiple) {
+        pt.list = {
+          "aria-multiselectable": "true",
+        };
+        pt.option = ({
+          context,
+        }: {
+          context?: { option?: EntitySuggestion };
+        }) => ({
+          "aria-selected": context?.option
+            ? this.isSelected(context.option)
+            : false,
+        });
+      }
+      return pt;
     },
   },
   watch: {
@@ -364,16 +386,19 @@ export default defineComponent({
       // already in flight cannot repopulate the list after it was cleared.
       const seq = ++this.requestSeq;
       if (this.readOnly || !this.search || query.length < this.minChars) {
+        this.hasCompletedSearch = false;
         this.items = [];
         return;
       }
       try {
         const results = await this.search(query);
         if (seq === this.requestSeq) {
-          this.items = results || [];
+          this.hasCompletedSearch = true;
+          this.items = Array.isArray(results) ? [...results] : [];
         }
       } catch (e) {
         if (seq === this.requestSeq) {
+          this.hasCompletedSearch = false;
           this.items = [];
         }
         console.error("Error loading autocomplete suggestions:", e);
@@ -388,9 +413,15 @@ export default defineComponent({
         return;
       }
       this.toggleOption(option);
-      if (this.keepOpenOnSelect) {
+      if (this.keepOpenOnSelect && !this.isTabSelection(event)) {
         this.scheduleReopen();
       }
+    },
+
+    /** Whether option selection was triggered by Tab focus navigation. */
+    isTabSelection(event: AutoCompleteOptionSelectEvent): boolean {
+      const originalEvent = event?.originalEvent as KeyboardEvent | undefined;
+      return originalEvent?.key === "Tab" || originalEvent?.code === "Tab";
     },
 
     /** Whether an option is selected, using dataKey when supplied. */
