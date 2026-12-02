@@ -3,7 +3,14 @@ import { NavItem } from "../../../../library/stores/NavBar";
 import { RootStore } from "../../../../library/stores/RootStore";
 
 export const i18nMocks = {
-  $t: (msg: string, count: number): string => {
+  $t: (msg: string, count: number | Record<string, unknown>): string => {
+    // Named params ({ s: 5 }) fill "{s}" placeholders, like vue-i18n.
+    if (count && typeof count === "object") {
+      const template = (messages[msg] as string) || msg;
+      return template.replace(/\{(\w+)\}/g, (match, name) =>
+        name in count ? String(count[name]) : match,
+      );
+    }
     const translations: { [key: string]: string } = {
       execution: count === 1 ? "execution" : "executions",
       "info.newexecutions.since.0":
