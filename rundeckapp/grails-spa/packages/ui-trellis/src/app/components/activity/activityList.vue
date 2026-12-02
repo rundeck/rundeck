@@ -583,6 +583,7 @@
       :loading="loading"
       :columns="nextUiColumns"
       :selectable="false"
+      :selected-ids="[]"
       :show-toolbar="false"
       :job-id-filter="query.jobIdFilter"
       :has-active-filters="hasActiveFilters"

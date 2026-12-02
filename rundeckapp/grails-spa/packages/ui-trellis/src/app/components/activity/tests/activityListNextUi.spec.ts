@@ -89,6 +89,7 @@ describe("ActivityList next UI table", () => {
     expect(wrapper.find('[data-testid="page-info"]').exists()).toBe(false);
     expect(table.props("showToolbar")).toBe(false);
     expect(table.props("selectable")).toBe(false);
+    expect(table.props("selectedIds")).toEqual([]);
     expect(table.props("reports")).toHaveLength(mockReports.length);
     expect(
       wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
