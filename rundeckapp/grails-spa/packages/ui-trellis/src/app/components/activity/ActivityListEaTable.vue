@@ -1,5 +1,5 @@
 <template>
-  <div class="activity-ea-table">
+  <div class="activity-ea-table" @auxclick="onAuxClick">
     <div v-if="showToolbar" class="activity-ea-table__toolbar">
       <span
         class="activity-ea-table__count text-heading--md"
@@ -181,9 +181,16 @@
                 @click.stop
                 @change="toggleSelection(data)"
               />
-              <span :data-testid="`activity-ea-execution-${data.id}`">
+              <a
+                :href="data.permalink"
+                :target="executionLinkTarget"
+                rel="noopener noreferrer"
+                :data-testid="`activity-ea-execution-${data.id}`"
+                @click.stop
+                @click.middle.stop
+              >
                 #{{ data.id }}
-              </span>
+              </a>
             </div>
           </template>
         </Column>
@@ -588,6 +595,16 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Where the execution ID link opens: "_blank" (new tab) or "_self". */
+    executionLinkTarget: {
+      type: String as PropType<"_blank" | "_self">,
+      default: "_blank",
+    },
+    /** Opens the execution in a new tab when a row is middle-clicked. */
+    middleClickOpensTab: {
+      type: Boolean,
+      default: false,
+    },
     /** Job ID filter of the current query, used to flag referenced jobs. */
     jobIdFilter: {
       type: String,
@@ -805,10 +822,19 @@ export default defineComponent({
         this.highlightId !== null &&
         String(this.highlightId) === String(execution.id);
       const selected = this.isSelected(execution);
+      const rowIdClass =
+        execution.id !== undefined
+          ? { [`activity-ea-row-${execution.id}`]: true }
+          : {};
       if (!this.legacyRowClasses) {
-        return { highlight, "activity-ea-table__row--selected": selected };
+        return {
+          ...rowIdClass,
+          highlight,
+          "activity-ea-table__row--selected": selected,
+        };
       }
       return {
+        ...rowIdClass,
         link: true,
         activity_row: true,
         autoclickable: true,
@@ -821,6 +847,35 @@ export default defineComponent({
         highlight,
         "activity-ea-table__row--selected": selected,
       };
+    },
+    /** Opens the middle-clicked row's execution in a new tab. */
+    onAuxClick(event: MouseEvent) {
+      if (!this.middleClickOpensTab || event.button !== 1) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        !target ||
+        target.closest("a, button, input, label, select, textarea")
+      ) {
+        return;
+      }
+      // Identify the row by its row-level metadata class so pinned and paged
+      // rows resolve even when the `id` column is omitted.
+      const row = target.closest("tr");
+      const idClass = Array.from(row?.classList ?? []).find((name) =>
+        name.startsWith("activity-ea-row-"),
+      );
+      const rawId = idClass?.slice("activity-ea-row-".length);
+      const execution =
+        rawId !== undefined
+          ? [...this.pinnedReports, ...this.reports].find(
+              (candidate) => String(candidate.id) === rawId,
+            )
+          : undefined;
+      if (execution?.permalink) {
+        window.open(execution.permalink, "_blank");
+      }
     },
     /** Relative completion time; calendar wording within the last week. */
     relativeDate(date: string): string {
