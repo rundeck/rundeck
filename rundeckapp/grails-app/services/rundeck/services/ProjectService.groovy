@@ -24,6 +24,7 @@ import com.dtolabs.rundeck.app.support.ProjectArchiveParams
 import com.dtolabs.rundeck.core.authorization.AuthContext
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.authorization.Validation
+import com.dtolabs.rundeck.core.utils.WebRequestBinding
 import com.dtolabs.rundeck.core.common.IFilesystemFramework
 import com.dtolabs.rundeck.core.common.IFramework
 import com.dtolabs.rundeck.core.common.IRundeckProject
@@ -1970,8 +1971,14 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
 
         log.info("Deferring deletion of project ${project.name} to background task.")
 
+        // The task decorator binds the DELETE request onto this worker, but that request is
+        // answered right away and Jetty recycles it while the deletion is still running; reading it
+        // then (the link generator does, per execution, when removing its remote log) throws and
+        // aborts the delete. Nothing here needs the request, so run without it.
         def promise = Promises.task {
-                return deleteProjectInternal(project, framework, authContext, username)
+            return WebRequestBinding.withoutBoundRequest {
+                deleteProjectInternal(project, framework, authContext, username)
+            }
         }
         promise.onComplete { DeleteResponse it ->
             log.info("Deletion of Project [${project.name}] finished with success [${it.success}]: ${it.error}")
