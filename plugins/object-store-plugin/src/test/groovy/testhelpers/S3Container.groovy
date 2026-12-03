@@ -30,7 +30,7 @@ class S3Container extends GenericContainer<S3Container> {
 
     S3Container() {
         // renovate: datasource=docker depName=rustfs/rustfs
-        this("rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2")
+        this("rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c")
     }
 
     S3Container(String dockerImageName) {

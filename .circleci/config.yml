@@ -75,7 +75,7 @@ executors:
   # Main docker executor (cimg/openjdk:17.0 includes Eclipse Temurin JDK 17)
   docker-builder:
     docker:
-      - image: cimg/openjdk:17.0.21@sha256:5e03ff3d2e6f863cdb37c51b4fa8a34e2519392d914ccd324b1d5efb23970420
+      - image: cimg/openjdk:17.0.21@sha256:38864f760492bb9503c2a345072945429b09a11efb2d02d56bd180421fae6ca1
     parameters:
       # we set the resource class to small by default
       # however, any job that uses the setup_remote_docker step will be
