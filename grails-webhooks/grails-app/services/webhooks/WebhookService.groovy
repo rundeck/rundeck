@@ -39,6 +39,8 @@ import org.rundeck.app.spi.Services
 import org.rundeck.app.spi.SimpleServiceProvider
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
+import webhooks.plugins.JobRunWebhookEventPlugin
+import webhooks.template.WebhookTemplateCache
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.transaction.annotation.Propagation
 import webhooks.authenticator.AuthorizationHeaderAuthenticator
@@ -76,6 +78,11 @@ class WebhookService {
                                                                   PropertyScope.Instance).instance
 
         PluginAdapterUtility.setConfig(plugin, pluginConfig)
+        if (plugin instanceof JobRunWebhookEventPlugin) {
+            plugin.templateCacheEnabled = WebhookTemplateCache.isEnabled(
+                featureService?.featurePresent(Features.WEBHOOK_TEMPLATE_CACHE, true) ?: false
+            )
+        }
 
         plugin.requestHeadersToCopy?.each { hdr -> data.headers[hdr] = request.getHeader(hdr)}
 
