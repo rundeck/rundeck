@@ -60,7 +60,7 @@
 <script type="text/javascript">
 function updateEncrypterProps() {
     jQuery.ajax({
-        url: "${f.createLink(controller:'passwordUtility',action:'selectedEncrypterProps')}",
+        url: "${createLink(controller:'passwordUtility',action:'selectedEncrypterProps')}",
         data: {selectedEncrypter:jQuery("#encrypter").val()},
         type: 'get',
         success : function (data) { jQuery('#encryptionFormProps').html(data) }
