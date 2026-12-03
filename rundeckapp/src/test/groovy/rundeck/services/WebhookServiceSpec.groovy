@@ -59,6 +59,7 @@ import spock.lang.Specification
 import spock.lang.Unroll
 import webhooks.Webhook
 import webhooks.WebhookService
+import webhooks.plugins.JobRunWebhookEventPlugin
 
 import jakarta.servlet.http.HttpServletRequest
 
@@ -140,6 +141,46 @@ class WebhookServiceSpec extends Specification implements ServiceUnitTest<Webhoo
         responder instanceof DefaultWebhookResponder
 
     }
+    @Unroll
+    def "process webhook sets Run Job template cache from feature flag #feature"() {
+        given:
+        def mockUserAuth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> { "webhookUser" }
+        }
+        WebhookDataImpl data = new WebhookDataImpl()
+        data.webhook = "testhook"
+        data.project = "proj"
+        data.data = new ByteArrayInputStream("{}".bytes)
+        service.storageService = Mock(MockStorageService)
+        service.gormEventStoreService = Mock(EventStoreService) {
+            scoped(_,_) >> { Mock(EventStoreService) }
+        }
+        service.rundeckAuthorizedServicesProvider = Mock(AuthorizedServicesProvider) {
+            getServicesWith(_) >> new SimpleServiceProvider([:])
+        }
+        service.frameworkService = Mock(MockFrameworkService) {
+            getFrameworkPropertyResolver(_,_) >> { Mock(PropertyResolver) }
+        }
+        service.featureService = Mock(FeatureService) {
+            featurePresent(Features.WEBHOOK_TEMPLATE_CACHE, true) >> feature
+        }
+        def plugin = Spy(JobRunWebhookEventPlugin) {
+            onEvent(_, _) >> new DefaultWebhookResponder()
+        }
+        service.pluginService = Mock(MockPluginService) {
+            configurePlugin("webhook-run-job", _, _,_) >> { new ConfiguredPlugin<WebhookEventPlugin>(plugin, [:] ) }
+        }
+
+        when:
+        service.processWebhook("webhook-run-job","{}",data,mockUserAuth,Mock(HttpServletRequest))
+
+        then:
+        plugin.templateCacheEnabled == feature
+
+        where:
+        feature << [true, false]
+    }
+
     def "process webhook event store usage"() {
         given:
         def mockUserAuth = Mock(UserAndRolesAuthContext) {

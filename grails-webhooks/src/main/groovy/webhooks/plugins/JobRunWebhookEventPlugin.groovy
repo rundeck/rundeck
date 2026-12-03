@@ -37,6 +37,7 @@ import com.dtolabs.rundeck.plugins.webhook.WebhookEventPlugin
 import com.dtolabs.rundeck.plugins.webhook.WebhookResponder
 import com.fasterxml.jackson.databind.ObjectMapper
 import groovy.text.SimpleTemplateEngine
+import webhooks.template.WebhookTemplateCache
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -66,6 +67,12 @@ class JobRunWebhookEventPlugin implements WebhookEventPlugin {
 
     @PluginProperty(title="As User", description = "Username to run job as, leave blank for default, requires authorization.")
     String asUser
+
+    /**
+     * When true, templates are rendered through {@link WebhookTemplateCache}. Set by the webhook service
+     * from {@code rundeck.feature.webhookTemplateCache.enabled}. Not a plugin property.
+     */
+    boolean templateCacheEnabled = false
 
     @Override
     WebhookResponder onEvent(final WebhookEventContext context, final WebhookData data) throws WebhookEventException {
@@ -100,17 +107,17 @@ class JobRunWebhookEventPlugin implements WebhookEventPlugin {
                 throw new WebhookEventException(ex,"Unable to parse posted JSON data",WebhookJobRunHandlerFailureReason.JsonParseError)
             }
 
-            expandedJobId = groovyTemplate(jobId,dataContext)
+            expandedJobId = groovyTemplate(jobId,dataContext, templateCacheEnabled)
 
             JobReference jobReference = jobService.jobForID(
                     expandedJobId, data.project
             )
 
-            def expandedNodeFilter = groovyTemplate(nodeFilter, dataContext)
-            def expandedAsUser = groovyTemplate(asUser, dataContext)
+            def expandedNodeFilter = groovyTemplate(nodeFilter, dataContext, templateCacheEnabled)
+            def expandedAsUser = groovyTemplate(asUser, dataContext, templateCacheEnabled)
 
             String[] args = argString ? OptsUtil.burst(argString) : new String[0]
-            String[] expandedArgs = args.collect { groovyTemplate(it,dataContext) }
+            String[] expandedArgs = args.collect { groovyTemplate(it,dataContext, templateCacheEnabled) }
             String expandedArgString = OptsUtil.join(expandedArgs)
             log.info(
                     "starting job ${expandedJobId} with args: ${expandedArgString}, " +
@@ -148,8 +155,37 @@ class JobRunWebhookEventPlugin implements WebhookEventPlugin {
         }
     }
 
+    /**
+     * Renders a template without the cache.
+     *
+     * @param input template text
+     * @param data binding
+     * @return rendered text, or empty string for empty input
+     * @throws WebhookEventException with {@code DataSubstitutionError} on compile or render failure
+     */
     static String groovyTemplate(String input, Map data) throws WebhookEventException {
+        return groovyTemplate(input, data, false)
+    }
+
+    /**
+     * Renders a template, optionally through the shared compiled-template cache.
+     *
+     * @param input template text
+     * @param data binding
+     * @param cached true to reuse compiled templates via {@link WebhookTemplateCache}
+     * @return rendered text, or empty string for empty input
+     * @throws WebhookEventException with {@code DataSubstitutionError} on compile or render failure
+     */
+    static String groovyTemplate(String input, Map data, boolean cached) throws WebhookEventException {
         if(!input || input.isEmpty()) return ""
+        if(cached) {
+            if(!WebhookTemplateCache.needsCompilation(input)) return input
+            try {
+                return WebhookTemplateCache.renderCached(input, data)
+            } catch(GroovyRuntimeException ex) {
+                throw new WebhookEventException(ex, "Failed to substitute data", WebhookJobRunHandlerFailureReason.DataSubstitutionError)
+            }
+        }
         def engine = new SimpleTemplateEngine()
 
         try {
