@@ -42,7 +42,7 @@ class UserActionService implements LogoutHandler{
     void handleAuthenticationFailureServiceExceptionEvent(AuthenticationFailureServiceExceptionEvent event) {
         def username = extractUsername(event?.authentication)
         if (username != null) {
-            log.warn("Failed login attempt (JAAS) for user: ${username}")
+            log.warn("Failed login attempt (JAAS) for user: ${safeLogName(event?.authentication, username)}")
         } else {
             log.error("Null user name on handleAuthenticationFailureServiceExceptionEvent")
         }
@@ -55,6 +55,27 @@ class UserActionService implements LogoutHandler{
         }else{
             log.error("Null user name on logout event")
         }
+    }
+
+    /** Placeholder logged in place of a bearer token. */
+    static final String REDACTED_TOKEN = '[bearer token redacted]'
+
+    /** Compact JWS/JWT shape: three base64url segments, the first one a JSON header ({@code eyJ...}). */
+    private static final java.util.regex.Pattern JWT_SHAPE = ~/^eyJ[\w-]*\.[\w-]+\.[\w-]*$/
+
+    /**
+     * Returns the name that is safe to write to the log. A bearer-token authentication carries the raw
+     * access token as its name, so it is replaced by a fixed placeholder; so is any name shaped like a JWT.
+     *
+     * @param authentication the failed authentication
+     * @param username the name extracted from it
+     * @return the username, or {@link #REDACTED_TOKEN} when it is a credential
+     */
+    static String safeLogName(Authentication authentication, String username) {
+        if (authentication?.getClass()?.simpleName == 'BearerTokenAuthenticationToken' || JWT_SHAPE.matcher(username).matches()) {
+            return REDACTED_TOKEN
+        }
+        return username
     }
 
     /**
