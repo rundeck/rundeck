@@ -22,6 +22,7 @@ import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.jobs.JobReference
 import com.dtolabs.rundeck.core.plugins.CloseableProvider
 import com.dtolabs.rundeck.core.plugins.Closeables
+import com.dtolabs.rundeck.core.plugins.configuration.ConfigurationException
 import com.dtolabs.rundeck.core.plugins.configuration.Property
 import com.dtolabs.rundeck.plugins.scm.JobExportReference
 import com.dtolabs.rundeck.core.jobs.JobRevReference
@@ -72,6 +73,7 @@ import rundeck.services.scm.ScmPluginConfigData
 import rundeck.services.scm.ScmSecurityConfigLookup
 import rundeck.services.scm.ScmUser
 
+import java.nio.file.Path
 import java.util.function.Function
 import java.util.function.Predicate
 
@@ -398,6 +400,52 @@ class ScmService {
         )
     }
 
+    private Map validateAndNormalizeScmConfig(String integration, String project, String type, Map config)
+            throws ScmPluginInvalidInput
+    {
+        if (!isGitScmPlugin(integration, type) || !config?.dir) {
+            return config
+        }
+
+        File projectBase = projectBaseDir(project)
+        File requestedDir
+        try {
+            requestedDir = new File(config.dir as String).canonicalFile
+        } catch (IOException e) {
+            throw invalidScmDir("Base Directory could not be resolved.", e.message)
+        }
+
+        if (!isContainedBy(projectBase, requestedDir)) {
+            throw invalidScmDir(
+                    "Base Directory must be within the Rundeck project directory: ${projectBase.absolutePath}.",
+                    requestedDir.absolutePath
+            )
+        }
+
+        Map normalized = new LinkedHashMap(config)
+        normalized.dir = requestedDir.absolutePath
+        normalized
+    }
+
+    private boolean isGitScmPlugin(String integration, String type) {
+        (integration == EXPORT && type == 'git-export') || (integration == IMPORT && type == 'git-import')
+    }
+
+    private File projectBaseDir(String project) {
+        new File(frameworkService.rundeckFramework.frameworkProjectsBaseDir, project).canonicalFile
+    }
+
+    private static boolean isContainedBy(File parent, File child) {
+        Path parentPath = parent.toPath()
+        Path childPath = child.toPath()
+        childPath != parentPath && childPath.startsWith(parentPath)
+    }
+
+    private static ScmPluginInvalidInput invalidScmDir(String message, String detail = null) {
+        String fullMessage = detail ? "${message} ${detail}" : message
+        new ScmPluginInvalidInput(fullMessage, Validator.errorReport('dir', fullMessage))
+    }
+
     /**
      * Track deleted jobs by repo path
      * Project->[ repoPath -> [id: jobid, jobAndGroupPath: String] ]
@@ -509,7 +557,8 @@ class ScmService {
                     validation?.report
             )
         }
-        def loaded = loadPluginWithConfig(integration, context, type, config)
+        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
+        def loaded = loadPluginWithConfig(integration, context, type, normalizedConfig)
 
         JobChangeListener changeListener
         if (integration == EXPORT) {
@@ -608,16 +657,23 @@ class ScmService {
             return [valid: false, report: validation?.report]
         }
 
+        Map normalizedConfig
+        try {
+            normalizedConfig = validateAndNormalizeScmConfig(integration, project, type, config)
+        } catch (ScmPluginInvalidInput e) {
+            return [valid: false, report: e.report]
+        }
+
         def scmPluginConfig = new ScmPluginConfig(new Properties(), PREFIXES[integration])
-        scmPluginConfig.config = config
+        scmPluginConfig.config = normalizedConfig
         scmPluginConfig.type = type
         scmPluginConfig.enabled = true
         scmPluginConfig.setSetting("username", auth.username)
         scmPluginConfig.setSetting("roles", auth.roles as List)
-        storeConfig(scmPluginConfig, project, integration)
         try {
             def context = scmOperationContext(auth, project)
-            def plugin = initPlugin(integration, context, type, config)
+            def plugin = initPlugin(integration, context, type, normalizedConfig)
+            storeConfig(scmPluginConfig, project, integration)
             if (integration == IMPORT) {
                 def nextAction = plugin.getSetupAction(context)
                 if (nextAction) {
@@ -627,6 +683,8 @@ class ScmService {
             return [valid: true, plugin: plugin]
         } catch (ScmPluginInvalidInput e) {
             return [valid: false, report: e.report]
+        } catch (ConfigurationException e) {
+            return [error: true, message: e.message]
         } catch (ScmPluginException e) {
             return [error: true, message: e.message]
         }
@@ -770,14 +828,23 @@ class ScmService {
             if (scmPluginConfig.type != type) {
                 throw new IllegalArgumentException("Plugin type ${type} for ${integration} is not configured")
             }
-            scmPluginConfig.enabled = false
-            storeConfig(scmPluginConfig, project, integration)
+        } else {
+            return [valid: false, message: "No ${integration} plugin configured"]
         }
 
         def context = scmOperationContext(auth, project)
+        Map normalizedConfig
+        try {
+            normalizedConfig = validateAndNormalizeScmConfig(integration, project, type, scmPluginConfig.config)
+        } catch (ScmPluginInvalidInput e) {
+            return [valid: false, message: e.message, report: e.report]
+        }
 
         try{
-            def loaded = loadPluginWithConfig(integration, context, type, scmPluginConfig.config, false)
+            scmPluginConfig.config = normalizedConfig
+            scmPluginConfig.enabled = false
+            storeConfig(scmPluginConfig, project, integration)
+            def loaded = loadPluginWithConfig(integration, context, type, normalizedConfig, false)
             try{
                 jobMetadataService.removeProjectPluginMeta(project, integration == EXPORT ? STORAGE_NAME_EXPORT:STORAGE_NAME_IMPORT)
                 loaded?.provider?.totalClean()
@@ -1607,7 +1674,7 @@ class ScmService {
     private List<String> loadInputTrackingItems(String project) {
         def pluginConfig = pluginConfigService.loadScmConfig(project, pathForConfigFile(IMPORT), IMPORT_PREF)
 
-        return pluginConfig.getSettingList('trackedItems')
+        return pluginConfig?.getSettingList('trackedItems')
     }
 
     public fixExportStatus(UserAndRolesAuthContext auth, String project, List<ScheduledExecution> jobs, Map<String, Map> jobsPluginMeta = null){
