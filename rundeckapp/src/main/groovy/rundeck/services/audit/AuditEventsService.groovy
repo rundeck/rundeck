@@ -10,6 +10,7 @@ import com.dtolabs.rundeck.plugins.ServiceNameConstants
 import com.dtolabs.rundeck.plugins.audit.AuditEventListener
 import com.dtolabs.rundeck.plugins.audit.AuditEventListenerPlugin
 import grails.events.annotation.Subscriber
+import com.dtolabs.rundeck.core.authentication.Group
 import grails.util.Holders
 import groovy.transform.PackageScope
 import org.grails.web.servlet.mvc.GrailsWebRequest
@@ -28,12 +29,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent
 import org.springframework.security.authentication.event.AuthenticationFailureServiceExceptionEvent
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent
+import org.springframework.security.authentication.AnonymousAuthenticationToken
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.security.web.authentication.logout.LogoutHandler
 import rundeck.services.FrameworkService
 
 
+import javax.security.auth.Subject
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import java.util.concurrent.CopyOnWriteArrayList
@@ -104,11 +107,50 @@ class AuditEventsService
     }
     @Subscriber('audit.job.update')
     void publishJobUpdateEvent(JobUpdateAuditEvent event) {
-        eventBuilder()
+        def builder = eventBuilder()
                 .setResourceType(ResourceTypes.JOB)
                 .setActionType(event.isnew ? ActionTypes.CREATE : ActionTypes.UPDATE)
                 .setResourceName("${event.project}:${event.jobUuid}:${event.fullName}")
-                .publish()
+        if (event.username) {
+            // the user captured on the request thread; this subscriber has no request of its own
+            builder.setUsername(event.username).setUserRoles(event.userRoles ?: [])
+        }
+        builder.publish()
+    }
+
+    /**
+     * Resolves the user acting in the current request, for an event that is published without an
+     * explicit user.
+     * <p>
+     * The Spring Security context is used when it holds an authenticated, non-anonymous user, which
+     * is the case for a browser session. API token authentication does not populate that context:
+     * {@code SetUserInterceptor} records the token's owner in the request instead
+     * ({@code authenticatedUser} and the {@code subject}), so the request is the fallback.
+     * Must be called on the request thread.
+     *
+     * @return the acting user, or null when there is neither an authenticated context nor a request user
+     */
+    AuditActor resolveCurrentActor() {
+        Authentication auth = SecurityContextHolder.context?.authentication
+        if (auth && !(auth instanceof AnonymousAuthenticationToken)) {
+            String name = extractUsername(auth)
+            if (name) {
+                return new AuditActor(name, extractAuthorities(auth))
+            }
+        }
+        try {
+            def request = WebUtils.retrieveGrailsWebRequest()?.request
+            String name = request?.getAttribute('authenticatedUser') as String
+            if (name) {
+                def subject = request.getAttribute('subject')
+                List<String> roles = subject instanceof Subject ?
+                        ((Subject) subject).getPrincipals(Group).collect { it.name } : []
+                return new AuditActor(name, roles)
+            }
+        } catch (IllegalStateException e) {
+            LOG.debug("Resolving the audit user outside of web request context: " + e.getMessage(), e)
+        }
+        return null
     }
     /**
      * Returns the cache of listener plugins.
@@ -311,11 +353,17 @@ class AuditEventsService
      */
     private dispatchEvent(AuditEventBuilder eventBuilder) {
 
-        // If no user specified, set the user from the current context.
+        // If no user specified, set the user from the current context or request.
         if (!eventBuilder.username) {
-            Authentication auth = SecurityContextHolder.context.authentication
-            eventBuilder.setUsername(extractUsername(auth))
-            eventBuilder.setUserRoles(extractAuthorities(auth))
+            AuditActor actor = resolveCurrentActor()
+            if (actor) {
+                eventBuilder.setUsername(actor.username)
+                eventBuilder.setUserRoles(actor.roles)
+            } else {
+                Authentication auth = SecurityContextHolder.context.authentication
+                eventBuilder.setUsername(extractUsername(auth))
+                eventBuilder.setUserRoles(extractAuthorities(auth))
+            }
         }
 
         // Add request data if not defined.

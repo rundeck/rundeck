@@ -34,6 +34,8 @@ import rundeck.data.job.RdOption
 import rundeck.data.job.reference.JobReferenceImpl
 import rundeck.data.job.reference.JobRevReferenceImpl
 import rundeck.data.validation.exception.DataValidationException
+import rundeck.services.audit.AuditActor
+import rundeck.services.audit.AuditEventsService
 import rundeck.services.audit.JobUpdateAuditEvent
 import rundeck.services.data.ScheduledExecutionDataService
 
@@ -49,6 +51,8 @@ class RdJobService {
     RundeckJobDefinitionManager rundeckJobDefinitionManager
     @Autowired
     FrameworkService frameworkService
+    @Autowired(required = false)
+    AuditEventsService auditEventsService
     @Autowired
     JobSchedulesService jobSchedulesService
     @Autowired
@@ -144,7 +148,12 @@ class RdJobService {
 
     @Publisher('audit.job.update')
     JobUpdateAuditEvent publishJobUpdateAuditEvent(ScheduledExecution se, boolean isnew) {
-        return new JobUpdateAuditEvent(jobUuid: se.uuid, project: se.project, fullName: se.generateFullName(), isnew: isnew)
+        // resolved here, on the request thread: the subscriber that writes the audit event does not run on it
+        AuditActor actor = auditEventsService?.resolveCurrentActor()
+        return new JobUpdateAuditEvent(
+                jobUuid: se.uuid, project: se.project, fullName: se.generateFullName(), isnew: isnew,
+                username: actor?.username, userRoles: actor?.roles ?: []
+        )
     }
 
     void runComponentBeforeSave(String username, RdJob rdJob) {
