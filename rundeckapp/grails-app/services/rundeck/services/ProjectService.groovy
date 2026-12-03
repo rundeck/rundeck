@@ -523,15 +523,21 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
         def summary = new ArchiveRequestProgress()
         def request = new ArchiveRequest(summary: summary, token: token)
 
+        // The task decorator binds the originating request onto this worker, but Jetty recycles it once
+        // the response completes while the export is still running; reading it then (the link
+        // generator does, per execution, when resolving the log storage path) throws and fails the
+        // export. Nothing here needs the request, so run without it.
         def p = Promises.task {
-            try {
-                ScheduledExecution.withNewSession {
-                    request.file = exportProjectToFile(project, framework, summary, options, authContext)
-                    log.debug("Async archive request with token ${token} finished successfully")
+            WebRequestBinding.withoutBoundRequest {
+                try {
+                    ScheduledExecution.withNewSession {
+                        request.file = exportProjectToFile(project, framework, summary, options, authContext)
+                        log.debug("Async archive request with token ${token} finished successfully")
+                    }
+                } catch (Throwable t) {
+                    log.error("Async archive request with token ${token} failed: ${t}", t)
+                    request.exception = t
                 }
-            } catch (Throwable t) {
-                log.error("Async archive request with token ${token} failed: ${t}", t)
-                request.exception = t
             }
         }
         //store in map
@@ -552,19 +558,23 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
         def summary = new ExportFileProgress()
         def request = new ExportFileRequest(summary: summary, token: token)
 
+        // Run without the originating request: Jetty recycles it while the export is still running
+        // (see exportProjectToFileAsync), and the export does not need it.
         def p = Promises.task {
-            try {
-                ScheduledExecution.withNewSession {
-                    request.project = archiveParams.targetproject
-                    request.apitoken = archiveParams.apitoken
-                    request.instance = instanceUrl
-                    request.result = exportProjectToInstance(project, framework, summary, archiveParams, authContext)
-                    request.file = request.result.file
-                    projectLogger.info("Export [" + project.name + "] to [" + instanceUrl + "]/" + project + " succeeded")
+            WebRequestBinding.withoutBoundRequest {
+                try {
+                    ScheduledExecution.withNewSession {
+                        request.project = archiveParams.targetproject
+                        request.apitoken = archiveParams.apitoken
+                        request.instance = instanceUrl
+                        request.result = exportProjectToInstance(project, framework, summary, archiveParams, authContext)
+                        request.file = request.result.file
+                        projectLogger.info("Export [" + project.name + "] to [" + instanceUrl + "]/" + project + " succeeded")
+                    }
+                } catch (Throwable t) {
+                    projectLogger.info("Export of ${project.name} failed: ${t}", t)
+                    request.exception = t
                 }
-            } catch (Throwable t) {
-                projectLogger.info("Export of ${project.name} failed: ${t}", t)
-                request.exception = t
             }
         }
         //store in map
