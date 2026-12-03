@@ -70,7 +70,7 @@ class GitExportSetupRequest implements GitSetupRequest<GitExportSetupRequest> {
 
     @Override
     GitExportSetupRequest forProject(String project){
-        this.config.dir = "/home/rundeck/${project}/ScmExport"
+        this.config.dir = "/home/rundeck/projects/${project}/ScmExport"
 
         return this
     }

@@ -18,6 +18,7 @@ package rundeck.services
 
 import com.dtolabs.rundeck.app.internal.framework.RundeckFramework
 import com.dtolabs.rundeck.core.authorization.AuthContextProvider
+import com.dtolabs.rundeck.core.common.Framework
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.common.IRundeckProject
 import com.dtolabs.rundeck.core.common.ProjectManager
@@ -29,6 +30,7 @@ import com.dtolabs.rundeck.core.plugins.Closeables
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyResolver
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyResolverFactory
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyScope
+import com.dtolabs.rundeck.core.plugins.configuration.ConfigurationException
 import com.dtolabs.rundeck.core.plugins.configuration.Validator
 import com.dtolabs.rundeck.core.plugins.views.BasicInputView
 import com.dtolabs.rundeck.plugins.jobs.JobChangeListener
@@ -74,6 +76,12 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         service.userDataProvider = provider
         provider.featureService = Mock(FeatureService){
             featurePresent(Features.CASE_INSENSITIVE_USERNAME) >> false
+        }
+    }
+
+    private Framework rundeckFrameworkWithProjectsBase(File projectsBase) {
+        Mock(Framework) {
+            getFrameworkProjectsBaseDir() >> projectsBase
         }
     }
 
@@ -430,6 +438,119 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         where:
         integration       | _
         ScmService.EXPORT | _
+    }
+
+    def "init git export plugin accepts canonical project-local directory"() {
+        given:
+        String project = 'testProject'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File projectDir = new File(projectsBase, project)
+        File scmDir = new File(projectDir, 'ScmExport')
+        scmDir.mkdirs()
+        def ctx = Mock(ScmOperationContext) {
+            getFrameworkProject() >> project
+        }
+        def config = [dir: scmDir.absolutePath]
+
+        ScmExportPluginFactory exportFactory = Mock(ScmExportPluginFactory)
+        ScmExportPlugin plugin = Mock(ScmExportPlugin)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+        def exportCloser = new TestCloseable()
+        def validated = new ValidatedPlugin(valid: true)
+
+        when:
+        def result = service.initPlugin(ScmService.EXPORT, ctx, 'git-export', config)
+
+        then:
+        1 * service.pluginService.validatePlugin(*_) >> validated
+        1 * service.pluginService.retainPlugin('git-export', _) >> Closeables.closeableProvider(exportFactory, exportCloser)
+        1 * exportFactory.createPlugin(ctx, { it.dir == scmDir.canonicalPath }, true) >> plugin
+        1 * service.jobEventsService.addListenerForProject(_, project)
+        result == plugin
+
+        cleanup:
+        projectsBase?.deleteDir()
+    }
+
+    def "init git plugin rejects base directory outside project directory"() {
+        given:
+        String project = 'testProject'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def ctx = Mock(ScmOperationContext) {
+            getFrameworkProject() >> project
+        }
+        def config = [dir: outsideDir.absolutePath]
+
+        service.pluginService = Mock(PluginService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+        def validated = new ValidatedPlugin(valid: true)
+
+        when:
+        service.initPlugin(integration, ctx, type, config)
+
+        then:
+        1 * service.pluginService.validatePlugin(*_) >> validated
+        0 * service.pluginService.retainPlugin(*_)
+        ScmPluginInvalidInput err = thrown()
+        err.report.errors.dir.contains('Base Directory must be within the Rundeck project directory')
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
+
+        where:
+        integration       | type
+        ScmService.EXPORT | 'git-export'
+        ScmService.IMPORT | 'git-import'
+    }
+
+    def "init git plugin rejects traversal and symlink escapes from project directory"() {
+        given:
+        String project = 'testProject'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File projectDir = new File(projectsBase, project)
+        File siblingDir = new File(projectsBase, 'siblingProject/ScmExport')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        projectDir.mkdirs()
+        siblingDir.mkdirs()
+        java.nio.file.Files.createSymbolicLink(new File(projectDir, 'linked-out').toPath(), outsideDir.toPath())
+        File requestedDir = escapeType == 'sibling' ?
+                new File(projectDir, '../siblingProject/ScmExport') :
+                new File(projectDir, 'linked-out/ScmExport')
+        def ctx = Mock(ScmOperationContext) {
+            getFrameworkProject() >> project
+        }
+
+        service.pluginService = Mock(PluginService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+        def validated = new ValidatedPlugin(valid: true)
+
+        when:
+        service.initPlugin(ScmService.EXPORT, ctx, 'git-export', [dir: requestedDir.absolutePath])
+
+        then:
+        1 * service.pluginService.validatePlugin(*_) >> validated
+        0 * service.pluginService.retainPlugin(*_)
+        ScmPluginInvalidInput err = thrown()
+        err.report.errors.dir.contains('Base Directory must be within the Rundeck project directory')
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
+
+        where:
+        escapeType << ['sibling', 'symlink']
     }
 
     def "init export plugin twice will replace registered plugin"() {
@@ -1090,6 +1211,109 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
             integration << ['export','import']
             project = 'aproj'
             type = 'aplugin'
+    }
+
+    def "save git plugin setup does not store invalid project escape"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def auth = Mock(UserAndRolesAuthContext)
+        def config = [dir: outsideDir.absolutePath]
+        def validated = new ValidatedPlugin(valid: true)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.savePluginSetup(auth, ScmService.EXPORT, project, 'git-export', config)
+
+        then:
+        1 * service.pluginService.validatePlugin(*_) >> validated
+        0 * service.pluginConfigService.storeConfig(*_)
+        0 * service.pluginService.retainPlugin(*_)
+        !result.valid
+        result.report.errors.dir.contains('Base Directory must be within the Rundeck project directory')
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
+    }
+
+    def "save git plugin setup does not store config when plugin initialization fails"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File scmDir = new File(projectsBase, "${project}/ScmExport")
+        scmDir.mkdirs()
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+            getRoles() >> ['user']
+        }
+        def config = [dir: scmDir.absolutePath]
+        def validated = new ValidatedPlugin(valid: true)
+        ScmExportPluginFactory exportFactory = Mock(ScmExportPluginFactory)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.savePluginSetup(auth, ScmService.EXPORT, project, 'git-export', config)
+
+        then:
+        2 * service.pluginService.validatePlugin(*_) >> validated
+        1 * service.pluginService.retainPlugin('git-export', _) >> Closeables.closeableProvider(exportFactory)
+        1 * exportFactory.createPlugin(_, _, true) >> { throw new ConfigurationException('clone failed') }
+        0 * service.pluginConfigService.storeConfig(*_)
+        result.error
+        result.message == 'clone failed'
+
+        cleanup:
+        projectsBase?.deleteDir()
+    }
+
+    def "clean git plugin refuses unsafe existing config without deleting or disabling"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def auth = Mock(UserAndRolesAuthContext)
+        def config = Mock(ScmPluginConfigData) {
+            getType() >> 'git-export'
+            getConfig() >> [dir: outsideDir.absolutePath]
+        }
+
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.pluginService = Mock(PluginService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+        service.jobMetadataService = Mock(JobMetadataService)
+
+        when:
+        def result = service.cleanPlugin(ScmService.EXPORT, project, 'git-export', auth)
+
+        then:
+        1 * service.pluginConfigService.loadScmConfig(project, _, _) >> config
+        0 * config.setEnabled(false)
+        0 * service.pluginConfigService.storeConfig(*_)
+        0 * service.pluginService.retainPlugin(*_)
+        0 * service.jobMetadataService.removeProjectPluginMeta(*_)
+        !result.valid
+        result.message.contains('Base Directory must be within the Rundeck project directory')
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
     }
 
     def "export file path maps for jobs"(){
