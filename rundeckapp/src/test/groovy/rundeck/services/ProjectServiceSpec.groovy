@@ -83,6 +83,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 import static org.junit.Assert.*
+import org.springframework.web.context.request.RequestContextHolder
 /**
  * Created by greg on 8/5/15.
  */
@@ -412,6 +413,76 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
         1 * service.fileUploadService.deleteRecordsForProject('myproject')
         result.success
 
+    }
+
+    /**
+     * The async project export runs on a worker after the response that started it was sent. Jetty 12
+     * recycles that request meanwhile, and the link generator reads it for every execution when it
+     * resolves the log storage path, which failed the whole export with an NPE. The task must run
+     * with no web request bound, and leave the submitting thread's binding as it found it.
+     *
+     * The real export runs; the authorization evaluator, which it consults while building the archive,
+     * records what is bound on the worker and then stops the export with a marker exception.
+     */
+    def "async project export to file runs without the originating web request bound"() {
+        given:
+        def project = Mock(IRundeckProject) {
+            getName() >> 'myproject'
+        }
+        def fwk = Mock(Framework)
+        def seen = [:]
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator) {
+            authResourceForProjectAcl(_) >> {
+                seen.ran = true
+                seen.bound = RequestContextHolder.getRequestAttributes()
+                throw new IllegalStateException('stop export here')
+            }
+        }
+        def before = RequestContextHolder.getRequestAttributes()
+
+        expect: 'a web request is bound to the submitting thread (GrailsWebUnitTest)'
+        before != null
+
+        when:
+        def token = service.exportProjectToFileAsync(project, fwk, 'admin', null, null)
+        def exception = service.asyncExportRequests.get('admin/' + token).exception
+
+        then:
+        seen.ran
+        seen.bound == null
+        exception?.message == 'stop export here'
+        RequestContextHolder.getRequestAttributes().is(before)
+    }
+
+    def "async project export to instance runs without the originating web request bound"() {
+        given:
+        def project = Mock(IRundeckProject) {
+            getName() >> 'myproject'
+        }
+        def fwk = Mock(Framework)
+        def params = new ProjectArchiveParams(url: 'http://localhost:4440', targetproject: 'other', apitoken: 'abc')
+        def seen = [:]
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator) {
+            authResourceForProjectAcl(_) >> {
+                seen.ran = true
+                seen.bound = RequestContextHolder.getRequestAttributes()
+                throw new IllegalStateException('stop export here')
+            }
+        }
+        def before = RequestContextHolder.getRequestAttributes()
+
+        expect:
+        before != null
+
+        when:
+        def token = service.exportProjectToInstanceAsync(project, fwk, 'admin', params, null)
+        def exception = service.asyncExportRequests.get('admin/' + token).exception
+
+        then:
+        seen.ran
+        seen.bound == null
+        exception?.message == 'stop export here'
+        RequestContextHolder.getRequestAttributes().is(before)
     }
 
     def "delete project notifies event bus success"() {
