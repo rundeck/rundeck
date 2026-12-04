@@ -3,7 +3,11 @@ package rundeck.controllers
 import grails.converters.JSON
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.beans.factory.annotation.Autowired
+import org.rundeck.app.authorization.AppAuthContextProcessor
+import org.rundeck.app.monitoring.MonitoringAccessPolicy
 import org.springframework.context.ApplicationContext
+
+import javax.security.auth.Subject
 
 /**
  * Controller wrapper for monitoring endpoints at /monitoring/*.
@@ -13,6 +17,11 @@ import org.springframework.context.ApplicationContext
  * 
  * Default: enabled=true (monitoring endpoints ON)
  * Can be disabled: rundeck.metrics.monitoring.enabled=false
+ *
+ * Access: /monitoring/metrics, /monitoring/prometheus and /monitoring/threaddump expose internals (the thread
+ * dump lists every thread and its stack), so by default they need an authenticated user (session or API token)
+ * with the system admin or app_admin action: 401 without a user, 403 for a non-admin. Prometheus scrapers
+ * must send an admin API token. /monitoring/health, /health/readiness and /info stay open for probes.
  * 
  * When enabled, calls Spring Boot Actuator beans (MeterRegistry, PrometheusMeterRegistry) directly.
  * When disabled, returns 404 with helpful message.
@@ -21,6 +30,8 @@ class MonitoringController {
     
     @Autowired
     ApplicationContext applicationContext
+
+    AppAuthContextProcessor rundeckAuthContextProcessor
     
     /**
      * /monitoring/metrics - List of available metrics
@@ -31,6 +42,10 @@ class MonitoringController {
         if (!isMonitoringEnabled()) {
             log.info("Monitoring endpoint /monitoring/metrics accessed but disabled via config")
             renderDisabled('metrics')
+            return
+        }
+
+        if (!authorizeSensitive('metrics')) {
             return
         }
         
@@ -56,6 +71,10 @@ class MonitoringController {
         if (!isMonitoringEnabled()) {
             log.info("Monitoring endpoint /monitoring/prometheus accessed but disabled via config")
             renderDisabled('prometheus')
+            return
+        }
+
+        if (!authorizeSensitive('prometheus')) {
             return
         }
         
@@ -159,6 +178,10 @@ class MonitoringController {
             renderDisabled('threaddump')
             return
         }
+
+        if (!authorizeSensitive('threaddump')) {
+            return
+        }
         
         try {
             // Get thread dump from JVM
@@ -182,6 +205,30 @@ class MonitoringController {
         }
     }
     
+    /**
+     * Enforce the access policy for the sensitive endpoints; renders 401 or 403 and returns false when denied.
+     * @param endpoint endpoint name for the log
+     */
+    private boolean authorizeSensitive(String endpoint) {
+        Object subject = session?.getAttribute('subject')
+        MonitoringAccessPolicy.Access access = MonitoringAccessPolicy.decide(
+            subject instanceof Subject ? (Subject) subject : null,
+            rundeckAuthContextProcessor
+        )
+        if (access == MonitoringAccessPolicy.Access.ALLOWED) {
+            return true
+        }
+        boolean unauthenticated = access == MonitoringAccessPolicy.Access.UNAUTHENTICATED
+        log.info("Monitoring endpoint /monitoring/${endpoint} denied: ${unauthenticated ? 'not authenticated' : 'not an administrator'}")
+        response.status = unauthenticated ? 401 : 403
+        render([
+            error: unauthenticated ? 'Authentication required' : 'Administrator access required',
+            endpoint: endpoint,
+            hint: 'Use a session or API token of a user with the admin or app_admin system action'
+        ] as JSON)
+        false
+    }
+
     /**
      * Check if monitoring endpoints are enabled via config.
      * Same pattern as LegacyMetricsController - reads from grailsApplication.config.
