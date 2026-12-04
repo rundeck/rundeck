@@ -891,6 +891,7 @@ beans={
             userNameHeader = grailsApplication.config.getProperty("rundeck.security.authorization.preauthenticated.userNameHeader", String.class)
             rolesHeader = grailsApplication.config.getProperty("rundeck.security.authorization.preauthenticated.userRolesHeader", String.class)
             rolesAttribute = grailsApplication.config.getProperty("rundeck.security.authorization.preauthenticated.attributeName", String.class)
+            environment = ref('environment')
             authenticationManager = ref('authenticationManager')
             authenticationSuccessHandler = ref("rundeckPreauthSuccessEventHandler")
         }
