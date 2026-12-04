@@ -77,6 +77,9 @@ class SetUserInterceptor {
             authtoken = request.getHeader('X-RunDeck-Auth-Token')
         }
         boolean skipRequiredRoleCheck = false
+        // /monitoring/* (metrics, prometheus, threaddump) accept an API token like the API does, and let an
+        // unauthenticated request through so MonitoringController can answer 401 itself
+        boolean monitoring = controllerName == "monitoring"
 
         if (request.userPrincipal && session.user!=request.userPrincipal.name) {
             session.user = request.userPrincipal.name
@@ -94,7 +97,7 @@ class SetUserInterceptor {
         } else if(request.remoteUser && session.subject &&
                 !configurationService.getBoolean("security.authorization.preauthenticated.enabled",false)) {
             request.subject = session.subject
-        } else if (request.api_version && authtoken) {
+        } else if ((request.api_version || monitoring) && authtoken) {
             //allow authentication token to be used
             AuthenticationToken foundToken = lookupToken(authtoken, servletContext, webhookType)
             Set<String> roles = lookupTokenRoles(foundToken, servletContext) ?: ([] as Set<String>)
@@ -134,6 +137,9 @@ class SetUserInterceptor {
                     log.error("Unauthenticated API request");
                 }
             }
+        } else if (!request.remoteUser && monitoring) {
+            //left to MonitoringController, which answers 401
+            request.subject = null
         } else if (!request.remoteUser) {
             //unauthenticated request to an action
             if(request.api_version) {

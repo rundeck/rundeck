@@ -278,8 +278,11 @@ rundeck:
                     - /actuator/health
                     - /actuator/health/liveness
                     - /actuator/health/readiness
-                    - /monitoring
-                    - /monitoring/**
+                    # /monitoring/metrics, /prometheus and /threaddump are NOT listed: they run SetUserInterceptor so a
+                    # session or API token is resolved, and MonitoringController enforces admin access (F100)
+                    - /monitoring/health
+                    - /monitoring/health/**
+                    - /monitoring/info
                     - /metrics
                     - /metrics/**
                     - /.well-known
