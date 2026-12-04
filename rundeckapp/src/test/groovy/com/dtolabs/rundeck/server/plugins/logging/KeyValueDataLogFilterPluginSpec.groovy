@@ -155,6 +155,58 @@ class KeyValueDataLogFilterPluginSpec extends Specification {
     }
 
     @Unroll
+    def "include ERROR level only when enabled"() {
+        given:
+        def plugin = new KeyValueDataLogFilterPlugin()
+        plugin.regex = KeyValueDataLogFilterPlugin.PATTERN
+        plugin.includeErrorLevel = enabled
+        def sharedoutput = new DataOutput(ContextView.global())
+        def context = Mock(PluginLoggingContext) {
+            getOutputContext() >> sharedoutput
+        }
+        def event = Mock(LogEventControl) {
+            getMessage() >> 'RUNDECK:DATA:a=b'
+            getEventType() >> 'log'
+            getLoglevel() >> LogLevel.ERROR
+        }
+        when:
+        plugin.init(context)
+        plugin.handleEvent(context, event)
+        plugin.complete(context)
+        then:
+        sharedoutput.getSharedContext().getData(ContextView.global())?.getData() ==
+                (expect ? ['data': expect] : null)
+
+        where:
+        enabled | expect
+        null    | null
+        false   | null
+        true    | [a: 'b']
+    }
+
+    def "enabled ERROR capture still requires a pattern match"() {
+        given:
+        def plugin = new KeyValueDataLogFilterPlugin()
+        plugin.regex = KeyValueDataLogFilterPlugin.PATTERN
+        plugin.includeErrorLevel = true
+        def sharedoutput = new DataOutput(ContextView.global())
+        def context = Mock(PluginLoggingContext) {
+            getOutputContext() >> sharedoutput
+        }
+        def event = Mock(LogEventControl) {
+            getMessage() >> 'Exception: boom'
+            getEventType() >> 'log'
+            getLoglevel() >> LogLevel.ERROR
+        }
+        when:
+        plugin.init(context)
+        plugin.handleEvent(context, event)
+        plugin.complete(context)
+        then:
+        sharedoutput.getSharedContext().getData(ContextView.global())?.getData() == null
+    }
+
+    @Unroll
     def "named capture test"() {
         given:
         def plugin = new KeyValueDataLogFilterPlugin()
