@@ -172,7 +172,7 @@
     "node-forge": "1.4.1",
     "axios": "$axios",
     "form-data": "4.0.6",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.0",
     "glob": "13.0.6",
     "underscore": "1.13.8",
     "xml2js": "0.6.2",
