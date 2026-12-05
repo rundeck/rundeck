@@ -16,6 +16,7 @@
 
 package org.rundeck.grails.plugins.securityheaders
 
+import org.grails.config.PropertySourcesConfig
 import org.springframework.context.ApplicationContext
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
@@ -106,5 +107,34 @@ class RundeckSecurityHeadersFilterSpec extends Specification {
             defEnabled | confEnabled
             true       | null
             false      | 'true'
+    }
+
+    def "header settings added to the config after the filter is defined are applied on the first request"() {
+        given: "the filter is defined while the config lacks rundeck-config.properties"
+            def provider1 = Mock(SecurityHeaderProvider) {
+                getDefaultEnabled() >> false
+                getName() >> 'csp'
+            }
+            def appConfig = new PropertySourcesConfig()
+            def filter = new RundeckSecurityHeadersFilter()
+            filter.applicationConfig = appConfig
+            filter.applicationContext = Mock(ApplicationContext)
+            def request = new MockHttpServletRequest('GET', "/test/uri")
+            def response = new MockHttpServletResponse()
+            def chain = Mock(FilterChain)
+
+        when: "the operator settings arrive, then a request is served"
+            appConfig.merge([rundeck: [security: [httpHeaders: [
+                    enabled : true,
+                    provider: [csp: [enabled: 'true', config: ['img-src': 'self']]]
+            ]]]])
+            filter.doFilter(request, response, chain)
+
+        then:
+            1 * filter.applicationContext.getBeansOfType(SecurityHeaderProvider) >> [testbean1: provider1]
+            1 * provider1.getSecurityHeaders(request, response, ['img-src': 'self']) >>
+            new ArrayList<SecurityHeader>([new SecurityHeaderImpl(name: 'Content-Security-Policy', value: 'img-src self')])
+            1 * chain.doFilter(request, response)
+            response.getHeader('Content-Security-Policy') == 'img-src self'
     }
 }

@@ -14,6 +14,17 @@ import org.springframework.security.authentication.event.AuthenticationFailureBa
 import org.springframework.security.authentication.event.AuthenticationFailureServiceExceptionEvent
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent
 import org.springframework.security.core.Authentication
+import com.dtolabs.rundeck.core.authentication.Group
+import com.dtolabs.rundeck.core.authentication.Username
+import org.grails.web.servlet.mvc.GrailsWebRequest
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
+import org.springframework.mock.web.MockServletContext
+import org.springframework.security.authentication.AnonymousAuthenticationToken
+import org.springframework.security.core.authority.AuthorityUtils
+import org.springframework.security.core.context.SecurityContextHolder
+import org.springframework.web.context.request.RequestContextHolder
+import javax.security.auth.Subject
 import rundeck.services.FrameworkService
 import rundeck.services.PluginService
 import spock.lang.Specification
@@ -241,4 +252,139 @@ class AuditEventsServiceSpec extends Specification implements ServiceUnitTest<Au
 
     }
 
+
+    /** Binds a request that API token authentication has handled: attributes only, no security context. */
+    private MockHttpServletRequest bindTokenRequest(String user, List<String> roles) {
+        def req = new MockHttpServletRequest()
+        req.setAttribute('authenticatedUser', user)
+        def subject = new Subject()
+        subject.principals << new Username(user)
+        roles.each { subject.principals << new Group(it) }
+        req.setAttribute('subject', subject)
+        RequestContextHolder.setRequestAttributes(
+                new GrailsWebRequest(req, new MockHttpServletResponse(), new MockServletContext())
+        )
+        return req
+    }
+
+    def cleanup() {
+        RequestContextHolder.resetRequestAttributes()
+        SecurityContextHolder.clearContext()
+    }
+
+    def "resolveCurrentActor uses the request user when token auth left the security context empty"() {
+        given:
+        bindTokenRequest('tokenowner', ['admin', 'ops'])
+
+        when:
+        def actor = service.resolveCurrentActor()
+
+        then:
+        actor.username == 'tokenowner'
+        actor.roles.toSet() == ['admin', 'ops'].toSet()
+    }
+
+    def "resolveCurrentActor ignores an anonymous security context and uses the request user"() {
+        given:
+        bindTokenRequest('tokenowner', ['admin'])
+        SecurityContextHolder.context.authentication = new AnonymousAuthenticationToken(
+                'key', '__grails.anonymous.user__', AuthorityUtils.createAuthorityList('ROLE_ANONYMOUS')
+        )
+
+        when:
+        def actor = service.resolveCurrentActor()
+
+        then:
+        actor.username == 'tokenowner'
+    }
+
+    def "resolveCurrentActor prefers an authenticated session user"() {
+        given:
+        bindTokenRequest('tokenowner', ['admin'])
+        SecurityContextHolder.context.authentication = new UsernamePasswordAuthenticationToken(
+                'sessionuser', 'x', AuthorityUtils.createAuthorityList('user')
+        )
+
+        when:
+        def actor = service.resolveCurrentActor()
+
+        then:
+        actor.username == 'sessionuser'
+        actor.roles == ['user']
+    }
+
+    def "resolveCurrentActor is null with no context and no request user"() {
+        expect:
+        service.resolveCurrentActor() == null
+    }
+
+    def "a job audit event published during a token request carries the token owner, not anonymous"() {
+        given:
+        defineBeans {
+            metricService(InstanceFactoryBean, Mock(MetricService))
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            getServerUUID() >> 'uuid'
+            getServerHostname() >> 'server'
+        }
+        service.installedPlugins = new HashMap<>()
+        bindTokenRequest('tokenowner', ['admin'])
+        SecurityContextHolder.context.authentication = new AnonymousAuthenticationToken(
+                'key', '__grails.anonymous.user__', AuthorityUtils.createAuthorityList('ROLE_ANONYMOUS')
+        )
+        AuditEvent received = null
+        def latch = new CountDownLatch(1)
+        service.addListener(new AuditEventListener() {
+            @Override
+            void onEvent(AuditEvent event) {
+                received = event
+                latch.countDown()
+            }
+        })
+
+        when:
+        service.eventBuilder()
+                .setResourceType(ResourceTypes.JOB)
+                .setActionType(ActionTypes.DELETE)
+                .setResourceName('p:uuid:job')
+                .publish()
+        latch.await(3, TimeUnit.SECONDS)
+
+        then:
+        received.userInfo.username == 'tokenowner'
+        received.userInfo.userRoles == ['admin']
+    }
+
+    def "the audit.job.update subscriber uses the user captured on the request thread"() {
+        given:
+        defineBeans {
+            metricService(InstanceFactoryBean, Mock(MetricService))
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            getServerUUID() >> 'uuid'
+            getServerHostname() >> 'server'
+        }
+        service.installedPlugins = new HashMap<>()
+        // no request and no security context here: the subscriber thread has neither
+        AuditEvent received = null
+        def latch = new CountDownLatch(1)
+        service.addListener(new AuditEventListener() {
+            @Override
+            void onEvent(AuditEvent event) {
+                received = event
+                latch.countDown()
+            }
+        })
+
+        when:
+        service.publishJobUpdateEvent(new JobUpdateAuditEvent(
+                jobUuid: 'u', project: 'p', fullName: 'j', isnew: true, username: 'tokenowner', userRoles: ['admin']
+        ))
+        latch.await(3, TimeUnit.SECONDS)
+
+        then:
+        received.actionType == ActionTypes.CREATE
+        received.userInfo.username == 'tokenowner'
+        received.userInfo.userRoles == ['admin']
+    }
 }

@@ -24,6 +24,7 @@ import com.dtolabs.rundeck.app.support.ProjectArchiveParams
 import com.dtolabs.rundeck.core.authorization.AuthContext
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.authorization.Validation
+import com.dtolabs.rundeck.core.utils.WebRequestBinding
 import com.dtolabs.rundeck.core.common.IFilesystemFramework
 import com.dtolabs.rundeck.core.common.IFramework
 import com.dtolabs.rundeck.core.common.IRundeckProject
@@ -522,15 +523,21 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
         def summary = new ArchiveRequestProgress()
         def request = new ArchiveRequest(summary: summary, token: token)
 
+        // The task decorator binds the originating request onto this worker, but Jetty recycles it once
+        // the response completes while the export is still running; reading it then (the link
+        // generator does, per execution, when resolving the log storage path) throws and fails the
+        // export. Nothing here needs the request, so run without it.
         def p = Promises.task {
-            try {
-                ScheduledExecution.withNewSession {
-                    request.file = exportProjectToFile(project, framework, summary, options, authContext)
-                    log.debug("Async archive request with token ${token} finished successfully")
+            WebRequestBinding.withoutBoundRequest {
+                try {
+                    ScheduledExecution.withNewSession {
+                        request.file = exportProjectToFile(project, framework, summary, options, authContext)
+                        log.debug("Async archive request with token ${token} finished successfully")
+                    }
+                } catch (Throwable t) {
+                    log.error("Async archive request with token ${token} failed: ${t}", t)
+                    request.exception = t
                 }
-            } catch (Throwable t) {
-                log.error("Async archive request with token ${token} failed: ${t}", t)
-                request.exception = t
             }
         }
         //store in map
@@ -551,19 +558,23 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
         def summary = new ExportFileProgress()
         def request = new ExportFileRequest(summary: summary, token: token)
 
+        // Run without the originating request: Jetty recycles it while the export is still running
+        // (see exportProjectToFileAsync), and the export does not need it.
         def p = Promises.task {
-            try {
-                ScheduledExecution.withNewSession {
-                    request.project = archiveParams.targetproject
-                    request.apitoken = archiveParams.apitoken
-                    request.instance = instanceUrl
-                    request.result = exportProjectToInstance(project, framework, summary, archiveParams, authContext)
-                    request.file = request.result.file
-                    projectLogger.info("Export [" + project.name + "] to [" + instanceUrl + "]/" + project + " succeeded")
+            WebRequestBinding.withoutBoundRequest {
+                try {
+                    ScheduledExecution.withNewSession {
+                        request.project = archiveParams.targetproject
+                        request.apitoken = archiveParams.apitoken
+                        request.instance = instanceUrl
+                        request.result = exportProjectToInstance(project, framework, summary, archiveParams, authContext)
+                        request.file = request.result.file
+                        projectLogger.info("Export [" + project.name + "] to [" + instanceUrl + "]/" + project + " succeeded")
+                    }
+                } catch (Throwable t) {
+                    projectLogger.info("Export of ${project.name} failed: ${t}", t)
+                    request.exception = t
                 }
-            } catch (Throwable t) {
-                projectLogger.info("Export of ${project.name} failed: ${t}", t)
-                request.exception = t
             }
         }
         //store in map
@@ -1884,7 +1895,12 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
                         e.outputfilepath = null
                     }
                 }
-                if (!oldOutputFilePath || !(execout[oldOutputFilePath] || e.isRemoteOutputfilepath())){
+                // execout[..] holds a File. Groovy 5 gave File an asBoolean() based on existence,
+                // and by this point the successful branch above has already MOVED that file to its
+                // destination -- so re-testing it by truthiness reports "no matching outfile" for
+                // an import that in fact worked. The question here is whether the archive supplied
+                // an entry, so test the map for null instead of testing the file for existence.
+                if (!oldOutputFilePath || !(execout[oldOutputFilePath] != null || e.isRemoteOutputfilepath())){
                     execerrors << "New execution ${e.id}, NO matching outfile: ${oldOutputFilePath}. It might be present in configured remote log storage plugin."
                     log.error("New execution ${e.id}, NO matching outfile: ${oldOutputFilePath}. It might be present in configured remote log storage plugin.")
                 }
@@ -1965,8 +1981,14 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
 
         log.info("Deferring deletion of project ${project.name} to background task.")
 
+        // The task decorator binds the DELETE request onto this worker, but that request is
+        // answered right away and Jetty recycles it while the deletion is still running; reading it
+        // then (the link generator does, per execution, when removing its remote log) throws and
+        // aborts the delete. Nothing here needs the request, so run without it.
         def promise = Promises.task {
-                return deleteProjectInternal(project, framework, authContext, username)
+            return WebRequestBinding.withoutBoundRequest {
+                deleteProjectInternal(project, framework, authContext, username)
+            }
         }
         promise.onComplete { DeleteResponse it ->
             log.info("Deletion of Project [${project.name}] finished with success [${it.success}]: ${it.error}")

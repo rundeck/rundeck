@@ -16,6 +16,7 @@
 
 package rundeck.controllers
 
+import grails.validation.Validateable
 import com.dtolabs.rundeck.app.api.ApiVersions
 import com.dtolabs.rundeck.app.api.CDataString
 import com.dtolabs.rundeck.app.api.scm.*
@@ -89,7 +90,34 @@ class ScmController extends ControllerBase {
         }
     }
 
+    /**
+     * Fill URL mapping variables into a command object from {@code params} when it did not receive
+     * them. A command object can be bound from the servlet parameter map, which lacks URL mapping
+     * variables such as {@code $project} or {@code $integration}; {@code params} still holds them.
+     * Only String values are taken, and the object is re-validated so a stale error does not survive.
+     * @param command the bound command object
+     */
+    private void bindUrlVariablesFromParams(Validateable command) {
+        if (command == null) {
+            return
+        }
+        boolean filled = false
+        for (String name : ['project', 'integration', 'type', 'actionId', 'id']) {
+            if (command.hasProperty(name) && !command[name] && params[name] instanceof String) {
+                command[name] = (String) params[name]
+                filled = true
+            }
+        }
+        if (filled) {
+            command.clearErrors()
+            command.validate()
+        }
+    }
+
     private validateCommandInput(Object input) {
+        if (input instanceof Validateable) {
+            bindUrlVariablesFromParams((Validateable) input)
+        }
         if (input.hasErrors()) {
             apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_BAD_REQUEST,
@@ -600,9 +628,6 @@ Since: v15''',
      * @return
      */
     def apiProjectDisable(@Parameter(hidden = true) ScmPluginTypeRequest projDisableTypeReq) {
-        if (!projDisableTypeReq.project) {
-            bindData(projDisableTypeReq, params)
-        }
         if (!validateCommandInput(projDisableTypeReq)) {
             return
         }
@@ -687,9 +712,6 @@ Since: v15''',
      */
     def apiProjectEnable(@Parameter(hidden=true) ScmPluginTypeRequest projEnableTypeReq) {
 
-        if (!projEnableTypeReq.project) {
-            bindData(projEnableTypeReq, params)
-        }
         if (!validateCommandInput(projEnableTypeReq)) {
             return
         }
