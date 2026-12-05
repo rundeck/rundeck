@@ -187,6 +187,18 @@ grails:
     mail:
         default:
             from: rundeck-server@localhost
+        # Default JavaMail socket timeouts (milliseconds). Without these, a mail host that
+        # accepts the TCP connection but never answers blocks the sending thread forever in
+        # SMTPTransport.readServerResponse, holding a scheduler worker per notification and
+        # preventing a clean shutdown. Any of these keys can be overridden by an operator in
+        # rundeck-config.properties, e.g. grails.mail.props.mail.smtp.timeout=60000
+        props:
+            mail.smtp.connectiontimeout: '10000'
+            mail.smtp.timeout: '30000'
+            mail.smtp.writetimeout: '30000'
+            mail.smtps.connectiontimeout: '10000'
+            mail.smtps.timeout: '30000'
+            mail.smtps.writetimeout: '30000'
     databinding:
         trimStrings: false
         dateFormats:
