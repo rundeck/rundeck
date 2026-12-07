@@ -403,8 +403,11 @@ class ScmService {
     private Map validateAndNormalizeScmConfig(String integration, String project, String type, Map config)
             throws ScmPluginInvalidInput
     {
-        if (!isGitScmPlugin(integration, type) || !config?.dir) {
+        if (!isGitScmPlugin(integration, type)) {
             return config
+        }
+        if (!config?.containsKey('dir') || config.dir == null || config.dir.toString().trim().length() == 0) {
+            throw invalidScmDir("Base Directory is required.")
         }
 
         File projectBase = projectBaseDir(project)
@@ -438,7 +441,7 @@ class ScmService {
     private static boolean isContainedBy(File parent, File child) {
         Path parentPath = parent.toPath()
         Path childPath = child.toPath()
-        childPath != parentPath && childPath.startsWith(parentPath)
+        childPath.startsWith(parentPath)
     }
 
     private static ScmPluginInvalidInput invalidScmDir(String message, String detail = null) {
@@ -703,7 +706,7 @@ class ScmService {
         try {
             def context = scmOperationContext(auth, project)
             candidate = integration == IMPORT ?
-                    initPluginCandidate(integration, context, type, normalizedConfig, true, null, false) :
+                    initPluginCandidate(integration, context, type, normalizedConfig, true, [], false) :
                     initPluginCandidate(integration, context, type, normalizedConfig, true, null, true)
             try {
                 storeConfig(scmPluginConfig, project, integration)
@@ -1735,7 +1738,7 @@ class ScmService {
     private List<String> loadInputTrackingItems(String project) {
         def pluginConfig = pluginConfigService.loadScmConfig(project, pathForConfigFile(IMPORT), IMPORT_PREF)
 
-        return pluginConfig?.getSettingList('trackedItems')
+        return pluginConfig?.getSettingList('trackedItems') ?: []
     }
 
     public fixExportStatus(UserAndRolesAuthContext auth, String project, List<ScheduledExecution> jobs, Map<String, Map> jobsPluginMeta = null){
