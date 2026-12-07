@@ -1275,23 +1275,27 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
     }
 
     /**
+     * Build a node set from node name to instanceid attribute.
+     */
+    private static NodeSetImpl nodeSetOf(Map<String, String> nameToInstanceId) {
+        def nodeset = new NodeSetImpl()
+        nameToInstanceId.each { name, id ->
+            def n = new NodeEntryImpl(name)
+            n.setAttribute('instanceid', id)
+            nodeset.putNode(n)
+        }
+        nodeset
+    }
+
+    /**
      * With childProject set ("use referenced job's nodes"), the override filter must be evaluated against
      * the referenced job's nodes, not the parent's.
      */
     @Unroll
     def "overrideJobReferenceNodeFilter with childProject uses child nodes, intersect=#intersect"() {
         given:
-        def makeNodeSet = { Map<String, String> m ->
-            def nodeset = new NodeSetImpl()
-            m.each { name, id ->
-                def n = new NodeEntryImpl(name)
-                n.setAttribute('instanceid', id)
-                nodeset.putNode(n)
-            }
-            nodeset
-        }
-        def parentNodes = makeNodeSet(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
-        def childNodes = makeNodeSet(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
+        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def parentCtx = ExecutionContextImpl.builder()
                                             .frameworkProject('projB')
                                             .nodes(parentNodes)
@@ -1327,27 +1331,14 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
     }
 
     /**
-     * With childProject set and no override filter, nodeIntersect must not intersect the child nodes with the
-     * parent's nodes by name (empty across differently named projects): child base nodes are retained.
-     */
-    /**
      * End to end through createJobReferenceContext: with useChildNodes the referenced job's project (not the
-     * parent's) must be used for node selection and authorization, for both intersection settings.
+     * parent's) is used for node selection and authorization; without it the parent's is still used (unchanged).
      */
     @Unroll
-    def "createJobReferenceContext with useChildNodes uses child project nodes and authorization, intersect=#intersect"() {
+    def "createJobReferenceContext with useChildNodes=#useChild uses #project nodes and authorization, intersect=#intersect"() {
         given:
-        def makeNodeSet = { Map<String, String> m ->
-            def nodeset = new NodeSetImpl()
-            m.each { name, id ->
-                def n = new NodeEntryImpl(name)
-                n.setAttribute('instanceid', id)
-                nodeset.putNode(n)
-            }
-            nodeset
-        }
-        def parentNodes = makeNodeSet(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
-        def childNodes = makeNodeSet(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
+        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def context = ExecutionContextImpl.builder()
                                           .frameworkProject('projB')
                                           .nodes(parentNodes)
@@ -1380,7 +1371,8 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         service.frameworkService = Mock(FrameworkService) {
             _ * filterNodeSet(_, _) >> { args ->
                 filterProjects << args[1]
-                args[0] == null ? childNodes : com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], childNodes)
+                def projectNodes = args[1] == 'projA' ? childNodes : parentNodes
+                args[0] == null ? projectNodes : com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], projectNodes)
             }
             _ * getProjectGlobals(*_) >> [:]
             _ * getFrameworkPropertiesMap() >> [:]
@@ -1393,30 +1385,34 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         when:
         def newCtxt = service.createJobReferenceContext(
                 se, null, context, [] as String[], 'instanceid: i-0abc', false, null, null, null, null,
-                intersect, false, false, true
+                intersect, false, false, useChild
         )
 
         then:
-        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
-        authProjects && authProjects.every { it == 'projA' }
-        filterProjects && filterProjects.every { it == 'projA' }
+        newCtxt.nodes.nodeNames == expectNodes as Set
+        authProjects && authProjects.every { it == project }
+        filterProjects.every { it == project }
 
         where:
-        intersect << [true, false]
+        useChild | intersect | project | expectNodes
+        true     | true      | 'projA' | ['web-01.example.com']
+        true     | false     | 'projA' | ['web-01.example.com']
+        // childNodes off: unchanged legacy behavior, parent project and parent nodes
+        false    | true      | 'projB' | ['vm-web-01']
+        false    | false     | 'projB' | ['vm-web-01']
     }
 
+    /**
+     * With childProject set and no override filter, nodeIntersect must not intersect the child nodes with the
+     * parent's nodes by name (empty across differently named projects): child base nodes are retained.
+     */
     def "overrideJobReferenceNodeFilter with childProject and no filter retains child nodes on intersect"() {
         given:
-        def makeNodeSet = { List<String> names ->
-            def nodeset = new NodeSetImpl()
-            names.each { nodeset.putNode(new NodeEntryImpl(it)) }
-            nodeset
-        }
         def parentCtx = ExecutionContextImpl.builder()
                                             .frameworkProject('projB')
-                                            .nodes(makeNodeSet(['vm-web-01']))
+                                            .nodes(nodeSetOf(['vm-web-01': 'i-0abc']))
                                             .build()
-        def childNodes = makeNodeSet(['web-01.example.com', 'web-02.example.com'])
+        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def childCtx = ExecutionContextImpl.builder()
                                            .frameworkProject('projB')
                                            .nodes(childNodes)
