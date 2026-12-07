@@ -442,9 +442,10 @@ environments:
     production:
         dataSource:
             properties:
-                # The names below use Tomcat JDBC pool naming and are silently ignored by HikariCP
-                # (the default pool). Kept as-is rather than dropped, so the move carries no
-                # behaviour change of its own.
+                # The names below use Tomcat JDBC pool naming, which is the naming that counts:
+                # the production datasource is backed by org.apache.tomcat.jdbc.pool.ConnectionPool,
+                # not by HikariCP (Hikari backs only the prebootstrap Liquibase pool). Moved here
+                # verbatim, so the move carries no behaviour change of its own.
                 jmxEnabled: true
                 initialSize: 5
                 maxActive: 50
@@ -459,9 +460,14 @@ environments:
                 testWhileIdle: true
                 testOnReturn: false
                 jdbcInterceptors: "ConnectionState"
-                # java.sql.Connection.TRANSACTION_READ_COMMITTED; also a Tomcat-pool name, so inert.
-                defaultTransactionIsolation: 2
-                # HikariCP's own property name, so this one takes effect. READ_COMMITTED reduces
+                # The isolation level is set twice on purpose, once under each pool's own property
+                # name, so it holds whichever pool backs the datasource. READ_COMMITTED reduces
                 # gap/next-key locking on MySQL/InnoDB, reducing deadlocks on unique-index INSERTs.
                 # No-op on PostgreSQL/Oracle (already their default).
+                #
+                # Tomcat JDBC's name, and so the one in effect here. 2 is
+                # java.sql.Connection.TRANSACTION_READ_COMMITTED; PoolProperties takes an int.
+                defaultTransactionIsolation: 2
+                # HikariCP's name. Inert on a Tomcat pool, whose PoolProperties has no such
+                # property; kept so the setting survives if the datasource ever moves to Hikari.
                 transactionIsolation: "TRANSACTION_READ_COMMITTED"
