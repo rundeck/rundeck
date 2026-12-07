@@ -1331,17 +1331,18 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
     }
 
     /**
-     * End to end through createJobReferenceContext: with useChildNodes the referenced job's project (not the
-     * parent's) is used for node selection and authorization; without it the parent's is still used (unchanged).
+     * End to end through createJobReferenceContext: with useChildNodes and a referenced job in a different project,
+     * the referenced job's project (not the parent's) is used for node selection and authorization. Without
+     * useChildNodes, or when the referenced job is in the parent's project, behavior is unchanged.
      */
     @Unroll
-    def "createJobReferenceContext with useChildNodes=#useChild uses #project nodes and authorization, intersect=#intersect"() {
+    def "createJobReferenceContext useChildNodes=#useChild jobProject=#jobProject uses #project nodes, intersect=#intersect"() {
         given:
         def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
         def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def context = ExecutionContextImpl.builder()
                                           .frameworkProject('projB')
-                                          .nodes(parentNodes)
+                                          .nodes(nodeSetOf(['vm-web-01': 'i-0abc'])) // parent step's current nodes
                                           .threadCount(1)
                                           .keepgoing(false)
                                           .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123']])
@@ -1350,7 +1351,7 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
                                           .build()
         ScheduledExecution se = new ScheduledExecution(
                 jobName: 'child',
-                project: 'projA',
+                project: jobProject,
                 groupPath: 'some/where',
                 description: 'a job',
                 workflow: new Workflow(
@@ -1384,7 +1385,7 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         when:
         def newCtxt = service.createJobReferenceContext(
-                se, null, context, [] as String[], 'instanceid: i-0abc', false, null, null, null, null,
+                se, null, context, [] as String[], filter, false, null, null, null, null,
                 intersect, false, false, useChild
         )
 
@@ -1394,23 +1395,28 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         filterProjects.every { it == project }
 
         where:
-        useChild | intersect | project | expectNodes
-        true     | true      | 'projA' | ['web-01.example.com']
-        true     | false     | 'projA' | ['web-01.example.com']
+        useChild | jobProject | filter             | intersect | project | expectNodes
+        true     | 'projA'    | 'instanceid: i-0abc' | true      | 'projA' | ['web-01.example.com']
+        true     | 'projA'    | 'instanceid: i-0abc' | false     | 'projA' | ['web-01.example.com']
         // childNodes off: unchanged legacy behavior, parent project and parent nodes
-        false    | true      | 'projB' | ['vm-web-01']
-        false    | false     | 'projB' | ['vm-web-01']
+        false    | 'projA'    | 'instanceid: i-0abc' | true      | 'projB' | ['vm-web-01']
+        false    | 'projA'    | 'instanceid: i-0abc' | false     | 'projB' | ['vm-web-01']
+        // referenced job in the parent's project: unchanged legacy behavior even with childNodes on
+        // (intersect stays restricted to the parent step's nodes, not widened to the whole project)
+        true     | 'projB'    | 'instanceid: .*'     | true      | 'projB' | ['vm-web-01']
+        true     | 'projB'    | 'instanceid: .*'     | false     | 'projB' | ['vm-web-01', 'vm-web-02']
     }
 
     /**
-     * With childProject set and no override filter, nodeIntersect must not intersect the child nodes with the
-     * parent's nodes by name (empty across differently named projects): child base nodes are retained.
+     * Without an override filter, nodeIntersect is unchanged even when childProject is set: the referenced job's
+     * node selector is intersected with the parent's nodes by name (never widened to all child nodes), and
+     * authorized against the context project.
      */
-    def "overrideJobReferenceNodeFilter with childProject and no filter retains child nodes on intersect"() {
+    def "overrideJobReferenceNodeFilter with childProject and no filter still intersects with parent nodes"() {
         given:
         def parentCtx = ExecutionContextImpl.builder()
                                             .frameworkProject('projB')
-                                            .nodes(nodeSetOf(['vm-web-01': 'i-0abc']))
+                                            .nodes(nodeSetOf(['web-01.example.com': 'i-0abc']))
                                             .build()
         def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def childCtx = ExecutionContextImpl.builder()
@@ -1418,7 +1424,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
                                            .nodes(childNodes)
                                            .nodeSelector(SelectorUtils.nodeList(childNodes.nodeNames as List))
                                            .build()
-        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            1 * filterAuthorizedNodes('projB', _, _, _) >> { args -> args[2] }
+        }
         service.frameworkService = Mock(FrameworkService)
 
         when:
@@ -1427,11 +1435,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         )
 
         then:
-        newCtxt.nodes.nodeNames == ['web-01.example.com', 'web-02.example.com'] as Set
-        0 * service.rundeckAuthContextProcessor._(*_)
+        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
         0 * service.frameworkService._(*_)
     }
-
 
     def "Create execution context with global vars"() {
         given:

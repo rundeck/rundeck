@@ -4062,8 +4062,10 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param nodeFilter
      * @param nodeThreadcount
      * @param nodeKeepgoing
-     * @param childProject if non-null ("use referenced job's nodes"), the referenced job's project: the filter is
-     * evaluated against it, and the intersection is taken with newContext.nodes instead of origContext.nodes
+     * @param childProject if non-null, the referenced job's project when it differs from the parent's project and
+     * "use referenced job's nodes" is set: an override filter is then evaluated against it, intersected with
+     * newContext.nodes (instead of origContext.nodes) and authorized against it. An intersection without an
+     * override filter is unchanged (referenced job selector intersected with the parent's nodes by name)
      * @return
      */
     StepExecutionContext overrideJobReferenceNodeFilter(
@@ -4133,7 +4135,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             if (null != nodeRankOrderAscending) {
                 builder.nodeRankOrderAscending(nodeRankOrderAscending)
             }
-        } else if (nodeIntersect && !childProject) {
+        } else if (nodeIntersect) {
             // Create intersection of referenced job node filter and upstream job nodes
             INodeSet nodeSet = com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(
                     newContext.nodeSelector,
@@ -4312,7 +4314,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                     nodeRankAttribute,
                     nodeRankOrderAscending,
                     nodeIntersect,
-                    useChildNodes ? se.project : null
+                    useChildNodes && se.project != executionContext.frameworkProject ? se.project : null
             )
         }
         if(dovalidate){
