@@ -547,10 +547,12 @@ class ScmService {
      * @return
      */
     def initPlugin(String integration, ScmOperationContext context, String type, Map config, modifiedListeners = true) {
-        initPluginInternal(integration, context, type, config, modifiedListeners, null, true)
+        def candidate = initPluginCandidate(integration, context, type, config, modifiedListeners, null, true)
+        registerPlugin(integration, candidate.loaded, candidate.changeListener, context.frameworkProject)
+        candidate.plugin
     }
 
-    private def initPluginInternal(
+    private Map initPluginCandidate(
             String integration,
             ScmOperationContext context,
             String type,
@@ -579,17 +581,25 @@ class ScmService {
                 loadStoredImportTrackedItems
         )
 
+        def plugin
         JobChangeListener changeListener
         if (integration == EXPORT) {
-            ScmExportPlugin plugin = loaded.provider
+            plugin = loaded.provider as ScmExportPlugin
             changeListener = listenerForExportPlugin(plugin, context)
         } else {
-            ScmImportPlugin plugin = loaded.provider
+            plugin = loaded.provider as ScmImportPlugin
             changeListener = listenerForImportPlugin(plugin)
         }
-        registerPlugin(integration, loaded, changeListener, context.frameworkProject)
 
-        loaded.provider
+        [loaded: loaded, plugin: plugin, changeListener: changeListener]
+    }
+
+    private void closePluginCandidate(Map candidate) {
+        try {
+            candidate?.loaded?.close()
+        } finally {
+            candidate?.plugin?.cleanup()
+        }
     }
 
     private JobChangeListener listenerForImportPlugin(
@@ -689,12 +699,20 @@ class ScmService {
         scmPluginConfig.enabled = true
         scmPluginConfig.setSetting("username", auth.username)
         scmPluginConfig.setSetting("roles", auth.roles as List)
+        Map candidate
         try {
             def context = scmOperationContext(auth, project)
-            def plugin = integration == IMPORT ?
-                    initPluginInternal(integration, context, type, normalizedConfig, true, null, false) :
-                    initPlugin(integration, context, type, normalizedConfig)
-            storeConfig(scmPluginConfig, project, integration)
+            candidate = integration == IMPORT ?
+                    initPluginCandidate(integration, context, type, normalizedConfig, true, null, false) :
+                    initPluginCandidate(integration, context, type, normalizedConfig, true, null, true)
+            try {
+                storeConfig(scmPluginConfig, project, integration)
+            } catch (Exception e) {
+                closePluginCandidate(candidate)
+                return [error: true, message: e.message]
+            }
+            registerPlugin(integration, candidate.loaded, candidate.changeListener, project)
+            def plugin = candidate.plugin
             if (integration == IMPORT) {
                 def nextAction = plugin.getSetupAction(context)
                 if (nextAction) {
@@ -858,7 +876,7 @@ class ScmService {
         try {
             normalizedConfig = validateAndNormalizeScmConfig(integration, project, type, scmPluginConfig.config)
         } catch (ScmPluginInvalidInput e) {
-            return [valid: false, message: e.message, report: e.report]
+            return [valid: false, message: e.message, report: e.report, cleanupSkipped: true]
         }
 
         try{

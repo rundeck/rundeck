@@ -2654,7 +2654,7 @@ The response will include information about the result.
         }
 
         def result = scmService.cleanPlugin(integration, project, type, authContext)
-        if(result && !result.valid){
+        if(result && !result.valid && !result.cleanupSkipped){
             flash.error = result.message
         }else{
             def deleted = scmService.removePluginConfiguration(integration, project, type)

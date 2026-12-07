@@ -784,6 +784,28 @@ class ScmControllerSpec extends Specification implements ControllerUnitTest<ScmC
         flash.error == 'error from clean'
     }
 
+    void "scm action delete removes config when cleanup is skipped for unsafe config"() {
+        given:
+        def projectName = 'test1'
+        controller.frameworkService = Mock(FrameworkService)
+        controller.scmService = Mock(ScmService)
+        controller.rundeckAuthContextProcessor=Mock(AppAuthContextProcessor){
+            1 * getAuthContextForSubjectAndProject(_, projectName) >> Mock(UserAndRolesAuthContext)
+            1 * authorizeProjectConfigure(*_) >> true
+        }
+        setupFormTokens(session)
+        when:
+        request.method = 'POST'
+        controller.deletePluginConfig(projectName, 'export', 'export')
+
+        then:
+        1 * controller.scmService.cleanPlugin(*_) >> [valid:false, message: 'unsafe cleanup skipped', cleanupSkipped: true]
+        1 * controller.scmService.removePluginConfiguration(*_) >> true
+        response.status == 302
+        response.redirectedUrl == '/project/test1/scm'
+        flash.message == 'scmController.action.delete.success.message'
+    }
+
     def "perform export shouldn't call clusterFix"() {
         given:
         def projectName = 'testproj'
