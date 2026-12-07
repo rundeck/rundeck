@@ -1326,6 +1326,41 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         intersect << [true, false]
     }
 
+    /**
+     * With childProject set and no override filter, nodeIntersect must not intersect the child nodes with the
+     * parent's nodes by name (empty across differently named projects): child base nodes are retained.
+     */
+    def "overrideJobReferenceNodeFilter with childProject and no filter retains child nodes on intersect"() {
+        given:
+        def makeNodeSet = { List<String> names ->
+            def nodeset = new NodeSetImpl()
+            names.each { nodeset.putNode(new NodeEntryImpl(it)) }
+            nodeset
+        }
+        def parentCtx = ExecutionContextImpl.builder()
+                                            .frameworkProject('projB')
+                                            .nodes(makeNodeSet(['vm-web-01']))
+                                            .build()
+        def childNodes = makeNodeSet(['web-01.example.com', 'web-02.example.com'])
+        def childCtx = ExecutionContextImpl.builder()
+                                           .frameworkProject('projB')
+                                           .nodes(childNodes)
+                                           .nodeSelector(SelectorUtils.nodeList(childNodes.nodeNames as List))
+                                           .build()
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        service.frameworkService = Mock(FrameworkService)
+
+        when:
+        def newCtxt = service.overrideJobReferenceNodeFilter(
+                null, parentCtx, childCtx, null, null, null, null, null, true, 'projA'
+        )
+
+        then:
+        newCtxt.nodes.nodeNames == ['web-01.example.com', 'web-02.example.com'] as Set
+        0 * service.rundeckAuthContextProcessor._(*_)
+        0 * service.frameworkService._(*_)
+    }
+
 
     def "Create execution context with global vars"() {
         given:
