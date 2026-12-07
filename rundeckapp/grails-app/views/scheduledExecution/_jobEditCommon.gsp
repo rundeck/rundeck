@@ -250,6 +250,10 @@
     jQuery(function () {
         setupTabRouter('#job_edit_tabs', 'tab_');
         jQuery('input').not(".allowenter").on('keydown', noenter);
+        //callers such as Save as Job ask to land on the job name, ready to type
+        if (${params.boolean('focusJobName') ? 'true' : 'false'}) {
+            jQuery('#schedJobName').trigger('focus').trigger('select');
+        }
     })
 </g:javascript>
 <g:embedJSON data="${globalVars ?: []}" id="globalVarData"/>

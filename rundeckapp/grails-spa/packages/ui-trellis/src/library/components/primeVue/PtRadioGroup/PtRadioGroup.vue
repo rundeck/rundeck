@@ -1,6 +1,7 @@
 <template>
   <div
     class="pt-radio-group"
+    :class="{ 'pt-radio-group--medium': size === 'medium' }"
     role="radiogroup"
     data-testid="pt-radio-group"
     :aria-labelledby="legendId"
@@ -18,18 +19,23 @@
       v-for="(option, index) in options"
       :key="`${baseId}-${index}`"
       class="pt-radio-group__item"
+      :class="{
+        'pt-radio-group__item--disabled': disabled || isOptionDisabled(option),
+      }"
       data-testid="pt-radio-group-item"
     >
-      <RadioButton
-        :model-value="modelValue"
-        :input-id="`${baseId}-${index}`"
-        :name="name || baseId"
-        :value="getValue(option)"
-        :disabled="disabled || isOptionDisabled(option)"
-        :invalid="invalid"
-        :data-testid="`pt-radio-group-radio-${index}`"
-        @update:model-value="onUpdateModelValue"
-      />
+      <span class="pt-radio-group__control">
+        <RadioButton
+          :model-value="modelValue"
+          :input-id="`${baseId}-${index}`"
+          :name="name || baseId"
+          :value="getValue(option)"
+          :disabled="disabled || isOptionDisabled(option)"
+          :invalid="invalid"
+          :data-testid="`pt-radio-group-radio-${index}`"
+          @update:model-value="onUpdateModelValue"
+        />
+      </span>
       <label
         class="pt-radio-group__label"
         :for="`${baseId}-${index}`"
@@ -98,6 +104,12 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Control size: `default` is a 16px circle, `medium` a 20px circle with larger text. */
+    size: {
+      type: String as PropType<"default" | "medium">,
+      default: "default",
+      validator: (value: string) => ["default", "medium"].includes(value),
+    },
   },
   emits: ["update:modelValue", "change"],
   setup() {
@@ -135,19 +147,21 @@ export default defineComponent({
 </script>
 
 <style scoped lang="scss">
+// Per the Figma "Radio / Group" spec (RDDS 1.0, node 5484:7084).
+// Sizes are plain px on purpose: the rem-based size tokens resolve against
+// the app's 10px root font size and would shrink the control.
 .pt-radio-group {
   display: flex;
   flex-direction: column;
-  gap: var(--sizes-3);
+  gap: 8px;
   font-family: Inter, var(--fonts-body2);
   font-size: 14px;
   line-height: 21px;
   color: var(--colors-gray-800);
 
-  // Radio control per the Figma "Radio / Control" spec (16px control, 6px dot).
-  --p-radiobutton-width: var(--sizes-6);
-  --p-radiobutton-height: var(--sizes-6);
-  --p-radiobutton-icon-size: var(--sizes-2\.5);
+  --p-radiobutton-width: 16px;
+  --p-radiobutton-height: 16px;
+  --p-radiobutton-icon-size: 6px;
   --p-radiobutton-background: var(--colors-white);
   --p-radiobutton-border-color: var(--colors-gray-600);
   --p-radiobutton-hover-border-color: var(--colors-gray-600);
@@ -164,6 +178,17 @@ export default defineComponent({
   --p-radiobutton-disabled-background: var(--colors-gray-400);
   --p-radiobutton-checked-disabled-border-color: var(--colors-gray-400);
   --p-radiobutton-icon-disabled-color: var(--colors-gray-600);
+  --pt-radio-unchecked-disabled-background: var(--colors-gray-150);
+  --pt-radio-unchecked-disabled-border-color: var(--colors-gray-300);
+
+  &--medium {
+    font-size: 16px;
+    line-height: 24px;
+
+    --p-radiobutton-width: 20px;
+    --p-radiobutton-height: 20px;
+    --p-radiobutton-icon-size: 8px;
+  }
 
   &__legend--hidden {
     position: absolute;
@@ -177,17 +202,62 @@ export default defineComponent({
     border: 0;
   }
 
+  // Rows are 24px (28px at medium); the control keeps its own slot so it
+  // stays level with the first line when a label wraps.
   &__item {
     display: flex;
-    align-items: center;
-    gap: var(--sizes-3);
-    padding: var(--sizes-0\.5) 0;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 2px 0 1px;
+  }
+
+  &--medium &__item {
+    padding: 2px 0;
+  }
+
+  // Whole-pixel offsets from the top of the slot (Figma: 3px / 2px). Centring
+  // a 16px circle in the 21px slot lands it on a half pixel, which rasterises
+  // the border and the dot unevenly and makes the dot look off-centre.
+  &__control {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: flex-start;
+    box-sizing: border-box;
+    height: 21px;
+    padding-top: 3px;
+  }
+
+  &--medium &__control {
+    height: 24px;
+    padding-top: 2px;
+  }
+
+  // Never let the row squeeze the control out of its circle.
+  &__control :deep(.p-radiobutton),
+  &__control :deep(.p-radiobutton-box) {
+    flex: 0 0 auto;
+    width: var(--p-radiobutton-width);
+    min-width: var(--p-radiobutton-width);
+    height: var(--p-radiobutton-height);
+    border-radius: 50%;
+  }
+
+  &__control :deep(.p-radiobutton.p-disabled:not(.p-radiobutton-checked)) {
+    .p-radiobutton-box {
+      background: var(--pt-radio-unchecked-disabled-background);
+      border-color: var(--pt-radio-unchecked-disabled-border-color);
+    }
   }
 
   &__label {
     margin: 0;
     font-weight: var(--fontWeights-regular);
     cursor: pointer;
+  }
+
+  &__item--disabled &__label {
+    color: var(--colors-gray-500);
+    cursor: default;
   }
 }
 
@@ -201,10 +271,16 @@ export default defineComponent({
   --p-radiobutton-disabled-background: var(--grey-700);
   --p-radiobutton-checked-disabled-border-color: var(--grey-500);
   --p-radiobutton-icon-disabled-color: var(--grey-300);
+  --pt-radio-unchecked-disabled-background: var(--grey-700);
+  --pt-radio-unchecked-disabled-border-color: var(--grey-500);
 
   .pt-radio-group__legend,
   .pt-radio-group__label {
     color: var(--white, #fff);
+  }
+
+  .pt-radio-group__item--disabled .pt-radio-group__label {
+    color: var(--grey-400);
   }
 }
 </style>

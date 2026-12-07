@@ -1,4 +1,4 @@
-import { shallowMount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, shallowMount, VueWrapper } from "@vue/test-utils";
 import DetailsEditor from "../DetailsEditor.vue";
 import AceEditor from "@/library/components/utils/AceEditor.vue";
 import UiSocket from "@/library/components/utils/UiSocket.vue";
@@ -35,6 +35,40 @@ const createWrapper = async (propsData = {}): Promise<VueWrapper<any>> => {
 describe("DetailsEditor.vue", () => {
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it("focuses and selects the job name when asked to", async () => {
+    const wrapper = shallowMount(DetailsEditor, {
+      props: {
+        modelValue: { jobName: "New job", description: "", groupPath: "" },
+        focusName: true,
+      },
+      attachTo: document.body,
+      global: { components: { AceEditor, UiSocket } },
+    });
+    await flushPromises();
+
+    const name = wrapper.find("#schedJobName").element as HTMLInputElement;
+    expect(document.activeElement).toBe(name);
+    expect(name.selectionStart).toBe(0);
+    expect(name.selectionEnd).toBe("New job".length);
+    wrapper.unmount();
+  });
+
+  it("does not move focus to the job name by default", async () => {
+    const wrapper = shallowMount(DetailsEditor, {
+      props: {
+        modelValue: { jobName: "New job", description: "", groupPath: "" },
+      },
+      attachTo: document.body,
+      global: { components: { AceEditor, UiSocket } },
+    });
+    await flushPromises();
+
+    expect(document.activeElement).not.toBe(
+      wrapper.find("#schedJobName").element,
+    );
+    wrapper.unmount();
   });
 
   it("loads existing data correctly", async () => {

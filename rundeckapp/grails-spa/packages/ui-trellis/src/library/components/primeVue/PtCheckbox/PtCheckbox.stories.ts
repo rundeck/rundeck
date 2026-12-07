@@ -4,7 +4,7 @@ import { ref } from "vue";
 import PtCheckbox from "./PtCheckbox.vue";
 
 const meta: Meta<typeof PtCheckbox> = {
-  title: "PtCheckbox",
+  title: "Checkbox",
   component: PtCheckbox,
   parameters: {
     componentSubtitle:
