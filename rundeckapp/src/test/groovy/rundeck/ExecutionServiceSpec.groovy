@@ -1377,7 +1377,7 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
      * node selector is intersected with the parent's nodes by name (never widened to all child nodes), and
      * authorized against the context project.
      */
-    def "overrideJobReferenceNodeFilter with childProject and no filter still intersects with parent nodes"() {
+    def "overrideJobReferenceNodeFilter without a filter ignores childProject, intersects with parent nodes and authorizes against the context project"() {
         given:
         def parentCtx = ExecutionContextImpl.builder()
                                             .frameworkProject('projB')
