@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/vue3";
 import PtModal from "./PtModal.vue";
 
 const meta: Meta<typeof PtModal> = {
-  title: "PtModal",
+  title: "Modal",
   component: PtModal,
   parameters: {
     componentSubtitle:

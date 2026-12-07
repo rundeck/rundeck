@@ -15,6 +15,7 @@ import ActivityFilter from "../activityFilter.vue";
 import ActivityListEaTable from "../ActivityListEaTable.vue";
 import OffsetPagination from "../../../../library/components/utils/OffsetPagination.vue";
 import { loadJsonData } from "../../../utilities/loadJsonData";
+import { api } from "../../../../library/services/api";
 
 jest.mock("../../../../library/services/executions", () => ({
   queryRunning: mockQueryRunning,
@@ -29,8 +30,11 @@ jest.mock("../../../utilities/loadJsonData", () => ({
   loadJsonData: jest.fn(),
 }));
 
-const mountActivityList = async (uiType: string) => {
+const mountActivityList = async (uiType: string, alphaUi = true) => {
   (loadJsonData as jest.Mock).mockReturnValue({ uiType });
+  (api.get as jest.Mock).mockImplementation(async (url: string) =>
+    url === "/feature/alphaUi" ? { data: { enabled: alphaUi } } : { data: {} },
+  );
   const wrapper = shallowMount(ActivityList, {
     props: { eventBus: mockEventBus, displayMode: "mode" },
     global: {
@@ -43,6 +47,52 @@ const mountActivityList = async (uiType: string) => {
   await flushPromises();
   return wrapper;
 };
+
+describe("ActivityList new history table behind alphaUi", () => {
+  beforeEach(() => {
+    mockQueryRunning.mockResolvedValue({
+      results: [],
+      paging: { max: 20, offset: 0, total: 0, count: 0 },
+    });
+    mockQueryExecutions.mockResolvedValue({
+      results: cloneDeep(mockReports),
+      paging: { max: 10, offset: 0, total: 20, count: 2 },
+    });
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("shows the new table on a next UI page when alphaUi is on", async () => {
+    const wrapper = await mountActivityList("next", true);
+
+    expect(wrapper.findComponent(ActivityListEaTable).exists()).toBe(true);
+    expect(
+      wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
+    ).toBe(false);
+  });
+
+  it("keeps the legacy table on a next UI page when alphaUi is off", async () => {
+    const wrapper = await mountActivityList("next", false);
+
+    expect(wrapper.findComponent(ActivityListEaTable).exists()).toBe(false);
+    expect(
+      wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
+    ).toBe(true);
+    expect(wrapper.findComponent(OffsetPagination).exists()).toBe(true);
+  });
+
+  it("keeps the legacy table on a legacy page even when alphaUi is on", async () => {
+    const wrapper = await mountActivityList("current", true);
+
+    expect(wrapper.findComponent(ActivityListEaTable).exists()).toBe(false);
+    expect(
+      wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
+    ).toBe(true);
+    expect(api.get).not.toHaveBeenCalledWith("/feature/alphaUi");
+  });
+});
 
 describe("ActivityList next UI table", () => {
   beforeEach(() => {
