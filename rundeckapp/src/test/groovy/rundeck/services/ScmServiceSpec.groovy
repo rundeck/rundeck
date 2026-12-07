@@ -1280,6 +1280,54 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         projectsBase?.deleteDir()
     }
 
+    def "save git plugin setup does not activate replacement when config persistence fails"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File scmDir = new File(projectsBase, "${project}/ScmExport")
+        scmDir.mkdirs()
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+            getRoles() >> ['user']
+        }
+        def config = [dir: scmDir.absolutePath]
+        def validated = new ValidatedPlugin(valid: true)
+        ScmExportPluginFactory exportFactory = Mock(ScmExportPluginFactory)
+        ScmExportPlugin oldPlugin = Mock(ScmExportPlugin)
+        ScmExportPlugin replacementPlugin = Mock(ScmExportPlugin)
+        TestCloseable oldCloser = new TestCloseable()
+        TestCloseable replacementFactoryCloser = new TestCloseable()
+        service.loadedExportPlugins[project] = Closeables.closeableProvider(oldPlugin, oldCloser)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.savePluginSetup(auth, ScmService.EXPORT, project, 'git-export', config)
+
+        then:
+        2 * service.pluginService.validatePlugin(*_) >> validated
+        1 * service.pluginService.retainPlugin('git-export', _) >> Closeables.closeableProvider(exportFactory, replacementFactoryCloser)
+        1 * exportFactory.createPlugin(_, _, true) >> replacementPlugin
+        1 * service.pluginConfigService.storeConfig(_, project, _) >> { throw new IOException('store failed') }
+        1 * replacementPlugin.cleanup()
+        0 * service.jobEventsService.addListenerForProject(*_)
+        0 * service.jobEventsService.removeListener(*_)
+        result.error
+        result.message == 'store failed'
+        service.loadedExportPlugins[project].provider == oldPlugin
+        !oldCloser.closed
+        replacementFactoryCloser.closed
+
+        cleanup:
+        projectsBase?.deleteDir()
+    }
+
     def "load git plugin with config rejects unsafe persisted config before retaining plugin"() {
         given:
         String project = 'aproj'
@@ -1380,6 +1428,7 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         0 * service.pluginService.retainPlugin(*_)
         0 * service.jobMetadataService.removeProjectPluginMeta(*_)
         !result.valid
+        result.cleanupSkipped
         result.message.contains('Base Directory must be within the Rundeck project directory')
 
         cleanup:
