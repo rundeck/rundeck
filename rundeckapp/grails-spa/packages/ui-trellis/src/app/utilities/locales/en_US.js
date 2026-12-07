@@ -1306,7 +1306,7 @@ const messages = {
   "scheduledExecution.property.nodeIntersect.false":
     "No, use referenced job defined or overridden node filter",
   "scheduledExecution.property.nodeIntersect.true":
-    "Yes, create node intersection with current job nodes (the referenced job's nodes if the referenced job is in a different project and 'Use referenced job's nodes' is selected)",
+    "Yes, create node intersection with current job nodes (when a node filter override is set, the referenced job is in a different project and 'Use referenced job's nodes' is selected, the referenced job's nodes are used instead)",
   "node.filter.prompt": "Node Filter",
   "JobExec.property.nodeThreadcount.null.description":
     "If blank, use the Thread Count defined for the triggered Job.",
