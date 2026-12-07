@@ -1330,6 +1330,81 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
      * With childProject set and no override filter, nodeIntersect must not intersect the child nodes with the
      * parent's nodes by name (empty across differently named projects): child base nodes are retained.
      */
+    /**
+     * End to end through createJobReferenceContext: with useChildNodes the referenced job's project (not the
+     * parent's) must be used for node selection and authorization, for both intersection settings.
+     */
+    @Unroll
+    def "createJobReferenceContext with useChildNodes uses child project nodes and authorization, intersect=#intersect"() {
+        given:
+        def makeNodeSet = { Map<String, String> m ->
+            def nodeset = new NodeSetImpl()
+            m.each { name, id ->
+                def n = new NodeEntryImpl(name)
+                n.setAttribute('instanceid', id)
+                nodeset.putNode(n)
+            }
+            nodeset
+        }
+        def parentNodes = makeNodeSet(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
+        def childNodes = makeNodeSet(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def context = ExecutionContextImpl.builder()
+                                          .frameworkProject('projB')
+                                          .nodes(parentNodes)
+                                          .threadCount(1)
+                                          .keepgoing(false)
+                                          .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123']])
+                                          .privateDataContext(['option': [:]])
+                                          .user('aUser')
+                                          .build()
+        ScheduledExecution se = new ScheduledExecution(
+                jobName: 'child',
+                project: 'projA',
+                groupPath: 'some/where',
+                description: 'a job',
+                workflow: new Workflow(
+                        keepgoing: true,
+                        commands: [new CommandExec([adhocRemoteString: 'test buddy'])]
+                ),
+        )
+        assert se.save()
+
+        def authProjects = []
+        def filterProjects = []
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            _ * filterAuthorizedNodes(_, _, _, _) >> { args ->
+                authProjects << args[0]
+                args[2]
+            }
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            _ * filterNodeSet(_, _) >> { args ->
+                filterProjects << args[1]
+                args[0] == null ? childNodes : com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], childNodes)
+            }
+            _ * getProjectGlobals(*_) >> [:]
+            _ * getFrameworkPropertiesMap() >> [:]
+            _ * getProjectProperties(_) >> [:]
+        }
+        service.fileUploadService = Mock(FileUploadService)
+        service.storageService = Mock(StorageService)
+        service.jobStateService = Mock(JobStateService)
+
+        when:
+        def newCtxt = service.createJobReferenceContext(
+                se, null, context, [] as String[], 'instanceid: i-0abc', false, null, null, null, null,
+                intersect, false, false, true
+        )
+
+        then:
+        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
+        authProjects && authProjects.every { it == 'projA' }
+        filterProjects && filterProjects.every { it == 'projA' }
+
+        where:
+        intersect << [true, false]
+    }
+
     def "overrideJobReferenceNodeFilter with childProject and no filter retains child nodes on intersect"() {
         given:
         def makeNodeSet = { List<String> names ->
