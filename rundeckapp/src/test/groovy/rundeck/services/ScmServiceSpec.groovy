@@ -1280,6 +1280,77 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         projectsBase?.deleteDir()
     }
 
+    def "load git plugin with config rejects unsafe persisted config before retaining plugin"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def ctx = Mock(ScmOperationContext) {
+            getFrameworkProject() >> project
+        }
+
+        service.pluginService = Mock(PluginService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        service.loadPluginWithConfig(integration, ctx, type, [dir: outsideDir.absolutePath])
+
+        then:
+        0 * service.pluginService.retainPlugin(*_)
+        ScmPluginInvalidInput err = thrown()
+        err.report.errors.dir.contains('Base Directory must be within the Rundeck project directory')
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
+
+        where:
+        integration       | type
+        ScmService.EXPORT | 'git-export'
+        ScmService.IMPORT | 'git-import'
+    }
+
+    def "save git import setup initializes with submitted tracking state instead of previous persisted items"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File scmDir = new File(projectsBase, "${project}/ScmImport")
+        scmDir.mkdirs()
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+            getRoles() >> ['user']
+        }
+        def config = [dir: scmDir.absolutePath, useFilePattern: 'false']
+        def validated = new ValidatedPlugin(valid: true)
+        ScmImportPluginFactory importFactory = Mock(ScmImportPluginFactory)
+        ScmImportPlugin importPlugin = Mock(ScmImportPlugin)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.savePluginSetup(auth, ScmService.IMPORT, project, 'git-import', config)
+
+        then:
+        2 * service.pluginService.validatePlugin(*_) >> validated
+        1 * service.pluginService.retainPlugin('git-import', _) >> Closeables.closeableProvider(importFactory)
+        1 * importFactory.createPlugin(_, { it.dir == scmDir.canonicalPath }, null, true) >> importPlugin
+        1 * service.pluginConfigService.storeConfig(_, project, _)
+        1 * importPlugin.getSetupAction(_) >> null
+        0 * service.pluginConfigService.loadScmConfig(*_)
+        result.valid
+
+        cleanup:
+        projectsBase?.deleteDir()
+    }
+
     def "clean git plugin refuses unsafe existing config without deleting or disabling"() {
         given:
         String project = 'aproj'

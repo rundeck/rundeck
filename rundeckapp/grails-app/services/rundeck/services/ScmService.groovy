@@ -547,6 +547,18 @@ class ScmService {
      * @return
      */
     def initPlugin(String integration, ScmOperationContext context, String type, Map config, modifiedListeners = true) {
+        initPluginInternal(integration, context, type, config, modifiedListeners, null, true)
+    }
+
+    private def initPluginInternal(
+            String integration,
+            ScmOperationContext context,
+            String type,
+            Map config,
+            boolean modifiedListeners,
+            List<String> importTrackedItems,
+            boolean loadStoredImportTrackedItems
+    ) {
         def validation = validatePluginSetup(integration, context.frameworkProject, type, config)
         if (!validation) {
             throw new ScmPluginException("Plugin could not be loaded: " + type)
@@ -557,8 +569,15 @@ class ScmService {
                     validation?.report
             )
         }
-        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
-        def loaded = loadPluginWithConfig(integration, context, type, normalizedConfig)
+        def loaded = loadPluginWithConfig(
+                integration,
+                context,
+                type,
+                config,
+                true,
+                importTrackedItems,
+                loadStoredImportTrackedItems
+        )
 
         JobChangeListener changeListener
         if (integration == EXPORT) {
@@ -672,7 +691,9 @@ class ScmService {
         scmPluginConfig.setSetting("roles", auth.roles as List)
         try {
             def context = scmOperationContext(auth, project)
-            def plugin = initPlugin(integration, context, type, normalizedConfig)
+            def plugin = integration == IMPORT ?
+                    initPluginInternal(integration, context, type, normalizedConfig, true, null, false) :
+                    initPlugin(integration, context, type, normalizedConfig)
             storeConfig(scmPluginConfig, project, integration)
             if (integration == IMPORT) {
                 def nextAction = plugin.getSetupAction(context)
@@ -931,11 +952,31 @@ class ScmService {
     }
 
     def loadPluginWithConfig(String integration, ScmOperationContext context, String type, Map config, boolean initialize = true) {
+        loadPluginWithConfig(integration, context, type, config, initialize, null, true)
+    }
+
+    def loadPluginWithConfig(
+            String integration,
+            ScmOperationContext context,
+            String type,
+            Map config,
+            boolean initialize,
+            List<String> importTrackedItems,
+            boolean loadStoredImportTrackedItems
+    ) {
+        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
         switch (integration) {
             case EXPORT:
-                return loadExportPluginWithConfig(context, type, config, initialize)
+                return loadExportPluginWithConfig(context, type, normalizedConfig, initialize)
             case IMPORT:
-                return loadImportPluginWithConfig(context, type, config, initialize)
+                return loadImportPluginWithConfig(
+                        context,
+                        type,
+                        normalizedConfig,
+                        initialize,
+                        importTrackedItems,
+                        loadStoredImportTrackedItems
+                )
         }
 
     }
@@ -959,7 +1000,9 @@ class ScmService {
             ScmOperationContext context,
             String type,
             Map config,
-            boolean initialize = true
+            boolean initialize = true,
+            List<String> importTrackedItems = null,
+            boolean loadStoredImportTrackedItems = true
     )
     {
         CloseableProvider<ScmImportPluginFactory> providerReference = pluginService.retainPlugin(
@@ -967,7 +1010,7 @@ class ScmService {
                 scmImportPluginProviderService
         )
 
-        def list = loadInputTrackingItems(context.frameworkProject)
+        def list = loadStoredImportTrackedItems ? loadInputTrackingItems(context.frameworkProject) : importTrackedItems
 
         def plugin = providerReference.provider.createPlugin(context, config, list, initialize)
         return Closeables.closeableProvider(plugin, providerReference)
