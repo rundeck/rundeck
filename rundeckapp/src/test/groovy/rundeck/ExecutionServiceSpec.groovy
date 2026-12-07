@@ -1293,12 +1293,13 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
      * useChildNodes, or when the referenced job is in the parent's project, behavior is unchanged.
      */
     @Unroll
-    def "createJobReferenceContext useChildNodes=#useChild outer=#outerProject jobProject=#jobProject uses #project nodes, intersect=#intersect"() {
+    def "createJobReferenceContext useChildNodes=#useChild outer=#outerProject jobProject=#jobProject jobFilter=#jobFilter override=#filter uses #project nodes, intersect=#intersect"() {
         given:
         def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
         def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def context = ExecutionContextImpl.builder()
                                           .frameworkProject(outerProject)
+                                          .framework(Mock(Framework) { getFrameworkNodeName() >> 'rundeck-cluster-node1' }) // getFramework() only exposes a concrete Framework
                                           .nodes(nodeSetOf(['vm-web-01': 'i-0abc'])) // parent step's current nodes
                                           .threadCount(1)
                                           .keepgoing(false)
@@ -1355,11 +1356,16 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         where:
         outerProject | useChild | jobProject | filter                | jobFilter            | intersect | project | authCalls          | filterCalls | expectNodes
-        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
-        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        // jobFilter 'instanceid: .*' models a referenced job whose own filter selects every child node, like the manual child job (tags: ssh)
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | 'instanceid: .*'     | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | 'instanceid: .*'     | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
         // the referenced job's own filter (i-0abc) bounds the intersection; without intersect the override filter is applied project-wide
         'projB'      | true     | 'projA'    | 'instanceid: .*'      | 'instanceid: i-0abc' | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
         'projB'      | true     | 'projA'    | 'instanceid: .*'      | 'instanceid: i-0abc' | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com', 'web-02.example.com']
+        // referenced job with node dispatch off: its base set is the server node, not the project (production createContext),
+        // so a cross-project intersect matches nothing and fails (manual row 6); without intersect the override filter is project-wide
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | true      | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
         // childNodes off: unchanged legacy behavior, parent project and parent nodes
         'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | null                 | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
         'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | null                 | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
@@ -1368,8 +1374,8 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         'projB'      | true     | 'projB'    | 'instanceid: .*'      | null                 | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
         'projB'      | true     | 'projB'    | 'instanceid: .*'      | null                 | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01', 'vm-web-02']
         // cross-project filter matching no child node: empty node set (the dispatch then fails with "No nodes matched")
-        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | null                 | true      | 'projA' | ['projA']          | ['projA']   | []
-        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | null                 | false     | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | 'instanceid: .*'     | true      | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | 'instanceid: .*'     | false     | 'projA' | ['projA']          | ['projA']   | []
         // nested chain A -> B -> B: the outermost execution is in projA, but the parent job and the referenced job
         // are both in projB, so this is a same-project reference and must keep legacy behavior.
         // (createContext authorizes against the outermost project, so authCalls has both projects;
