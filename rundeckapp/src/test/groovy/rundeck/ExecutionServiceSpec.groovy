@@ -1293,16 +1293,16 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
      * useChildNodes, or when the referenced job is in the parent's project, behavior is unchanged.
      */
     @Unroll
-    def "createJobReferenceContext useChildNodes=#useChild jobProject=#jobProject uses #project nodes, intersect=#intersect"() {
+    def "createJobReferenceContext useChildNodes=#useChild outer=#outerProject jobProject=#jobProject uses #project nodes, intersect=#intersect"() {
         given:
         def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
         def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
         def context = ExecutionContextImpl.builder()
-                                          .frameworkProject('projB')
+                                          .frameworkProject(outerProject)
                                           .nodes(nodeSetOf(['vm-web-01': 'i-0abc'])) // parent step's current nodes
                                           .threadCount(1)
                                           .keepgoing(false)
-                                          .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123']])
+                                          .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123', 'project': 'projB']]) // parent job is in projB
                                           .privateDataContext(['option': [:]])
                                           .user('aUser')
                                           .build()
@@ -1348,20 +1348,24 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         then:
         newCtxt.nodes.nodeNames == expectNodes as Set
-        authProjects && authProjects.every { it == project }
-        filterProjects.every { it == project }
+        authProjects && authProjects.every { it in callProjects }
+        filterProjects.every { it in callProjects }
 
         where:
-        useChild | jobProject | filter               | intersect | project | expectNodes
-        true     | 'projA'    | 'instanceid: i-0abc' | true      | 'projA' | ['web-01.example.com']
-        true     | 'projA'    | 'instanceid: i-0abc' | false     | 'projA' | ['web-01.example.com']
+        outerProject | useChild | jobProject | filter               | intersect | project | callProjects         | expectNodes
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc' | true      | 'projA' | ['projA']            | ['web-01.example.com']
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc' | false     | 'projA' | ['projA']            | ['web-01.example.com']
         // childNodes off: unchanged legacy behavior, parent project and parent nodes
-        false    | 'projA'    | 'instanceid: i-0abc' | true      | 'projB' | ['vm-web-01']
-        false    | 'projA'    | 'instanceid: i-0abc' | false     | 'projB' | ['vm-web-01']
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc' | true      | 'projB' | ['projB']            | ['vm-web-01']
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc' | false     | 'projB' | ['projB']            | ['vm-web-01']
         // referenced job in the parent's project: unchanged legacy behavior even with childNodes on
         // (intersect stays restricted to the parent step's nodes, not widened to the whole project)
-        true     | 'projB'    | 'instanceid: .*'     | true      | 'projB' | ['vm-web-01']
-        true     | 'projB'    | 'instanceid: .*'     | false     | 'projB' | ['vm-web-01', 'vm-web-02']
+        'projB'      | true     | 'projB'    | 'instanceid: .*'     | true      | 'projB' | ['projB']            | ['vm-web-01']
+        'projB'      | true     | 'projB'    | 'instanceid: .*'     | false     | 'projB' | ['projB']            | ['vm-web-01', 'vm-web-02']
+        // nested chain A -> B -> B: the outermost execution is in projA, but the parent job and the referenced job
+        // are both in projB, so this is a same-project reference and must keep legacy behavior.
+        // (createContext authorizes against the outermost project, so both projects appear in callProjects)
+        'projA'      | true     | 'projB'    | 'instanceid: .*'     | true      | 'projB' | ['projB', 'projA']   | ['vm-web-01']
     }
 
     /**
