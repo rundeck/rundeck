@@ -3,7 +3,7 @@ import Column from "primevue/column";
 import PtDataTable from "./PtDataTable.vue";
 
 const meta: Meta<typeof PtDataTable> = {
-  title: "PrimeVue/PtDataTable",
+  title: "PrimeVue/DataTable",
   component: PtDataTable,
 };
 

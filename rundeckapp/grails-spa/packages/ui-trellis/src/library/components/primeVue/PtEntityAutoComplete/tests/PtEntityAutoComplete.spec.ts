@@ -247,6 +247,58 @@ describe("PtEntityAutoComplete", () => {
       (console.error as jest.Mock).mockRestore();
     });
 
+    it("passes the typed query to the empty slot", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue([]);
+      const wrapper = mount(PtEntityAutoComplete, {
+        props: {
+          modelValue: [],
+          multiple: true,
+          search,
+          delay: 0,
+          inputTestid: "entity-search-input",
+        },
+        slots: {
+          empty: ({ query }: { query: string }) =>
+            h(
+              "div",
+              { "data-testid": "custom-empty" },
+              `No match for ${query}`,
+            ),
+        },
+        global: { components: { AutoComplete } },
+      });
+      try {
+        await wrapper
+          .find('[data-testid="entity-search-input"]')
+          .setValue("hello world");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        const empty = document.body.querySelector(
+          '[data-testid="custom-empty"]',
+        );
+        if (!empty) {
+          throw new Error("empty slot not rendered");
+        }
+        expect(empty.textContent).toBe("No match for hello world");
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("forwards scrollHeight to PrimeVue AutoComplete", async () => {
+      const wrapper = await createMultipleWrapper([], {
+        scrollHeight: "200px",
+      });
+
+      expect(wrapper.findComponent(AutoComplete).props("scrollHeight")).toBe(
+        "200px",
+      );
+    });
+
     it("renders the empty slot when supplied and a search returns no matches, and hides it below minChars", async () => {
       jest.useFakeTimers();
       const search = jest
@@ -480,6 +532,96 @@ describe("PtEntityAutoComplete", () => {
 
         expect((input.element as HTMLInputElement).value).toBe("Depl");
         expect(wrapper.emitted("update:modelValue")![1]).toEqual([[JOBS[1]]]);
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("keeps the typed query while picks reopen the suggestions when clearOnHide is set", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([JOBS[0]], {
+        search,
+        delay: 0,
+        keepOpenOnSelect: true,
+        clearOnHide: true,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        document.body
+          .querySelectorAll<HTMLElement>(".p-autocomplete-option")[1]
+          .click();
+        await wrapper.vm.$nextTick();
+        // PrimeVue closes the panel on the pick; keepOpenOnSelect reopens it.
+        wrapper.findComponent(AutoComplete).vm.$emit("hide");
+        jest.runAllTimers();
+        await wrapper.vm.$nextTick();
+
+        expect(wrapper.emitted("update:modelValue")![0]).toEqual([
+          [JOBS[0], JOBS[1]],
+        ]);
+        expect((input.element as HTMLInputElement).value).toBe("Depl");
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("clears the typed query once the suggestions close when clearOnHide is set", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([JOBS[0]], {
+        search,
+        delay: 0,
+        clearOnHide: true,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("osFamily: .*");
+        jest.runAllTimers();
+        await flushPromises();
+        await wrapper.vm.$nextTick();
+
+        await input.trigger("keydown", { code: "Escape", key: "Escape" });
+        jest.runAllTimers();
+        await wrapper.vm.$nextTick();
+        // The overlay's leave transition is what emits `hide` in the browser.
+        wrapper.findComponent(AutoComplete).vm.$emit("hide");
+        await wrapper.vm.$nextTick();
+
+        expect((input.element as HTMLInputElement).value).toBe("");
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+      } finally {
+        wrapper.unmount();
+        jest.useRealTimers();
+      }
+    });
+
+    it("keeps the typed query after the suggestions close when clearOnHide is not set", async () => {
+      jest.useFakeTimers();
+      const search = jest.fn().mockResolvedValue(JOBS);
+      const wrapper = await createMultipleWrapper([JOBS[0]], {
+        search,
+        delay: 0,
+      });
+      try {
+        const input = wrapper.find('[data-testid="entity-search-input"]');
+        await input.setValue("Depl");
+        jest.runAllTimers();
+        await flushPromises();
+
+        await input.trigger("keydown", { code: "Escape", key: "Escape" });
+        jest.runAllTimers();
+        wrapper.findComponent(AutoComplete).vm.$emit("hide");
+        await wrapper.vm.$nextTick();
+
+        expect((input.element as HTMLInputElement).value).toBe("Depl");
       } finally {
         wrapper.unmount();
         jest.useRealTimers();
