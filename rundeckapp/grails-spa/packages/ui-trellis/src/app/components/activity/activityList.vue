@@ -3,7 +3,7 @@
     <section class="section-space-bottom spacing-x">
       <span
         v-if="
-          !nextUi && pagination.total > 0 && pagination.total > pagination.max
+          legacyUi && pagination.total > 0 && pagination.total > pagination.max
         "
         class="text-muted"
         data-testid="page-info"
@@ -228,7 +228,7 @@
         </div>
       </template>
     </modal>
-    <div v-if="!nextUi" class="card-content-full-width">
+    <div v-if="legacyUi" class="card-content-full-width">
       <table
         class="table table-hover table-condensed activity-list-table"
         data-testid="activity-list-legacy-table"
@@ -408,7 +408,7 @@
           </tr>
         </tbody>
         <tbody
-          v-if="!nextUi && reports.length > 0"
+          v-if="legacyUi && reports.length > 0"
           class="history-executions"
           data-testid="activity-list-history-rows"
         >
@@ -606,7 +606,7 @@
       <i class="fas fa-error"></i>
       {{ $t("error.message.0", [nextUiLoadError]) }}
     </div>
-    <div v-if="!nextUi && reports.length < 1" class="loading-area">
+    <div v-if="legacyUi && reports.length < 1" class="loading-area">
       <span
         v-if="!loading && !loadError"
         data-testid="no-data-message"
@@ -625,7 +625,7 @@
     </div>
 
     <offset-pagination
-      v-if="!nextUi"
+      v-if="legacyUi"
       :pagination="pagination"
       :disabled="loading"
       :show-prefix="false"
@@ -666,6 +666,7 @@ import {
 import DOMPurify from "dompurify";
 import * as DateTimeFormatters from "../../utilities/DateTimeFormatters";
 import { api } from "../../../library/services/api";
+import { getFeatureEnabled } from "../../../library/services/feature";
 
 /**
  * Generate a URL
@@ -839,8 +840,13 @@ export default defineComponent({
       currentFilter: "",
       disableRefresh: false,
       rundeckContext: getRundeckContext(),
-      /** Whether the page renders the next UI history table. */
-      nextUi: loadJsonData("pageUiMeta")?.uiType === "next",
+      /** Whether the page is rendered in the next UI. */
+      nextUiPage: loadJsonData("pageUiMeta")?.uiType === "next",
+      /**
+       * The `alphaUi` feature flag, which gates the new history table on next UI
+       * pages. `null` until the flag has loaded, so neither table flashes first.
+       */
+      alphaUi: null as null | boolean,
       /** Error from the latest history query, cleared on each new query. */
       historyLoadError: null as null | string,
       /** Error from the latest running-executions query, cleared when running reloads succeed. */
@@ -854,6 +860,14 @@ export default defineComponent({
     };
   },
   computed: {
+    /** Whether the new history table is shown: next UI pages with `alphaUi` on. */
+    nextUi(): boolean {
+      return this.nextUiPage && this.alphaUi === true;
+    },
+    /** Whether the legacy history table is shown: legacy pages, or `alphaUi` off. */
+    legacyUi(): boolean {
+      return !this.nextUiPage || this.alphaUi === false;
+    },
     Status() {
       return Status;
     },
@@ -909,6 +923,11 @@ export default defineComponent({
     },
   },
   mounted() {
+    if (this.nextUiPage) {
+      void getFeatureEnabled("alphaUi").then((enabled) => {
+        this.alphaUi = enabled;
+      });
+    }
     if (this.rundeckContext.data.jobslistDateFormatMoment) {
       this.momentJobFormat = this.rundeckContext.data.jobslistDateFormatMoment;
     }

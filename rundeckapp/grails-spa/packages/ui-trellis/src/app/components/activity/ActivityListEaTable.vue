@@ -88,30 +88,28 @@
         class="activity-ea-table__select"
       >
         <template #header>
-          <input
-            type="checkbox"
-            :checked="allPageSelected"
+          <PtCheckbox
+            :model-value="allPageSelected"
             :indeterminate="somePageSelected"
             :disabled="loading"
             :aria-label="$t('activity.table.selectAll')"
             data-testid="activity-ea-select-all"
             @click.stop
-            @change="togglePageSelection"
+            @update:model-value="togglePageSelection"
           />
         </template>
         <template #body="{ data }">
-          <input
-            type="checkbox"
-            :checked="isSelected(data)"
+          <PtCheckbox
+            :model-value="isSelected(data)"
             :disabled="isActive(data)"
             :aria-label="$t('activity.table.selectExecution', { id: data.id })"
             :data-testid="`activity-ea-select-${data.id}`"
             @click.stop
-            @change="toggleSelection(data)"
+            @update:model-value="toggleSelection(data)"
           />
         </template>
       </Column>
-      <template v-for="column in columns" :key="column">
+      <template v-for="column in displayedColumns" :key="column">
         <Column
           v-if="column === 'status'"
           field="status"
@@ -126,7 +124,7 @@
             <i
               v-if="isActive(data)"
               :class="activeStatusIcon(data)"
-              :title="statusState(data)"
+              :title="activeTooltip(data)"
               aria-hidden="true"
               :data-testid="`activity-ea-status-${data.id}`"
             ></i>
@@ -148,16 +146,15 @@
         >
           <template #header>
             <div class="activity-ea-table__header-content text-button">
-              <input
+              <PtCheckbox
                 v-if="selectable && checkboxInIdColumn"
-                type="checkbox"
-                :checked="allPageSelected"
+                :model-value="allPageSelected"
                 :indeterminate="somePageSelected"
                 :disabled="loading"
                 :aria-label="$t('activity.table.selectAll')"
                 data-testid="activity-ea-select-all"
                 @click.stop
-                @change="togglePageSelection"
+                @update:model-value="togglePageSelection"
               />
               <span data-testid="activity-ea-header-execution">
                 {{ $t("activity.table.execution") }}
@@ -169,17 +166,16 @@
               class="activity-ea-table__execution-content"
               :data-testid="`activity-ea-execution-cell-${data.id}`"
             >
-              <input
+              <PtCheckbox
                 v-if="selectable && checkboxInIdColumn"
-                type="checkbox"
-                :checked="isSelected(data)"
+                :model-value="isSelected(data)"
                 :disabled="isActive(data)"
                 :aria-label="
                   $t('activity.table.selectExecution', { id: data.id })
                 "
                 :data-testid="`activity-ea-select-${data.id}`"
                 @click.stop
-                @change="toggleSelection(data)"
+                @update:model-value="toggleSelection(data)"
               />
               <a
                 :href="data.permalink"
@@ -333,17 +329,11 @@
               class="activity-ea-table__progress"
               :data-testid="`activity-ea-progress-${data.id}`"
             >
-              <ProgressBar
-                :value="runningPercentage(data)"
-                :mode="
-                  runningPercentage(data) === null
-                    ? 'indeterminate'
-                    : 'determinate'
-                "
-                :show-value="false"
-                class="activity-ea-table__progress-bar"
-              />
-              <span class="activity-ea-table__date-relative">
+              <span
+                class="activity-ea-table__date-relative"
+                :title="activeTooltip(data)"
+                :data-testid="`activity-ea-active-label-${data.id}`"
+              >
                 {{ activeStatusLabel(data) }}
               </span>
             </div>
@@ -501,9 +491,9 @@ import type { PropType } from "vue";
 import { defineComponent } from "vue";
 import moment from "moment";
 import Column from "primevue/column";
-import ProgressBar from "primevue/progressbar";
 import PtDataTable from "../../../library/components/primeVue/PtDataTable/PtDataTable.vue";
 import PtSelect from "../../../library/components/primeVue/PtSelect/PtSelect.vue";
+import PtCheckbox from "../../../library/components/primeVue/PtCheckbox/PtCheckbox.vue";
 import PluginIcon from "../../../library/components/plugins/PluginIcon.vue";
 import type { Pageable } from "../../../library/interfaces/UiTypes";
 import * as DateTimeFormatters from "../../utilities/DateTimeFormatters";
@@ -530,7 +520,7 @@ export default defineComponent({
   components: {
     Column,
     PluginIcon,
-    ProgressBar,
+    PtCheckbox,
     PtDataTable,
     PtSelect,
   },
@@ -656,6 +646,13 @@ export default defineComponent({
     };
   },
   computed: {
+    /** Columns in display order, led by the execution ID when it is shown. */
+    displayedColumns(): ActivityColumn[] {
+      if (!this.columns.includes("id")) {
+        return this.columns;
+      }
+      return ["id", ...this.columns.filter((column) => column !== "id")];
+    },
     /** Ad Hoc Step keeps the checkbox in a leading Execution column. */
     checkboxInIdColumn(): boolean {
       return this.columns[0] === "id";
@@ -790,20 +787,29 @@ export default defineComponent({
           )
         : "";
     },
-    /**
-     * Progress against the job's average duration, or null when unknown
-     * (ad hoc runs, queued or scheduled executions).
-     */
-    runningPercentage(execution: ActivityExecution): number | null {
-      const average = execution.job?.averageDuration;
+    /** Started/expected text for an active row, as on the legacy Activity list. */
+    activeTooltip(execution: ActivityExecution): string {
       const started = execution.dateStarted?.date;
-      if (execution.status !== "running" || !average || !started) {
-        return null;
+      if (execution.status === "queued") {
+        return this.$t("job.execution.queued");
       }
-      const elapsed = moment().diff(moment(started));
-      return Math.min(Math.floor((elapsed / average) * 100), 100);
+      if (!started) {
+        return this.statusState(execution);
+      }
+      const startedAt = moment(started);
+      if (execution.status === "scheduled") {
+        return this.$t("job.execution.starting.0", [startedAt.fromNow()]);
+      }
+      const average = execution.job?.averageDuration;
+      if (average) {
+        return this.$t("info.started.expected.0.1", [
+          startedAt.fromNow(),
+          startedAt.clone().add(average, "ms").fromNow(),
+        ]);
+      }
+      return this.$t("info.started.0", [startedAt.fromNow()]);
     },
-    /** Short label under the progress bar. */
+    /** Short label for an active row. */
     activeStatusLabel(execution: ActivityExecution): string {
       if (execution.status === "queued") {
         return this.$t("job.execution.queued");
@@ -811,10 +817,7 @@ export default defineComponent({
       if (execution.status === "scheduled") {
         return this.$t("activity.table.scheduled");
       }
-      const percentage = this.runningPercentage(execution);
-      return percentage === null
-        ? this.$t("activity.table.running")
-        : `${this.$t("activity.table.running")} · ${percentage}%`;
+      return this.$t("activity.table.running");
     },
     /** Row classes for highlighting and the optional legacy markers. */
     rowClass(execution: ActivityExecution): Record<string, boolean> {
@@ -1256,10 +1259,6 @@ export default defineComponent({
   flex-direction: column;
   gap: var(--sizes-activity-table-loading-gap);
   min-width: var(--sizes-none);
-}
-
-.activity-ea-table__progress-bar {
-  height: var(--sizes-2);
 }
 
 .activity-ea-table__active-icon {

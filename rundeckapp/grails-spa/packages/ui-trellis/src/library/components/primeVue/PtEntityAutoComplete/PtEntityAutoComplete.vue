@@ -4,12 +4,13 @@
       v-if="label"
       :for="inputId"
       class="text-heading--sm pt-form-label"
+      :class="{ 'pt-entity-autocomplete__label--with-help': hasHelp }"
       data-testid="pt-entity-autocomplete-label"
     >
       {{ label }}
     </label>
     <p
-      v-if="helpText || $slots.help"
+      v-if="hasHelp"
       class="text-body--sm pt-entity-autocomplete__help"
       data-testid="pt-entity-autocomplete-help"
     >
@@ -42,9 +43,11 @@
         :selection-message="multipleSelectionAnnouncement"
         :empty-selection-message="multipleSelectionAnnouncement"
         :pt="inputPassThrough"
+        :scroll-height="scrollHeight"
         @update:model-value="onValueUpdate"
         @complete="onComplete"
         @option-select="onOptionSelect"
+        @hide="onHide"
         @keydown.enter.prevent
       >
         <template #option="slotProps">
@@ -75,7 +78,7 @@
           <slot name="footer" />
         </template>
         <template v-if="$slots.empty" #empty>
-          <slot name="empty" />
+          <slot name="empty" :query="inputValue" />
         </template>
         <template v-if="$slots.loader" #loader="slotProps">
           <slot name="loader" v-bind="slotProps" />
@@ -194,6 +197,16 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** In multiple mode, clears the typed query once the suggestions close (picks that reopen them keep it). */
+    clearOnHide: {
+      type: Boolean,
+      default: false,
+    },
+    /** Maximum height of the suggestions list before it scrolls (CSS length). */
+    scrollHeight: {
+      type: String,
+      default: "14rem",
+    },
     /** Minimum characters before suggestions load; 0 also opens on focus. */
     minChars: {
       type: Number,
@@ -270,6 +283,10 @@ export default defineComponent({
       return this.multiple && Array.isArray(this.modelValue)
         ? this.modelValue
         : [];
+    },
+    /** Whether a description is shown under the label. */
+    hasHelp(): boolean {
+      return Boolean(this.helpText || this.$slots.help);
     },
     /** Whether the caller provided custom empty-state content. */
     hasEmptySlot(): boolean {
@@ -550,6 +567,26 @@ export default defineComponent({
       return Boolean(this.resolve(option, this.optionDisabled));
     },
 
+    /**
+     * Clears the typed query when the suggestions close for good. PrimeVue
+     * also closes the panel on every pick, so a close followed by
+     * `keepOpenOnSelect` reopening it is not treated as closing.
+     */
+    onHide(): void {
+      if (!this.multiple || !this.clearOnHide) {
+        return;
+      }
+      const auto = this.$refs.autoInput as
+        { overlayVisible?: boolean } | undefined;
+      if (this.reopenTimer || auto?.overlayVisible) {
+        return;
+      }
+      this.requestSeq++;
+      this.queryValue = "";
+      this.items = [];
+      this.hasCompletedSearch = false;
+      this.restoreQueryValue();
+    },
     /** Reopens the PrimeVue panel after its native select handler closes it. */
     scheduleReopen(): void {
       if (this.reopenTimer) {
@@ -578,6 +615,12 @@ export default defineComponent({
   width: 100%;
 }
 
+// The global label margin would push the description away from its title;
+// keep them together, as PtInput's label and help text are.
+.pt-entity-autocomplete__label--with-help {
+  margin-bottom: 0;
+}
+
 .pt-entity-autocomplete__help {
   margin: 0 0 var(--sizes-1);
   color: var(--colors-gray-800);
@@ -595,14 +638,15 @@ export default defineComponent({
     position: absolute;
     z-index: 1;
     top: 50%;
-    left: var(--sizes-3);
+    left: var(--sizes-4);
     color: var(--colors-gray-600);
     transform: translateY(-50%);
     pointer-events: none;
   }
 
+  // Same icon spacing as PtInput, so the two search fields match.
   &--icon .p-autocomplete-input {
-    padding-left: var(--sizes-8);
+    padding-left: calc(var(--sizes-6) + var(--sizes-4) + var(--sizes-4));
   }
 }
 

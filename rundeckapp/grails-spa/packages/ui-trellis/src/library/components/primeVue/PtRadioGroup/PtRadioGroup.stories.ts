@@ -4,7 +4,7 @@ import { ref } from "vue";
 import PtRadioGroup from "./PtRadioGroup.vue";
 
 const meta: Meta<typeof PtRadioGroup> = {
-  title: "PtRadioGroup",
+  title: "RadioGroup",
   component: PtRadioGroup,
   parameters: {
     componentSubtitle:
@@ -55,6 +55,12 @@ const meta: Meta<typeof PtRadioGroup> = {
       control: { type: "boolean" },
       description: "Marks the group as invalid.",
     },
+    size: {
+      options: ["default", "medium"],
+      control: { type: "select" },
+      description:
+        "Control size: `default` is a 16px circle with 14px text, `medium` a 20px circle with 16px text.",
+    },
   },
 };
 
@@ -99,6 +105,38 @@ export const DisabledOption: Story = {
   render,
   args: {
     options: [options[0], { ...options[1], disabled: true }],
+    legend: "Select Target Nodes:",
+  },
+};
+
+export const Medium: Story = {
+  render,
+  args: { options, legend: "Select Target Nodes:", size: "medium" },
+};
+
+export const MediumDisabled: Story = {
+  name: "Medium, disabled",
+  render,
+  args: {
+    options,
+    legend: "Select Target Nodes:",
+    size: "medium",
+    disabled: true,
+  },
+};
+
+export const LongLabel: Story = {
+  name: "Long label (control stays on the first line)",
+  render,
+  args: {
+    options: [
+      {
+        label:
+          "Run on every node that matches the current filter, including nodes added after the step starts",
+        value: "all",
+      },
+      options[1],
+    ],
     legend: "Select Target Nodes:",
   },
 };

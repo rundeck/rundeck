@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/vue3";
 import PtInput from "./PtInput.vue";
 
 const meta: Meta<typeof PtInput> = {
-  title: "PtInput",
+  title: "Input",
   component: PtInput,
   parameters: {
     componentSubtitle:

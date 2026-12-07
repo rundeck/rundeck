@@ -9,6 +9,7 @@
           <div class="col-sm-5">
             <input
               id="schedJobName"
+              ref="jobNameInput"
               v-model="internalData.jobName"
               type="text"
               class="form-control"
@@ -156,6 +157,11 @@ export default defineComponent({
       type: Object as PropType<JobDetailsData>,
       required: true,
     },
+    /** Focuses and selects the job name once the form renders. */
+    focusName: {
+      type: Boolean,
+      default: false,
+    },
   },
   emits: ["update:modelValue"],
   data() {
@@ -200,6 +206,12 @@ export default defineComponent({
       this.loaded = true;
     }
     this.eventBus.on("group-selected", this.updateGroup);
+    if (this.focusName) {
+      await this.$nextTick();
+      const input = this.$refs.jobNameInput as HTMLInputElement | undefined;
+      input?.focus();
+      input?.select();
+    }
   },
   methods: {
     updateGroup(path: string) {
