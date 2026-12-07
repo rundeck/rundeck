@@ -39,6 +39,11 @@ class CachedProjectNodes implements IProjectNodes {
      * When the background first load finished, used for the cache delay instead of cacheTime if set
      */
     volatile Date loadedTime
+    /**
+     * Called with the node set after every reload, whether the reload came from the cache refresh or from an
+     * uncached {@link #getNodeSet()} call. Optional.
+     */
+    Closure onLoad
 
     List<ReadableProjectNodes> getResourceModelSources() {
         nodeSupport.resourceModelSources
@@ -50,6 +55,7 @@ class CachedProjectNodes implements IProjectNodes {
 
     INodeSet reloadNodeSet() {
         nodes = source.getNodes()
+        onLoad?.call(nodes)
         nodes
     }
 }

@@ -47,6 +47,9 @@ import com.google.common.util.concurrent.ListenableFutureTask
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Tag
+import org.rundeck.app.config.SysConfigProp
+import org.rundeck.app.config.SystemConfig
+import org.rundeck.app.config.SystemConfigurable
 import org.rundeck.app.spi.Services
 import org.rundeck.core.projects.ProjectConfigurable
 import org.rundeck.core.projects.ProjectPluginListConfigurable
@@ -64,7 +67,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * Provides asynchronous loading and caching of nodesets for projects
  */
-class NodeService implements InitializingBean, ProjectConfigurable, IProjectNodesFactory, ProjectNodeService, ProjectPluginListConfigurable {
+class NodeService implements InitializingBean, ProjectConfigurable, IProjectNodesFactory, ProjectNodeService, ProjectPluginListConfigurable, SystemConfigurable {
     public static final String PROJECT_NODECACHE_DELAY = 'project.nodeCache.delay'
     public static final String PROJECT_NODECACHE_ENABLED = 'project.nodeCache.enabled'
     public static final String PROJECT_NODECACHE_FIRSTLOAD_SYNCH = 'project.nodeCache.firstLoadSynch'
@@ -76,6 +79,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     public static final String PROJECT_NODES_LAST_LOAD_GAUGE = 'rundeck.project.nodes.last_load_timestamp_seconds'
     /** Config key (rundeck.metrics.project.nodes.enabled) to disable the per-project node gauges, default true. */
     public static final String PROJECT_NODES_METRICS_ENABLED = 'metrics.project.nodes.enabled'
+    /** Full System Configuration key for {@link #PROJECT_NODES_METRICS_ENABLED}. */
+    public static final String PROJECT_NODES_METRICS_CONFIG_KEY = 'rundeck.metrics.project.nodes.enabled'
 
     def metricService
     @Autowired(required = false)
@@ -152,6 +157,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
 
 
     // Backing values for the per-project gauges. Scrapes read these only; they never trigger a node source load.
+    // Serializes gauge publication and deletion cleanup so a late load cannot re-create a deleted project's gauges.
+    private final Object projectNodeMetricsLock = new Object()
     private final ConcurrentHashMap<String, AtomicInteger> projectNodeCounts = new ConcurrentHashMap<>()
     private final ConcurrentHashMap<String, AtomicLong> projectNodeLoadTimes = new ConcurrentHashMap<>()
 
@@ -333,6 +340,9 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                 source: source
         )
 
+        //record gauges on every reload, cached refresh or uncached getNodeSet()
+        cachedNodes.onLoad = { INodeSet loaded -> onProjectNodesLoaded(project, cachedNodes, loaded) }
+
         /**
          * asynchronous first load, unless disabled by configuration
          */
@@ -347,7 +357,6 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         Closure clos = {
             long start=System.currentTimeMillis()
             def result = cachedNodes.reloadNodeSet()
-            recordProjectNodeCount(project, result)
             log.debug("Finish reloadNodeSet for ${project} in ${System.currentTimeMillis()-start}")
             result
         }
@@ -380,6 +389,25 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     }
 
     /**
+     * Called after every reload of a project's nodes. Records the gauges only if no node source reported an error,
+     * because {@link ProjectNodeSupport} catches source failures and returns a partial or empty merged set; a failed
+     * load must keep the last successful count and timestamp. Never throws, so metrics cannot break node loading.
+     * @param project project name
+     * @param projectNodes the project nodes holding any recorded source errors
+     * @param loaded the freshly loaded node set
+     */
+    void onProjectNodesLoaded(final String project, final IProjectNodes projectNodes, final INodeSet loaded) {
+        try {
+            if (projectNodes.resourceModelSourceExceptionsMap) {
+                return
+            }
+            recordProjectNodeCount(project, loaded)
+        } catch (Throwable t) {
+            log.warn("Unable to record node count metrics for project ${project}: ${t.message}")
+        }
+    }
+
+    /**
      * Record the node count after a successful load of a project's nodes. Registers the per-project gauges
      * on first use. A failed load never reaches here, so the previous count and timestamp stay in place.
      * No-op without a MeterRegistry or when disabled via {@link #PROJECT_NODES_METRICS_ENABLED}.
@@ -390,18 +418,24 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry || !configurationService?.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
             return
         }
-        projectNodeCounts.computeIfAbsent(project) { String key ->
-            def count = new AtomicInteger(0)
-            Gauge.builder(PROJECT_NODES_GAUGE, count) { AtomicInteger c -> c.get() as double }
-                 .tags([Tag.of('project', key)]).register(meterRegistry)
-            count
-        }.set(nodes?.nodes?.size() ?: 0)
-        projectNodeLoadTimes.computeIfAbsent(project) { String key ->
-            def time = new AtomicLong(0)
-            Gauge.builder(PROJECT_NODES_LAST_LOAD_GAUGE, time) { AtomicLong t -> t.get() as double }
-                 .tags([Tag.of('project', key)]).register(meterRegistry)
-            time
-        }.set((long) (System.currentTimeMillis() / 1000))
+        synchronized (projectNodeMetricsLock) {
+            //a load that finishes after project deletion must not re-create the gauges
+            if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
+                return
+            }
+            projectNodeCounts.computeIfAbsent(project) { String key ->
+                def count = new AtomicInteger(0)
+                Gauge.builder(PROJECT_NODES_GAUGE, count) { AtomicInteger c -> c.get() as double }
+                     .tags([Tag.of('project', key)]).register(meterRegistry)
+                count
+            }.set(nodes?.nodes?.size() ?: 0)
+            projectNodeLoadTimes.computeIfAbsent(project) { String key ->
+                def time = new AtomicLong(0)
+                Gauge.builder(PROJECT_NODES_LAST_LOAD_GAUGE, time) { AtomicLong t -> t.get() as double }
+                     .tags([Tag.of('project', key)]).register(meterRegistry)
+                time
+            }.set((long) (System.currentTimeMillis() / 1000))
+        }
     }
 
     /**
@@ -409,17 +443,45 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Called from {@link #refreshProjectNodes}, which project deletion triggers.
      */
     private void removeProjectNodeGaugesIfDeleted(final String project) {
-        if (!meterRegistry || !projectNodeCounts.containsKey(project)) {
+        if (!meterRegistry) {
             return
         }
-        if (frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
-            return
+        synchronized (projectNodeMetricsLock) {
+            if (!projectNodeCounts.containsKey(project)) {
+                return
+            }
+            if (frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
+                return
+            }
+            projectNodeCounts.remove(project)
+            projectNodeLoadTimes.remove(project)
+            [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE].each { String name ->
+                meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
+            }
         }
-        projectNodeCounts.remove(project)
-        projectNodeLoadTimes.remove(project)
-        [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE].each { String name ->
-            meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
-        }
+    }
+
+    /**
+     * Exposes {@code rundeck.metrics.project.nodes.enabled} on the System Configuration page.
+     */
+    @Override
+    List<SysConfigProp> getSystemConfigProps() {
+        [
+            SystemConfig.builder().with {
+                key PROJECT_NODES_METRICS_CONFIG_KEY
+                label "Project Node Count Metrics"
+                description "Expose rundeck_project_nodes and rundeck_project_nodes_last_load_timestamp_seconds " +
+                    "gauges, tagged by project, on /monitoring/prometheus. One series per project."
+                defaultValue "true"
+                required false
+                restart false
+                datatype "Boolean"
+                visibility 'Advanced'
+                category 'Metrics'
+                authRequired "app_admin"
+                build()
+            }
+        ] as List<SysConfigProp>
     }
 
     INodeSet getNodeSet(final String name) {

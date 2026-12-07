@@ -18,6 +18,7 @@ package rundeck.services
 
 import com.dtolabs.rundeck.core.common.Framework
 import com.dtolabs.rundeck.core.common.INodeSet
+import com.dtolabs.rundeck.core.common.IProjectNodes
 import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.common.IRundeckProjectConfig
 import com.dtolabs.rundeck.core.common.NodeEntryImpl
@@ -41,6 +42,7 @@ import org.apache.logging.log4j.core.LoggerContext
 import org.apache.logging.log4j.core.appender.WriterAppender
 import org.apache.logging.log4j.core.config.LoggerConfig
 import org.apache.logging.log4j.core.layout.PatternLayout
+import rundeck.services.nodes.CachedProjectNodes
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -144,6 +146,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         service.configurationService = Mock(ConfigurationService) {
             getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
         }
+        service.frameworkService = projectsExist(['proj1'])
         INodeSet nodeSet = new NodeSetImpl()
         nodeSet.putNode(new NodeEntryImpl('a'))
         nodeSet.putNode(new NodeEntryImpl('b'))
@@ -188,16 +191,17 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         service.configurationService = Mock(ConfigurationService) {
             getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
         }
+        def existing = ['keep', 'gone'] as Set
         service.frameworkService = Mock(FrameworkService) {
             getRundeckFramework() >> Mock(Framework) {
                 getFrameworkProjectMgr() >> Mock(ProjectManager) {
-                    existsFrameworkProject('keep') >> true
-                    existsFrameworkProject('gone') >> false
+                    existsFrameworkProject(_) >> { args -> existing.contains(args[0]) }
                 }
             }
         }
         service.recordProjectNodeCount('keep', new NodeSetImpl())
         service.recordProjectNodeCount('gone', new NodeSetImpl())
+        existing.remove('gone')
 
         when:
         service.refreshProjectNodes('keep')
@@ -207,6 +211,94 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'keep').gauge() != null
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
         registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
+    }
+
+    def "a load that finishes after project deletion does not re-create the gauges"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        service.frameworkService = projectsExist([])
+
+        when:
+        service.recordProjectNodeCount('deleted', new NodeSetImpl())
+
+        then:
+        registry.getMeters().isEmpty()
+    }
+
+    def "failed node source keeps the last successful count and timestamp"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        service.frameworkService = projectsExist(['proj1'])
+        INodeSet good = new NodeSetImpl()
+        good.putNode(new NodeEntryImpl('a'))
+        good.putNode(new NodeEntryImpl('b'))
+        def healthy = Mock(IProjectNodes) { getResourceModelSourceExceptionsMap() >> [:] }
+        def failing = Mock(IProjectNodes) {
+            getResourceModelSourceExceptionsMap() >> ['1.source': new Exception('boom')]
+        }
+
+        when:
+        service.onProjectNodesLoaded('proj1', healthy, good)
+        service.onProjectNodesLoaded('proj1', failing, new NodeSetImpl())
+
+        then:
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'proj1').gauge().value() == 2d
+    }
+
+    def "uncached getNodeSet reloads record the gauges via the onLoad callback"() {
+        given:
+        INodeSet loaded = new NodeSetImpl()
+        loaded.putNode(new NodeEntryImpl('a'))
+        INodeSet seen = null
+        def cached = new CachedProjectNodes(
+                doCache: false,
+                source: Mock(ResourceModelSource) { getNodes() >> loaded },
+                onLoad: { INodeSet n -> seen = n }
+        )
+
+        when:
+        def result = cached.getNodeSet()
+
+        then:
+        result.is(loaded)
+        seen.is(loaded)
+    }
+
+    def "onProjectNodesLoaded never throws"() {
+        given:
+        service.meterRegistry = new SimpleMeterRegistry()
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> { throw new RuntimeException('cfg') }
+        }
+
+        when:
+        service.onProjectNodesLoaded('p', Mock(IProjectNodes) { getResourceModelSourceExceptionsMap() >> [:] }, new NodeSetImpl())
+
+        then:
+        noExceptionThrown()
+    }
+
+    def "node metrics are exposed as a system config prop"() {
+        expect:
+        service.systemConfigProps*.key == [NodeService.PROJECT_NODES_METRICS_CONFIG_KEY]
+    }
+
+    private FrameworkService projectsExist(Collection<String> names) {
+        Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getFrameworkProjectMgr() >> Mock(ProjectManager) {
+                    existsFrameworkProject(_) >> { args -> names.contains(args[0]) }
+                }
+            }
+        }
     }
 
     def "project load threads config is exposed as a project property"() {
