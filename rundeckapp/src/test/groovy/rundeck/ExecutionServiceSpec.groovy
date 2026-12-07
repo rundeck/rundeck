@@ -1288,49 +1288,6 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
     }
 
     /**
-     * With childProject set ("use referenced job's nodes"), the override filter must be evaluated against
-     * the referenced job's nodes, not the parent's.
-     */
-    @Unroll
-    def "overrideJobReferenceNodeFilter with childProject uses child nodes, intersect=#intersect"() {
-        given:
-        def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
-        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
-        def parentCtx = ExecutionContextImpl.builder()
-                                            .frameworkProject('projB')
-                                            .nodes(parentNodes)
-                                            .threadCount(1)
-                                            .keepgoing(false)
-                                            .build()
-        def childCtx = ExecutionContextImpl.builder()
-                                           .frameworkProject('projB')
-                                           .nodes(childNodes)
-                                           .nodeSelector(SelectorUtils.nodeList(childNodes.nodeNames as List))
-                                           .threadCount(1)
-                                           .keepgoing(false)
-                                           .build()
-        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
-            1 * filterAuthorizedNodes('projA', _, _, _) >> { args -> args[2] }
-        }
-        service.frameworkService = Mock(FrameworkService) {
-            (intersect ? 0 : 1) * filterNodeSet(_, 'projA') >> { args ->
-                com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], childNodes)
-            }
-        }
-
-        when:
-        def newCtxt = service.overrideJobReferenceNodeFilter(
-                null, parentCtx, childCtx, 'instanceid: i-0abc', 1, false, null, null, intersect, 'projA'
-        )
-
-        then:
-        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
-
-        where:
-        intersect << [true, false]
-    }
-
-    /**
      * End to end through createJobReferenceContext: with useChildNodes and a referenced job in a different project,
      * the referenced job's project (not the parent's) is used for node selection and authorization. Without
      * useChildNodes, or when the referenced job is in the parent's project, behavior is unchanged.
@@ -1395,7 +1352,7 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         filterProjects.every { it == project }
 
         where:
-        useChild | jobProject | filter             | intersect | project | expectNodes
+        useChild | jobProject | filter               | intersect | project | expectNodes
         true     | 'projA'    | 'instanceid: i-0abc' | true      | 'projA' | ['web-01.example.com']
         true     | 'projA'    | 'instanceid: i-0abc' | false     | 'projA' | ['web-01.example.com']
         // childNodes off: unchanged legacy behavior, parent project and parent nodes
