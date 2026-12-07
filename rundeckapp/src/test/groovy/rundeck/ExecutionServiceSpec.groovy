@@ -1348,27 +1348,28 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         then:
         newCtxt.nodes.nodeNames == expectNodes as Set
-        authProjects && authProjects.every { it in callProjects }
-        filterProjects.every { it in callProjects }
+        authProjects && (authProjects as Set) == (authCalls as Set)
+        filterProjects && (filterProjects as Set) == (filterCalls as Set)
 
         where:
-        outerProject | useChild | jobProject | filter                | intersect | project | callProjects       | expectNodes
-        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | true      | 'projA' | ['projA']          | ['web-01.example.com']
-        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | false     | 'projA' | ['projA']          | ['web-01.example.com']
+        outerProject | useChild | jobProject | filter                | intersect | project | authCalls          | filterCalls | expectNodes
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
         // childNodes off: unchanged legacy behavior, parent project and parent nodes
-        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | true      | 'projB' | ['projB']          | ['vm-web-01']
-        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | false     | 'projB' | ['projB']          | ['vm-web-01']
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
         // referenced job in the parent's project: unchanged legacy behavior even with childNodes on
         // (intersect stays restricted to the parent step's nodes, not widened to the whole project)
-        'projB'      | true     | 'projB'    | 'instanceid: .*'      | true      | 'projB' | ['projB']          | ['vm-web-01']
-        'projB'      | true     | 'projB'    | 'instanceid: .*'      | false     | 'projB' | ['projB']          | ['vm-web-01', 'vm-web-02']
+        'projB'      | true     | 'projB'    | 'instanceid: .*'      | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
+        'projB'      | true     | 'projB'    | 'instanceid: .*'      | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01', 'vm-web-02']
         // cross-project filter matching no child node: empty node set (the dispatch then fails with "No nodes matched")
-        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | true      | 'projA' | ['projA']          | []
-        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | false     | 'projA' | ['projA']          | []
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | true      | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | false     | 'projA' | ['projA']          | ['projA']   | []
         // nested chain A -> B -> B: the outermost execution is in projA, but the parent job and the referenced job
         // are both in projB, so this is a same-project reference and must keep legacy behavior.
-        // (createContext authorizes against the outermost project, so both projects appear in callProjects)
-        'projA'      | true     | 'projB'    | 'instanceid: .*'      | true      | 'projB' | ['projB', 'projA'] | ['vm-web-01']
+        // (createContext authorizes against the outermost project, so authCalls has both projects;
+        // only the override step filters nodes, against the parent job's project)
+        'projA'      | true     | 'projB'    | 'instanceid: .*'      | true      | 'projB' | ['projB', 'projA'] | ['projB']   | ['vm-web-01']
     }
 
     /**
