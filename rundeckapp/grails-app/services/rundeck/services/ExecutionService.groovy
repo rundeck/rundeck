@@ -4062,10 +4062,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param nodeFilter
      * @param nodeThreadcount
      * @param nodeKeepgoing
-     * @param childProject if non-null, the referenced job's project when it differs from the parent's project and
-     * "use referenced job's nodes" is set: an override filter is then evaluated against it, intersected with
-     * newContext.nodes (instead of origContext.nodes) and authorized against it. An intersection without an
-     * override filter is unchanged (referenced job selector intersected with the parent's nodes by name)
+     * @param childProject if non-null, the project the override filter, intersection and authorization use instead of the parent's
      * @return
      */
     StepExecutionContext overrideJobReferenceNodeFilter(
@@ -4304,8 +4301,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         )
 
         if (nodeFilter || nodeIntersect) {
-            // the parent job's project: frameworkProject is the outermost execution's project, so in a nested
-            // reference chain the current (parent) job's project comes from the job data context
+            // frameworkProject is the outermost execution's project; the parent job's project is in the job data context
             def parentProject = executionContext.dataContext?.job?.project ?: executionContext.frameworkProject
             newContext = overrideJobReferenceNodeFilter(
                     node,
