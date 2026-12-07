@@ -1274,6 +1274,58 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         '${nodecontext.nodea@anode} x y' | ['a', 'x', 'y']
     }
 
+    /**
+     * With childProject set ("use referenced job's nodes"), the override filter must be evaluated against
+     * the referenced job's nodes, not the parent's.
+     */
+    @Unroll
+    def "overrideJobReferenceNodeFilter with childProject uses child nodes, intersect=#intersect"() {
+        given:
+        def makeNodeSet = { Map<String, String> m ->
+            def nodeset = new NodeSetImpl()
+            m.each { name, id ->
+                def n = new NodeEntryImpl(name)
+                n.setAttribute('instanceid', id)
+                nodeset.putNode(n)
+            }
+            nodeset
+        }
+        def parentNodes = makeNodeSet(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
+        def childNodes = makeNodeSet(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def parentCtx = ExecutionContextImpl.builder()
+                                            .frameworkProject('projB')
+                                            .nodes(parentNodes)
+                                            .threadCount(1)
+                                            .keepgoing(false)
+                                            .build()
+        def childCtx = ExecutionContextImpl.builder()
+                                           .frameworkProject('projB')
+                                           .nodes(childNodes)
+                                           .nodeSelector(SelectorUtils.nodeList(childNodes.nodeNames as List))
+                                           .threadCount(1)
+                                           .keepgoing(false)
+                                           .build()
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            1 * filterAuthorizedNodes('projA', _, _, _) >> { args -> args[2] }
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            (intersect ? 0 : 1) * filterNodeSet(_, 'projA') >> { args ->
+                com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], childNodes)
+            }
+        }
+
+        when:
+        def newCtxt = service.overrideJobReferenceNodeFilter(
+                null, parentCtx, childCtx, 'instanceid: i-0abc', 1, false, null, null, intersect, 'projA'
+        )
+
+        then:
+        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
+
+        where:
+        intersect << [true, false]
+    }
+
 
     def "Create execution context with global vars"() {
         given:
