@@ -32,6 +32,7 @@ import com.dtolabs.rundeck.core.resources.ResourceModelSourceService
 import com.dtolabs.rundeck.core.resources.format.ResourceFormatGenerator
 import com.dtolabs.rundeck.core.resources.format.ResourceFormatGeneratorService
 import grails.testing.services.ServiceUnitTest
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.rundeck.app.spi.Services
 import org.springframework.core.task.AsyncTaskExecutor
 import org.apache.logging.log4j.Level
@@ -134,6 +135,78 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         _ * modelSource.getNodes() >> nodeSet
         null != nodes1.getNode('anode')
         nodes1.nodeNames as List == ['anode']
+    }
+
+    def "recordProjectNodeCount sets node count and last load gauges tagged by project"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        INodeSet nodeSet = new NodeSetImpl()
+        nodeSet.putNode(new NodeEntryImpl('a'))
+        nodeSet.putNode(new NodeEntryImpl('b'))
+
+        when:
+        service.recordProjectNodeCount('proj1', nodeSet)
+
+        then:
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'proj1').gauge().value() == 2d
+        registry.get(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'proj1').gauge().value() > 0d
+
+        when: 'a later load finds fewer nodes'
+        nodeSet.nodes.remove(nodeSet.getNode('b'))
+        service.recordProjectNodeCount('proj1', nodeSet)
+
+        then: 'the same gauge is updated, not duplicated'
+        registry.find(NodeService.PROJECT_NODES_GAUGE).gauges().size() == 1
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'proj1').gauge().value() == 1d
+    }
+
+    def "recordProjectNodeCount is a no-op when disabled or without a registry"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> false
+        }
+        service.meterRegistry = registry
+
+        when:
+        service.recordProjectNodeCount('proj1', new NodeSetImpl())
+        service.meterRegistry = null
+        service.recordProjectNodeCount('proj1', new NodeSetImpl())
+
+        then:
+        registry.getMeters().isEmpty()
+    }
+
+    def "refreshProjectNodes removes gauges only when the project no longer exists"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getFrameworkProjectMgr() >> Mock(ProjectManager) {
+                    existsFrameworkProject('keep') >> true
+                    existsFrameworkProject('gone') >> false
+                }
+            }
+        }
+        service.recordProjectNodeCount('keep', new NodeSetImpl())
+        service.recordProjectNodeCount('gone', new NodeSetImpl())
+
+        when:
+        service.refreshProjectNodes('keep')
+        service.refreshProjectNodes('gone')
+
+        then:
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'keep').gauge() != null
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
+        registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
     }
 
     def "project load threads config is exposed as a project property"() {
