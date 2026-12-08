@@ -210,6 +210,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'keep').gauge() != null
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
         registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
+        registry.find(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'gone').gauge() == null
     }
 
     def "a load that finishes after project deletion does not re-create the gauges"() {
@@ -228,26 +229,38 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.getMeters().isEmpty()
     }
 
-    def "failed node source keeps the last successful count and timestamp"() {
+    def "partial load updates the count, reports source errors and keeps the last fully successful timestamp"() {
         given:
         def registry = new SimpleMeterRegistry()
         service.meterRegistry = registry
         service.configurationService = Mock(ConfigurationService) {
             getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
         }
-        service.frameworkService = projectsExist(['proj1'])
-        INodeSet good = new NodeSetImpl()
-        good.putNode(new NodeEntryImpl('a'))
-        good.putNode(new NodeEntryImpl('b'))
-        def healthy = [:]
-        def failing = ['1.source': new Exception('boom')]
+        service.frameworkService = projectsExist(['proj1', 'proj2'])
+        INodeSet two = new NodeSetImpl()
+        two.putNode(new NodeEntryImpl('a'))
+        two.putNode(new NodeEntryImpl('b'))
+        INodeSet one = new NodeSetImpl()
+        one.putNode(new NodeEntryImpl('a'))
+        def value = { String name, String project -> registry.get(name).tag('project', project).gauge().value() }
 
-        when:
-        service.onProjectNodesLoaded('proj1', healthy, good)
-        service.onProjectNodesLoaded('proj1', failing, new NodeSetImpl())
+        when: 'a healthy load, then a load with one failing source'
+        service.onProjectNodesLoaded('proj1', [:], two)
+        double okTime = value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1')
+        service.onProjectNodesLoaded('proj1', ['1.source': new Exception('boom')], one)
 
         then:
-        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'proj1').gauge().value() == 2d
+        value(NodeService.PROJECT_NODES_GAUGE, 'proj1') == 1d
+        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj1') == 1d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1') == okTime
+
+        when: 'the first load of a project already has a failing source'
+        service.onProjectNodesLoaded('proj2', ['1.source': new Exception('boom')], new NodeSetImpl())
+
+        then: 'a series exists, with no successful load yet'
+        value(NodeService.PROJECT_NODES_GAUGE, 'proj2') == 0d
+        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj2') == 1d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj2') == 0d
     }
 
     def "uncached getNodeSet reloads record the gauges via the onLoad callback"() {

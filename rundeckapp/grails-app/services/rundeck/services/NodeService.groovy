@@ -76,6 +76,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     /** Micrometer gauge: node count per project, tagged {@code project}. */
     public static final String PROJECT_NODES_GAUGE = 'rundeck.project.nodes'
     /** Micrometer gauge: epoch seconds of the last successful node load per project, tagged {@code project}. */
+    public static final String PROJECT_NODES_SOURCE_ERRORS_GAUGE = 'rundeck.project.nodes.source_errors'
     public static final String PROJECT_NODES_LAST_LOAD_GAUGE = 'rundeck.project.nodes.last_load_timestamp_seconds'
     /** Config key (rundeck.metrics.project.nodes.enabled) to disable the per-project node gauges, default true. */
     public static final String PROJECT_NODES_METRICS_ENABLED = 'metrics.project.nodes.enabled'
@@ -161,6 +162,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     private final Object projectNodeMetricsLock = new Object()
     private final ConcurrentHashMap<String, AtomicInteger> projectNodeCounts = new ConcurrentHashMap<>()
     private final ConcurrentHashMap<String, AtomicLong> projectNodeLoadTimes = new ConcurrentHashMap<>()
+    private final ConcurrentHashMap<String, AtomicInteger> projectNodeSourceErrors = new ConcurrentHashMap<>()
 
     private File _frameworkVarDir
 
@@ -389,32 +391,32 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     }
 
     /**
-     * Called after every reload of a project's nodes. Records the gauges only if no node source reported an error,
-     * because {@link ProjectNodeSupport} catches source failures and returns a partial or empty merged set; a failed
-     * load must keep the last successful count and timestamp. Never throws, so metrics cannot break node loading.
+     * Called after every reload of a project's nodes. Records the node count of the loaded set, which for a partly
+     * failed load is the partial set that the UI also shows, and the number of failing sources.
+     * {@link ProjectNodeSupport} catches source failures and returns a partial or empty merged set.
+     * Never throws, so metrics cannot break node loading.
      * @param project project name
      * @param loadErrors source errors of this load, from {@link ProjectNodeSupport#takeLastLoadErrors()}
      * @param loaded the freshly loaded node set
      */
     void onProjectNodesLoaded(final String project, final Map<String, Throwable> loadErrors, final INodeSet loaded) {
         try {
-            if (loadErrors) {
-                return
-            }
-            recordProjectNodeCount(project, loaded)
+            recordProjectNodeCount(project, loaded, loadErrors?.size() ?: 0)
         } catch (Throwable t) {
             log.warn("Unable to record node count metrics for project ${project}: ${t.message}")
         }
     }
 
     /**
-     * Record the node count after a successful load of a project's nodes. Registers the per-project gauges
-     * on first use. A failed load never reaches here, so the previous count and timestamp stay in place.
+     * Record the node count after a load of a project's nodes. Registers the per-project gauges on first use.
+     * The last load timestamp advances only when no source failed, so it keeps showing the last fully successful
+     * load; the source error gauge says how many sources failed in the latest load.
      * No-op without a MeterRegistry or when disabled via {@link #PROJECT_NODES_METRICS_ENABLED}.
      * @param project project name
      * @param nodes the freshly loaded node set
+     * @param sourceErrors number of node sources that failed in this load
      */
-    void recordProjectNodeCount(final String project, final INodeSet nodes) {
+    void recordProjectNodeCount(final String project, final INodeSet nodes, final int sourceErrors = 0) {
         if (!meterRegistry || !configurationService?.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
             return
         }
@@ -429,12 +431,21 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                      .tags([Tag.of('project', key)]).register(meterRegistry)
                 count
             }.set(nodes?.nodes?.size() ?: 0)
-            projectNodeLoadTimes.computeIfAbsent(project) { String key ->
+            projectNodeSourceErrors.computeIfAbsent(project) { String key ->
+                def errors = new AtomicInteger(0)
+                Gauge.builder(PROJECT_NODES_SOURCE_ERRORS_GAUGE, errors) { AtomicInteger e -> e.get() as double }
+                     .tags([Tag.of('project', key)]).register(meterRegistry)
+                errors
+            }.set(sourceErrors)
+            def lastLoad = projectNodeLoadTimes.computeIfAbsent(project) { String key ->
                 def time = new AtomicLong(0)
                 Gauge.builder(PROJECT_NODES_LAST_LOAD_GAUGE, time) { AtomicLong t -> t.get() as double }
                      .tags([Tag.of('project', key)]).register(meterRegistry)
                 time
-            }.set((long) (System.currentTimeMillis() / 1000))
+            }
+            if (sourceErrors == 0) {
+                lastLoad.set((long) (System.currentTimeMillis() / 1000))
+            }
         }
     }
 
@@ -455,7 +466,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             }
             projectNodeCounts.remove(project)
             projectNodeLoadTimes.remove(project)
-            [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE].each { String name ->
+            projectNodeSourceErrors.remove(project)
+            [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE, PROJECT_NODES_SOURCE_ERRORS_GAUGE].each { String name ->
                 meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
             }
         }
@@ -470,8 +482,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             SystemConfig.builder().with {
                 key PROJECT_NODES_METRICS_CONFIG_KEY
                 label "Project Node Count Metrics"
-                description "Expose rundeck_project_nodes and rundeck_project_nodes_last_load_timestamp_seconds " +
-                    "gauges, tagged by project, on /monitoring/prometheus. One series per project."
+                description "Expose rundeck_project_nodes, rundeck_project_nodes_source_errors and " +
+                    "rundeck_project_nodes_last_load_timestamp_seconds gauges, tagged by project, on /monitoring/prometheus. One series per project."
                 defaultValue "true"
                 required false
                 restart true
