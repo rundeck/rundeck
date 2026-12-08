@@ -976,7 +976,7 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
         // Security's JAAS bridge); Object.toString() on an array is identity-based and differs per
         // instance even for equal content, which made the cache key never match across requests.
         final String passwordString = password instanceof char[] ? new String((char[]) password) : password.toString();
-        final String cacheToken = PasswordCredential.md5Digest(normalizedUsername + ":" + passwordString);
+        final String cacheToken = userInfoCacheKey(normalizedUsername, passwordString);
         if (_cacheDuration > 0) { // only worry about caching if there is a cacheDuration set.
             CachedUserInfo cached = USERINFOCACHE.get(cacheToken);
             if (cached != null) {
@@ -1196,6 +1196,29 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
     }
 
     @SuppressWarnings("unchecked")
+    /**
+     * Builds the {@link #USERINFOCACHE} key from the credentials and every setting that affects the
+     * looked-up user and roles, so stacked modules with different settings don't share entries.
+     *
+     * @param username normalized username
+     * @param password password as a string; only its digest is used
+     * @return md5 digest key
+     */
+    protected String userInfoCacheKey(String username, String password) {
+        return PasswordCredential.md5Digest(String.join("\u0000",
+                String.valueOf(_hostname), String.valueOf(_port), String.valueOf(_providerUrl),
+                String.valueOf(_userBaseDn), String.valueOf(_userObjectClass),
+                String.valueOf(_userRdnAttribute), String.valueOf(_userIdAttribute),
+                String.valueOf(_forceBindingLoginNoAnonymousSearch),
+                String.valueOf(_forceBindingLoginUseRootContextForRoles),
+                String.valueOf(_roleBaseDn), String.valueOf(_roleNameAttribute),
+                String.valueOf(_roleMemberAttribute), String.valueOf(_roleUsernameMemberAttribute),
+                String.valueOf(_roleObjectClass), String.valueOf(_rolePrefix),
+                String.valueOf(_nestedGroups), String.valueOf(_allGroups),
+                String.valueOf(_supplementalRoles),
+                username + ":" + password));
+    }
+
     public void initialize(Subject subject, CallbackHandler callbackHandler, Map<String, ?> sharedState,
                            Map<String, ?> options) {
         super.initialize(subject, callbackHandler, sharedState, options);

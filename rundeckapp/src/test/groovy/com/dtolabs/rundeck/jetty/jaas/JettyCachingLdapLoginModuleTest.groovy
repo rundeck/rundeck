@@ -757,7 +757,7 @@ class JettyCachingLdapLoginModuleTest extends Specification {
 
         when:
         boolean result = module.login()
-        def cacheToken = PasswordCredential.md5Digest(username + ":" + passwordvalue)
+        def cacheToken = module.userInfoCacheKey(username, passwordvalue)
         def cached = JettyCachingLdapLoginModule.USERINFOCACHE.get(cacheToken)
 
         then:
@@ -768,6 +768,85 @@ class JettyCachingLdapLoginModuleTest extends Specification {
         where:
         username             | passwordvalue
         'credentialcacheuser' | 'credentialcachepassword'
+    }
+
+    /**
+     * Builds a caching module whose role search under {@code roleBaseDn} returns {@code roles}.
+     */
+    private JettyCachingLdapLoginModule cachingModule(String username, String passwordvalue, String roleBaseDn, List<String> roles) {
+        JettyCachingLdapLoginModule module = new JettyCachingLdapLoginModule()
+        module._cacheDuration = Integer.MAX_VALUE
+        module._forceBindingLogin = true
+        module._contextFactory = "notnull"
+        module._providerUrl = "notnull"
+        module._roleBaseDn = roleBaseDn
+        module.rolePagination = false
+        module._roleUsernameMemberAttribute = 'roleUsernameMemberAttribute'
+        module.setCallbackHandler(Mock(CallbackHandler) {
+            handle(_) >> { it[0][0].name = username; it[0][1].object = passwordvalue }
+        })
+        def found = [Mock(SearchResult) {
+            getNameInNamespace() >> "cn=$username,dc=test,dc=com"
+            getAttributes() >> new BasicAttributes()
+        }]
+        module._rootContext = Mock(DirContext) {
+            search(_, JettyCachingLdapLoginModule.OBJECT_CLASS_FILTER, _, _) >> { new EnumImpl<SearchResult>(found) }
+        }
+        def foundRoles = [Mock(SearchResult) {
+            getAttributes() >> Mock(Attributes) {
+                get(module._roleNameAttribute) >> Mock(Attribute) {
+                    getAll() >> { new EnumImpl<String>(roles) }
+                }
+            }
+        }]
+        module.userBindDirContextCreator = { String user, Object pass ->
+            Mock(DirContext) {
+                search(roleBaseDn, JettyCachingLdapLoginModule.OBJECT_CLASS_FILTER, _, _) >> { new EnumImpl<SearchResult>(foundRoles) }
+            }
+        }
+        module
+    }
+
+    def "cache key differs when only roleBaseDn differs"() {
+        given:
+        def a = cachingModule('keyuser', 'pw', 'ou=approles', ['r1'])
+        def b = cachingModule('keyuser', 'pw', 'ou=platformroles', ['r2'])
+
+        expect:
+        a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
+        !a.userInfoCacheKey('keyuser', 'pw').contains('pw')
+    }
+
+    def "modules with identical settings share cache entries"() {
+        given:
+        def a = cachingModule('shareuser', 'sharepw', 'ou=approles', ['r1'])
+        def b = cachingModule('shareuser', 'sharepw', 'ou=approles', ['other'])
+
+        when:
+        a.login()
+        b.login()
+        Subject subject = new Subject()
+        b.getCurrentUser().setJAASInfo(subject)
+
+        then:
+        a.userInfoCacheKey('shareuser', 'sharepw') == b.userInfoCacheKey('shareuser', 'sharepw')
+        ['r1'] == subject.getPrincipals(RundeckRole)*.name
+    }
+
+    def "stacked modules with different roleBaseDn return the union of roles"() {
+        given:
+        def a = cachingModule('stackuser', 'stackpw', 'ou=approles', ['app_admin'])
+        def b = cachingModule('stackuser', 'stackpw', 'ou=platformroles', ['platform_ops'])
+        Subject subject = new Subject()
+
+        when:
+        a.login()
+        b.login()
+        a.getCurrentUser().setJAASInfo(subject)
+        b.getCurrentUser().setJAASInfo(subject)
+
+        then:
+        ['app_admin', 'platform_ops'] as Set == subject.getPrincipals(RundeckRole)*.name as Set
     }
 
     def "bindingLogin cache key is stable when password arrives as char[] via PasswordCallback"() {
