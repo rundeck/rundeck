@@ -463,7 +463,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     }
 
     /**
-     * Register one project's three gauges, which read the returned values.
+     * Register one project's two gauges, which read the returned values.
      */
     private ProjectNodeValues registerProjectNodeGauges(final String project) {
         def values = new ProjectNodeValues()
