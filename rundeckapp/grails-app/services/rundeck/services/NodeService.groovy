@@ -474,7 +474,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                     "gauges, tagged by project, on /monitoring/prometheus. One series per project."
                 defaultValue "true"
                 required false
-                restart false
+                restart true
                 datatype "Boolean"
                 visibility 'Advanced'
                 category 'Metrics'

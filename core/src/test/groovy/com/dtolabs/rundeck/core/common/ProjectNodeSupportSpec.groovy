@@ -422,6 +422,21 @@ class ProjectNodeSupportSpec extends Specification {
         set
     }
 
+    def "source initialization failure is reported on consecutive loads"() {
+        given:
+        def support = supportWithSources([:], [{ -> nodes('a', 'v1') } as Closure<INodeSet>, null])
+
+        when:
+        support.getNodeSet()
+        def first = support.getResourceModelSourceExceptionsMap().keySet()
+        support.getNodeSet()
+        def second = support.getResourceModelSourceExceptionsMap().keySet()
+
+        then:
+        first == ['2.source'] as Set
+        second == ['2.source'] as Set
+    }
+
     def "sources are queried in parallel and merged in source order"() {
         given:
         // every source waits for all the others to start, which can only complete if they run concurrently

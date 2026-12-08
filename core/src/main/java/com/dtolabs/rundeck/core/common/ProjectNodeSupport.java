@@ -89,6 +89,8 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
 
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
+    /** Source initialization failures; kept until sources are reloaded, since failed sources are not retried. */
+    private final Map<String, Exception> nodesSourceInitExceptions = Collections.synchronizedMap(new HashMap<>());
     private long                                                                   nodesSourcesLastReload = -1L;
     private List<LoadedResourceModelSource>                                        nodesSourceList;
     /**
@@ -180,6 +182,9 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
         Map<String,Exception> exceptions = new HashMap<>();
 
         nodesSourceExceptions.clear();
+        synchronized (nodesSourceInitExceptions) {
+            nodesSourceExceptions.putAll(nodesSourceInitExceptions);
+        }
         final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
         querySources(sources, (i, result) -> {
             //configured source index: sources that failed to initialize are not in the list
@@ -576,6 +581,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      */
     private synchronized void unloadSources() {
         nodesSourceList = new ArrayList<>();
+        nodesSourceInitExceptions.clear();
         Closeables.closeQuietly(nodeSourceReferences);
         nodeSourceReferences = new HashSet<>();
         sourcesOpened = false;
@@ -621,6 +627,8 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             }
             i++;
         }
+        nodesSourceInitExceptions.clear();
+        nodesSourceInitExceptions.putAll(exceptions);
         synchronized (nodesSourceExceptions) {
             nodesSourceExceptions.putAll(exceptions);
             for (String validSource : validSources) {
