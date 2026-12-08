@@ -172,8 +172,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      */
     @Immutable
     static class ProjectNodeSample {
+        /** Number of nodes in the loaded node set; a partial set after a partly failed load. */
         int count
+        /** Number of node sources that failed in the load, or the previous value when the load could not tell. */
         int sourceErrors
+        /** Epoch seconds when the load completed, also when some sources failed; 0 before the first load. */
         long lastLoad
     }
 
@@ -522,6 +525,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         }
     }
 
+    /**
+     * Remove the gauges of a project if it no longer exists, atomically with respect to a concurrent registration
+     * for the same project. Runs after the delete transaction commits, when {@link #projectExists} is accurate.
+     * @param project project name
+     */
     private void removeGaugesWhenProjectGone(final String project) {
         projectNodeSamples.computeIfPresent(project) { String key, AtomicReference<ProjectNodeSample> sample ->
             if (projectExists(key)) {
