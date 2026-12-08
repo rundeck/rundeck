@@ -35,6 +35,7 @@ import grails.testing.services.ServiceUnitTest
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.rundeck.app.spi.Services
 import org.springframework.core.task.AsyncTaskExecutor
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.apache.logging.log4j.Level
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.core.LoggerContext
@@ -211,6 +212,38 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
         registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
         registry.find(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'gone').gauge() == null
+    }
+
+    def "inside a transaction refreshProjectNodes removes gauges only after the commit"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        def existing = ['gone'] as Set
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getFrameworkProjectMgr() >> Mock(ProjectManager) {
+                    existsFrameworkProject(_) >> { args -> existing.contains(args[0]) }
+                }
+            }
+        }
+        service.recordProjectNodeCount('gone', new NodeSetImpl())
+        existing.remove('gone')
+        TransactionSynchronizationManager.initSynchronization()
+
+        when: "refreshed inside the deleting transaction"
+        service.refreshProjectNodes('gone')
+        def beforeCommit = registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge()
+        TransactionSynchronizationManager.synchronizations.each { it.afterCommit() }
+
+        then: "a load that still sees the project can register until the commit, and the commit removes it"
+        beforeCommit != null
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
+
+        cleanup:
+        TransactionSynchronizationManager.clearSynchronization()
     }
 
     def "disabling the metrics at runtime removes the registered gauges"() {
