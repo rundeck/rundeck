@@ -240,6 +240,20 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
     }
 
+    def "metrics stay enabled when no configuration service is available"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = null
+        service.frameworkService = projectsExist(['p1'])
+
+        when:
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+
+        then:
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
+    }
+
     def "a load that finishes after project deletion does not re-create the gauges"() {
         given:
         def registry = new SimpleMeterRegistry()

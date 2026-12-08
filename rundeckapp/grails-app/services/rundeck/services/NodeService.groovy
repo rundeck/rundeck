@@ -75,8 +75,9 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     public static final String DEFAULT_CACHE_SPEC = "refreshInterval=30s"
     /** Micrometer gauge: node count per project, tagged {@code project}. */
     public static final String PROJECT_NODES_GAUGE = 'rundeck.project.nodes'
-    /** Micrometer gauge: epoch seconds of the last successful node load per project, tagged {@code project}. */
+    /** Micrometer gauge: number of node sources that failed in the latest node load per project, tagged {@code project}. */
     public static final String PROJECT_NODES_SOURCE_ERRORS_GAUGE = 'rundeck.project.nodes.source_errors'
+    /** Micrometer gauge: epoch seconds of the last node load per project in which every source succeeded, tagged {@code project}. */
     public static final String PROJECT_NODES_LAST_LOAD_GAUGE = 'rundeck.project.nodes.last_load_timestamp_seconds'
     /** Config key (rundeck.metrics.project.nodes.enabled) to disable the per-project node gauges, default true. */
     public static final String PROJECT_NODES_METRICS_ENABLED = 'metrics.project.nodes.enabled'
@@ -421,7 +422,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry) {
             return
         }
-        if (!configurationService?.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
+        //enabled by default, also when no configuration service is available
+        if (configurationService && !configurationService.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
             //disabled at runtime: drop the gauges instead of leaving them exposed with frozen values
             removeAllProjectNodeGauges()
             return
