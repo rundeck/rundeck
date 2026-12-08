@@ -343,7 +343,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         )
 
         //record gauges on every reload, cached refresh or uncached getNodeSet()
-        cachedNodes.onLoad = { INodeSet loaded -> onProjectNodesLoaded(project, ProjectNodeSupport.takeLastLoadErrors(), loaded) }
+        cachedNodes.onLoad = { INodeSet loaded, Map<String, Throwable> errors -> onProjectNodesLoaded(project, errors, loaded) }
 
         /**
          * asynchronous first load, unless disabled by configuration
@@ -396,7 +396,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * {@link ProjectNodeSupport} catches source failures and returns a partial or empty merged set.
      * Never throws, so metrics cannot break node loading.
      * @param project project name
-     * @param loadErrors source errors of this load, from {@link ProjectNodeSupport#takeLastLoadErrors()}
+     * @param loadErrors source errors of this load, from {@link ProjectNodeSupport#captureLoadErrors}
      * @param loaded the freshly loaded node set
      */
     void onProjectNodesLoaded(final String project, final Map<String, Throwable> loadErrors, final INodeSet loaded) {

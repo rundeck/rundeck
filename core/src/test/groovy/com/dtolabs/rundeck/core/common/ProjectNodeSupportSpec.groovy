@@ -422,15 +422,48 @@ class ProjectNodeSupportSpec extends Specification {
         set
     }
 
+    /**
+     * Run a load of the support and return the source errors of that load
+     */
+    private static Map<String, Throwable> loadErrors(ProjectNodeSupport support) {
+        Map<String, Throwable> errors = [:]
+        ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, errors)
+        errors
+    }
+
+    def "an uncaptured load leaves no load errors on the thread for a later capture"() {
+        given:
+        def support = supportWithSources([:], [{ -> throw new ResourceModelSourceException('boom') } as Closure<INodeSet>])
+        def healthy = supportWithSources([:], [{ -> nodes('a', 'v1') } as Closure<INodeSet>])
+
+        when: "a failing load runs outside a capture, then an unrelated capture runs a healthy load"
+        support.getNodeSet()
+        def errors = [:]
+        ProjectNodeSupport.captureLoadErrors({ healthy.getNodeSet() } as java.util.function.Supplier<INodeSet>, errors)
+
+        then: "the earlier failure does not show up"
+        errors.isEmpty()
+    }
+
+    def "a load that throws inside a capture propagates and leaves the errors untouched"() {
+        given:
+        def errors = [:]
+
+        when:
+        ProjectNodeSupport.captureLoadErrors({ throw new IllegalStateException('load failed') } as java.util.function.Supplier<INodeSet>, errors)
+
+        then:
+        thrown(IllegalStateException)
+        errors.isEmpty()
+    }
+
     def "source initialization failure is in the load errors on consecutive loads but not the shared errors"() {
         given:
         def support = supportWithSources([:], [{ -> nodes('a', 'v1') } as Closure<INodeSet>, null])
 
         when:
-        support.getNodeSet()
-        def first = ProjectNodeSupport.takeLastLoadErrors().keySet()
-        support.getNodeSet()
-        def second = ProjectNodeSupport.takeLastLoadErrors().keySet()
+        def first = loadErrors(support).keySet()
+        def second = loadErrors(support).keySet()
 
         then:
         first == ['2.source'] as Set
@@ -465,13 +498,11 @@ class ProjectNodeSupportSpec extends Specification {
         def support = new ProjectNodeSupport(File.createTempFile("ProjectNodeSupportSpec-varDir", "-tmp"), config, generatorService, sourceService)
 
         when:
-        support.getNodeSet()
-        def before = new HashSet(ProjectNodeSupport.takeLastLoadErrors().keySet())
+        def before = new HashSet(loadErrors(support).keySet())
         props.remove('resources.source.2.type')
         props.remove('resources.source.2.config.file')
         modified[0] = new Date(2000)
-        support.getNodeSet()
-        def after = new HashSet(ProjectNodeSupport.takeLastLoadErrors().keySet())
+        def after = new HashSet(loadErrors(support).keySet())
 
         then:
         before == ['2.source'] as Set
@@ -493,14 +524,12 @@ class ProjectNodeSupportSpec extends Specification {
         } as Closure<INodeSet>])
         def firstErrors = new java.util.concurrent.atomic.AtomicReference<Map>()
         def first = Thread.start {
-            support.getNodeSet()
-            firstErrors.set(ProjectNodeSupport.takeLastLoadErrors())
+            firstErrors.set(loadErrors(support))
         }
         assert firstInSource.await(30, TimeUnit.SECONDS)
 
         when: "the second load runs to completion while the first is still in flight, then the first fails"
-        support.getNodeSet()
-        def secondErrors = ProjectNodeSupport.takeLastLoadErrors()
+        def secondErrors = loadErrors(support)
         releaseFirst.countDown()
         first.join(30000)
 
@@ -1342,18 +1371,18 @@ class ProjectNodeSupportSpec extends Specification {
         def support = supportWithCachedSource(flaky)
 
         when:
-        def first = support.getNodeSet()
+        def firstLoad = [:]
+        def first = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, firstLoad)
         def firstShared = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
         def firstMessage = support.getResourceModelSourceExceptionsMap()['1.source']?.message
-        def firstLoad = ProjectNodeSupport.takeLastLoadErrors().keySet()
-        def second = support.getNodeSet()
-        def secondLoad = ProjectNodeSupport.takeLastLoadErrors()
+        def secondLoad = [:]
+        def second = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, secondLoad)
 
         then: "the first load serves cached nodes and reports the failure in both places"
         first.nodeNames as List == ['cached']
         firstShared == ['1.source'] as Set
         firstMessage == 'not authorized'
-        firstLoad == ['1.source'] as Set
+        firstLoad.keySet() == ['1.source'] as Set
 
         and: "the next successful load clears it from both"
         second.nodeNames as List == ['fresh']

@@ -298,7 +298,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         def cached = new CachedProjectNodes(
                 doCache: false,
                 source: Mock(ResourceModelSource) { getNodes() >> loaded },
-                onLoad: { INodeSet n -> seen = n }
+                onLoad: { INodeSet n, Map errors -> seen = n }
         )
 
         when:

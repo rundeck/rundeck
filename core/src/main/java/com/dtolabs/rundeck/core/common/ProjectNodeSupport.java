@@ -88,16 +88,16 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     private static final ThreadLocal<AtomicReference<Throwable>> CACHE_FAILURE = new ThreadLocal<>();
 
     /**
-     * Source errors of the last {@link #getNodeSet()} on this thread, so a caller can read the errors of its own load
-     * even while other loads of the same project overlap and share {@link #nodesSourceExceptions}.
+     * Set only while {@link #captureLoadErrors} runs on this thread, and always removed afterwards, so a load that
+     * nobody captures leaves nothing behind on a pooled thread.
      */
-    private static final ThreadLocal<Map<String, Throwable>> LAST_LOAD_ERRORS = new ThreadLocal<>();
+    private static final ThreadLocal<Map<String, Throwable>> LOAD_ERRORS_SINK = new ThreadLocal<>();
 
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
     /**
      * Source initialization failures, kept until sources are reloaded since failed sources are not retried. Every
-     * load reports them through {@link #takeLastLoadErrors()}; {@link #getResourceModelSourceExceptionsMap()} shows
+     * load reports them through {@link #captureLoadErrors}; {@link #getResourceModelSourceExceptionsMap()} shows
      * them only after the load that opened the sources, as before.
      */
     private final Map<String, Exception> nodesSourceInitExceptions = Collections.synchronizedMap(new HashMap<>());
@@ -233,21 +233,43 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             nodesSourceExceptions.clear();
             nodesSourceExceptions.putAll(shared);
         }
-        LAST_LOAD_ERRORS.set(loadErrors);
+        final Map<String, Throwable> sink = LOAD_ERRORS_SINK.get();
+        if (sink != null) {
+            sink.clear();
+            sink.putAll(loadErrors);
+        }
         return list;
 
     }
 
     /**
-     * Returns and clears the source errors of the last {@link #getNodeSet()} call made on the calling thread. Unlike
+     * Runs a load on the calling thread and copies the source errors of its {@link #getNodeSet()} into
+     * {@code errors}: sources that failed to initialize, failed to load, or fell back to cached nodes. Unlike
      * {@link #getResourceModelSourceExceptionsMap()}, the result is not affected by loads running on other threads.
+     * Nothing is stored on the thread after the call, whether or not the load fails.
      *
-     * @return errors by source id, empty if the load succeeded or no load ran on this thread
+     * @param load   the load, which calls {@link #getNodeSet()} on this thread, possibly through wrappers
+     * @param errors receives the errors by source id after the load, replacing its contents; left unchanged if the
+     *               load throws
+     * @param <T>    load result type
+     * @return the load result
      */
-    public static Map<String, Throwable> takeLastLoadErrors() {
-        final Map<String, Throwable> errors = LAST_LOAD_ERRORS.get();
-        LAST_LOAD_ERRORS.remove();
-        return errors != null ? errors : Collections.emptyMap();
+    public static <T> T captureLoadErrors(final java.util.function.Supplier<T> load, final Map<String, Throwable> errors) {
+        final Map<String, Throwable> sink = new HashMap<>();
+        final Map<String, Throwable> enclosing = LOAD_ERRORS_SINK.get();
+        LOAD_ERRORS_SINK.set(sink);
+        try {
+            final T result = load.get();
+            errors.clear();
+            errors.putAll(sink);
+            return result;
+        } finally {
+            if (enclosing == null) {
+                LOAD_ERRORS_SINK.remove();
+            } else {
+                LOAD_ERRORS_SINK.set(enclosing);
+            }
+        }
     }
 
     /**

@@ -40,7 +40,7 @@ class CachedProjectNodes implements IProjectNodes {
      */
     volatile Date loadedTime
     /**
-     * Called with the node set after every reload, on the loading thread, whether the reload came from the cache refresh or from an
+     * Called with the node set and the source errors of that load after every reload, on the loading thread, whether the reload came from the cache refresh or from an
      * uncached {@link #getNodeSet()} call. Optional.
      */
     Closure onLoad
@@ -57,8 +57,9 @@ class CachedProjectNodes implements IProjectNodes {
      * Reload the node set and run {@link #onLoad}.
      */
     INodeSet reloadNodeSet() {
-        nodes = source.getNodes()
-        onLoad?.call(nodes)
+        Map<String, Throwable> errors = [:]
+        nodes = ProjectNodeSupport.captureLoadErrors({ source.getNodes() } as java.util.function.Supplier<INodeSet>, errors)
+        onLoad?.call(nodes, errors)
         nodes
     }
 }
