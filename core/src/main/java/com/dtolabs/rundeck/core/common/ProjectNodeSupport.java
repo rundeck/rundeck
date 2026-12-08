@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -121,7 +122,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      * load reports them through {@link #captureLoadErrors}; {@link #getResourceModelSourceExceptionsMap()} shows
      * them only after the load that opened the sources, as before.
      */
-    private final Map<String, Exception> nodesSourceInitExceptions = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Exception> nodesSourceInitExceptions = new HashMap<>(); // guarded by itself
     /** True from opening sources until the next load publishes their init failures to the shared errors. */
     private boolean initFailuresUnpublished;
     private long                                                                   nodesSourcesLastReload = -1L;
@@ -275,7 +276,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      * @param <T>  load result type
      * @return the load result with the captured errors
      */
-    public static <T> LoadCapture<T> captureLoadErrors(final java.util.function.Supplier<T> load) {
+    public static <T> LoadCapture<T> captureLoadErrors(final Supplier<T> load) {
         final ErrorSink sink = new ErrorSink();
         final ErrorSink enclosing = LOAD_ERRORS_SINK.get();
         LOAD_ERRORS_SINK.set(sink);
@@ -665,7 +666,9 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      */
     private synchronized void unloadSources() {
         nodesSourceList = new ArrayList<>();
-        nodesSourceInitExceptions.clear();
+        synchronized (nodesSourceInitExceptions) {
+            nodesSourceInitExceptions.clear();
+        }
         Closeables.closeQuietly(nodeSourceReferences);
         nodeSourceReferences = new HashSet<>();
         sourcesOpened = false;
