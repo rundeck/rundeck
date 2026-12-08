@@ -1317,6 +1317,40 @@ class ProjectNodeSupportSpec extends Specification {
         }
     }
 
+    def "a cache fallback error is in the shared and load errors for that load only"() {
+        given: "a cached source that fails on the first load and succeeds on the second"
+        def calls = 0
+        def flaky = new ResourceModelSource() {
+            @Override
+            INodeSet getNodes() throws ResourceModelSourceException {
+                if (calls++ == 0) {
+                    throw new ResourceModelSourceException('not authorized')
+                }
+                ProjectNodeSupportSpec.nodes('fresh', 'v')
+            }
+        }
+        def support = supportWithCachedSource(flaky)
+
+        when:
+        def first = support.getNodeSet()
+        def firstShared = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        def firstMessage = support.getResourceModelSourceExceptionsMap()['1.source']?.message
+        def firstLoad = ProjectNodeSupport.takeLastLoadErrors().keySet()
+        def second = support.getNodeSet()
+        def secondLoad = ProjectNodeSupport.takeLastLoadErrors()
+
+        then: "the first load serves cached nodes and reports the failure in both places"
+        first.nodeNames as List == ['cached']
+        firstShared == ['1.source'] as Set
+        firstMessage == 'not authorized'
+        firstLoad == ['1.source'] as Set
+
+        and: "the next successful load clears it from both"
+        second.nodeNames as List == ['fresh']
+        support.getResourceModelSourceExceptionsMap().isEmpty()
+        secondLoad.isEmpty()
+    }
+
     /**
      * Source that returns nodes and also reports errors, like the EC2 plugin when some regions fail
      */
