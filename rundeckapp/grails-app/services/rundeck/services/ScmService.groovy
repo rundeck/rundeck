@@ -1818,8 +1818,8 @@ class ScmService {
         }
 
         if (isSetupAction) {
-            //merge config with stored config
-            saveInputTrackingSetupConfig(project, config, chosenTrackedItems)
+            // Only persist setup-action inputs declared by the action view; request-only keys must not rewrite SCM config.
+            saveInputTrackingSetupConfig(project, filterDeclaredActionConfig(config, view.properties), chosenTrackedItems)
         }
 
 
@@ -1827,9 +1827,14 @@ class ScmService {
         [valid: true, commitId: result.id, message: result.message, extendedMessage: result.extendedMessage]
     }
 
+    private Map filterDeclaredActionConfig(Map config, List<Property> properties) {
+        Set<String> declaredNames = (properties ?: [])*.name.findAll { it } as Set<String>
+        (config ?: [:]).findAll { String key, Object ignored -> declaredNames.contains(key) }
+    }
+
     private void saveInputTrackingSetupConfig(String project, Map config, List<String> chosenTrackedItems) {
         def pluginConfig = pluginConfigService.loadScmConfig(project, pathForConfigFile(IMPORT), IMPORT_PREF)
-        pluginConfig.setConfig(config)
+        pluginConfig.setConfig((pluginConfig.config ?: [:]) + config)
         pluginConfig.setSetting('trackedItems', chosenTrackedItems)
         storeConfig(pluginConfig, project, IMPORT)
     }
