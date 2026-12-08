@@ -501,19 +501,15 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry) {
             return
         }
-        try {
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    void afterCommit() {
-                        removeGaugesWhenProjectGone(project)
-                    }
-                })
-            } else {
-                removeGaugesWhenProjectGone(project)
-            }
-        } catch (Exception e) {
-            log.warn("Unable to remove node count metrics for project ${project}: ${e.message}")
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                void afterCommit() {
+                    removeGaugesWhenProjectGone(project)
+                }
+            })
+        } else {
+            removeGaugesWhenProjectGone(project)
         }
     }
 
