@@ -631,6 +631,59 @@ class ProjectNodeSupportSpec extends Specification {
         support.getResourceModelSourceExceptionsMap().isEmpty()
     }
 
+    def "a config reload updates the shared errors early: init failures are added, errors of re-initialized sources are dropped"() {
+        given: "source 1 fails to initialize; source 2 initializes but fails its first query, then blocks on the reload"
+        def props = new Properties()
+        props['resources.source.1.type'] = 'file'
+        props['resources.source.1.config.file'] = '/tmp/file0'
+        props['resources.source.2.type'] = 'file'
+        props['resources.source.2.config.file'] = '/tmp/file1'
+        def modified = [new Date(1000)]
+        def calls = new java.util.concurrent.atomic.AtomicInteger(0)
+        def reloadInSource = new CountDownLatch(1)
+        def releaseReload = new CountDownLatch(1)
+        def config = Mock(IRundeckProjectConfig) {
+            getName() >> loadProject
+            getProperties() >> props
+            hasProperty(_) >> { String k -> props.containsKey(k) }
+            getProperty(_) >> { String k -> props.getProperty(k) }
+            getConfigLastModifiedTime() >> { modified[0] }
+        }
+        def sourceService = Mock(ResourceModelSourceService) {
+            getCloseableSourceForConfiguration('file', _) >> { String type, Properties p ->
+                if (p.getProperty('file') == '/tmp/file0') {
+                    throw new ExecutionServiceException('failed to initialize source 1')
+                }
+                Closeables.closeableProvider({ ->
+                    if (calls.getAndIncrement() == 0) {
+                        throw new ResourceModelSourceException('source 2 query fails once')
+                    }
+                    reloadInSource.countDown()
+                    releaseReload.await()
+                    nodes('a', 'v1')
+                } as ResourceModelSource)
+            }
+        }
+        def generatorService = ResourceFormatGeneratorService.getInstanceForFramework(framework, framework)
+        def support = new ProjectNodeSupport(File.createTempFile("ProjectNodeSupportSpec-varDir", "-tmp"), config, generatorService, sourceService)
+        support.getNodeSet()
+        def before = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        modified[0] = new Date(2000)
+        def reload = Thread.start { support.getNodeSet() }
+        assert reloadInSource.await(30, TimeUnit.SECONDS)
+
+        when: "the shared errors are read while the reload is blocked mid-load"
+        def during = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        releaseReload.countDown()
+        reload.join(30000)
+
+        then: "mid-reload only the init failure is shown; the finished load publishes the init failure alone"
+        before == ['1.source', '2.source'] as Set
+        during == ['1.source'] as Set
+        !reload.alive
+        support.getResourceModelSourceExceptionsMap().keySet() == ['1.source'] as Set
+    }
+
     def "sources are queried in parallel and merged in source order"() {
         given:
         // every source waits for all the others to start, which can only complete if they run concurrently
