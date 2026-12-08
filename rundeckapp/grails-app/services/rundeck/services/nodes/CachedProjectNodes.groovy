@@ -60,12 +60,14 @@ class CachedProjectNodes implements IProjectNodes {
      */
     INodeSet reloadNodeSet() {
         def capture = ProjectNodeSupport.captureLoadErrors({ source.getNodes() } as java.util.function.Supplier<INodeSet>)
-        nodes = capture.result()
+        //keep this load's result in a local: with caching off, overlapping loads share the nodes field
+        INodeSet loaded = capture.result()
+        nodes = loaded
         //a load that left the calling thread cannot be captured: read the shared errors instead of reporting none
         Map<String, Throwable> errors = capture.observed() ?
                 capture.errors() :
                 new HashMap<String, Throwable>(nodeSupport?.resourceModelSourceExceptionsMap ?: [:])
-        onLoad?.accept(nodes, errors)
-        nodes
+        onLoad?.accept(loaded, errors)
+        loaded
     }
 }

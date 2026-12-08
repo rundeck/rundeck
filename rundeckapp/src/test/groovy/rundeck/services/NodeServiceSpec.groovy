@@ -375,6 +375,60 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seenErrors.keySet() == ['1.source'] as Set
     }
 
+    def "a load that read the metrics as enabled does not register after they are disabled"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        //first read, before the registering lock: enabled. Second read, under the lock: disabled meanwhile.
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >>> [true, false]
+        }
+        service.frameworkService = projectsExist(['p1'])
+
+        when:
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+
+        then:
+        registry.getMeters().isEmpty()
+    }
+
+    def "overlapping uncached reloads each return and report their own result"() {
+        given: "the first reload blocks in its callback while a second reload completes"
+        INodeSet first = new NodeSetImpl()
+        first.putNode(new NodeEntryImpl('first'))
+        INodeSet second = new NodeSetImpl()
+        second.putNode(new NodeEntryImpl('second'))
+        def calls = new java.util.concurrent.atomic.AtomicInteger(0)
+        def inCallback = new java.util.concurrent.CountDownLatch(1)
+        def release = new java.util.concurrent.CountDownLatch(1)
+        def reported = Collections.synchronizedList([])
+        def cached = new CachedProjectNodes(
+                doCache: false,
+                source: Mock(ResourceModelSource) { getNodes() >> { calls.getAndIncrement() == 0 ? first : second } },
+                onLoad: { INodeSet n, Map errors ->
+                    reported << n
+                    if (n.is(first)) {
+                        inCallback.countDown()
+                        release.await()
+                    }
+                }
+        )
+        INodeSet firstResult = null
+        def t1 = Thread.start { firstResult = cached.getNodeSet() }
+        assert inCallback.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the second reload runs to completion before the first returns"
+        def secondResult = cached.getNodeSet()
+        release.countDown()
+        t1.join(30000)
+
+        then:
+        !t1.alive
+        secondResult.is(second)
+        firstResult.is(first)
+        reported.size() == 2
+    }
+
     def "onProjectNodesLoaded never throws"() {
         given:
         service.meterRegistry = new SimpleMeterRegistry()

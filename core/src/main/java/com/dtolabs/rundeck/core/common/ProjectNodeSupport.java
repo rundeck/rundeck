@@ -216,7 +216,8 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
         Map<String, Throwable> exceptions = new HashMap<>();
 
         //resolve sources first: a config change reloads them and resets the init failures
-        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
+        final SourceSnapshot snapshot = snapshotSources();
+        final List<LoadedResourceModelSource> sources = snapshot.sources();
         querySources(sources, (i, result) -> {
             //configured source index: sources that failed to initialize are not in the list
             final LoadedResourceModelSource source = sources.get(i);
@@ -240,12 +241,10 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
         });
         final Map<String, Throwable> loadErrors = new HashMap<>();
         final Map<String, Throwable> shared = new HashMap<>();
-        synchronized (nodesSourceInitExceptions) {
-            loadErrors.putAll(nodesSourceInitExceptions);
-            if (initFailuresUnpublished) {
-                shared.putAll(nodesSourceInitExceptions);
-                initFailuresUnpublished = false;
-            }
+        //the init failures of the source list this load queried, not of a list a concurrent reload may have replaced
+        loadErrors.putAll(snapshot.initFailures());
+        if (snapshot.publishInitFailures()) {
+            shared.putAll(snapshot.initFailures());
         }
         loadErrors.putAll(exceptions);
         shared.putAll(exceptions);
@@ -622,6 +621,34 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             resourceModelSources.stream()
                                 .map(i -> (ReadableProjectNodes) i)
                                 .collect(Collectors.toList());
+    }
+
+    /**
+     * The sources a load queries and the init failures of that same source list, taken together so a concurrent
+     * config reload cannot replace one without the other.
+     *
+     * @param sources             the sources, as of this snapshot
+     * @param initFailures        sources that failed to initialize when this list was opened
+     * @param publishInitFailures true if this is the first load since the sources were opened
+     */
+    private record SourceSnapshot(
+            List<LoadedResourceModelSource> sources,
+            Map<String, Exception> initFailures,
+            boolean publishInitFailures
+    ) {
+    }
+
+    private synchronized SourceSnapshot snapshotSources() {
+        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
+        synchronized (nodesSourceInitExceptions) {
+            final SourceSnapshot snapshot = new SourceSnapshot(
+                    sources,
+                    new HashMap<>(nodesSourceInitExceptions),
+                    initFailuresUnpublished
+            );
+            initFailuresUnpublished = false;
+            return snapshot;
+        }
     }
 
     private synchronized List<LoadedResourceModelSource> getResourceModelSourcesInternal() {

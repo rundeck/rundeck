@@ -429,6 +429,58 @@ class ProjectNodeSupportSpec extends Specification {
         ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>).errors()
     }
 
+    def "a config reload during a load does not change the init failures that load reports"() {
+        given: "source 2 fails to initialize, and source 1 blocks in the first load"
+        def props = new Properties()
+        props['resources.source.1.type'] = 'file'
+        props['resources.source.1.config.file'] = '/tmp/file0'
+        props['resources.source.2.type'] = 'file'
+        props['resources.source.2.config.file'] = '/tmp/file1'
+        def modified = [new Date(1000)]
+        def calls = new java.util.concurrent.atomic.AtomicInteger(0)
+        def inSource = new CountDownLatch(1)
+        def release = new CountDownLatch(1)
+        def config = Mock(IRundeckProjectConfig) {
+            getName() >> loadProject
+            getProperties() >> props
+            hasProperty(_) >> { String k -> props.containsKey(k) }
+            getProperty(_) >> { String k -> props.getProperty(k) }
+            getConfigLastModifiedTime() >> { modified[0] }
+        }
+        def sourceService = Mock(ResourceModelSourceService) {
+            getCloseableSourceForConfiguration('file', _) >> { String type, Properties p ->
+                if (p.getProperty('file') == '/tmp/file1') {
+                    throw new ExecutionServiceException('failed to initialize source 2')
+                }
+                Closeables.closeableProvider({ ->
+                    if (calls.getAndIncrement() == 0) {
+                        inSource.countDown()
+                        release.await()
+                    }
+                    nodes('a', 'v1')
+                } as ResourceModelSource)
+            }
+        }
+        def generatorService = ResourceFormatGeneratorService.getInstanceForFramework(framework, framework)
+        def support = new ProjectNodeSupport(File.createTempFile("ProjectNodeSupportSpec-varDir", "-tmp"), config, generatorService, sourceService)
+        def firstErrors = new java.util.concurrent.atomic.AtomicReference<Map>()
+        def first = Thread.start { firstErrors.set(loadErrors(support)) }
+        assert inSource.await(30, TimeUnit.SECONDS)
+
+        when: "the config drops the failed source and a second load reloads the sources, then the first load finishes"
+        props.remove('resources.source.2.type')
+        props.remove('resources.source.2.config.file')
+        modified[0] = new Date(2000)
+        def secondErrors = loadErrors(support)
+        release.countDown()
+        first.join(30000)
+
+        then: "the first load still reports the init failure of the source list it queried"
+        !first.alive
+        firstErrors.get().keySet() == ['2.source'] as Set
+        secondErrors.isEmpty()
+    }
+
     def "an uncaptured load leaves no load errors on the thread for a later capture"() {
         given:
         def support = supportWithSources([:], [{ -> throw new ResourceModelSourceException('boom') } as Closure<INodeSet>])

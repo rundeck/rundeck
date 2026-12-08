@@ -429,8 +429,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry) {
             return
         }
-        //enabled by default, also when no configuration service is available
-        if (configurationService && !configurationService.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
+        if (!projectNodeMetricsEnabled()) {
             //disabled at runtime: drop the gauges instead of leaving them exposed with frozen values
             removeAllProjectNodeGauges()
             return
@@ -440,6 +439,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         def values = projectNodeGauges.get(project)
         if (values == null) {
             synchronized (projectNodeMetricsLock) {
+                //decided under the lock that registers, so a load that read "enabled" before a runtime disable cannot
+                //register after the disable cleanup
+                if (!projectNodeMetricsEnabled()) {
+                    return
+                }
                 //a load that finishes after project deletion must not re-create the gauges
                 if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
                     return
@@ -466,6 +470,13 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             Gauge.builder(name, backing) { Number n -> n.doubleValue() }.tags(tags).register(meterRegistry)
         }
         values
+    }
+
+    /**
+     * Enabled by default, also when no configuration service is available.
+     */
+    private boolean projectNodeMetricsEnabled() {
+        !configurationService || configurationService.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)
     }
 
     /**
