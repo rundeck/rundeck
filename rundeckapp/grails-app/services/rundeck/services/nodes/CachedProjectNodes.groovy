@@ -53,7 +53,13 @@ class CachedProjectNodes implements IProjectNodes {
         return doCache?nodes:reloadNodeSet()
     }
 
-    INodeSet reloadNodeSet() {
+    /**
+     * Reload the node set and run {@link #onLoad}. Serialized, because {@link ProjectNodeSupport} keeps one shared
+     * source-error map that every load clears and refills: overlapping uncached reloads would otherwise let
+     * {@code onLoad} read another load's errors (hiding a failure) or lose its own.
+     * Cost: uncached reloads of one project run one at a time.
+     */
+    synchronized INodeSet reloadNodeSet() {
         nodes = source.getNodes()
         onLoad?.call(nodes)
         nodes

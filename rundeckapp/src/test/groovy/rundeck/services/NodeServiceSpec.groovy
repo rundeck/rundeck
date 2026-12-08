@@ -272,6 +272,27 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seen.is(loaded)
     }
 
+    def "overlapping uncached reloads never run load and onLoad concurrently"() {
+        given:
+        def active = new java.util.concurrent.atomic.AtomicInteger(0)
+        def maxActive = new java.util.concurrent.atomic.AtomicInteger(0)
+        def enter = { ->
+            maxActive.accumulateAndGet(active.incrementAndGet()) { a, b -> Math.max(a, b) }
+            Thread.sleep(20)
+        }
+        def cached = new CachedProjectNodes(
+                doCache: false,
+                source: Mock(ResourceModelSource) { getNodes() >> { enter(); new NodeSetImpl() } },
+                onLoad: { INodeSet n -> active.decrementAndGet() }
+        )
+
+        when:
+        (1..4).collect { Thread.start { cached.getNodeSet() } }*.join()
+
+        then:
+        maxActive.get() == 1
+    }
+
     def "onProjectNodesLoaded never throws"() {
         given:
         service.meterRegistry = new SimpleMeterRegistry()
