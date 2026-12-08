@@ -31,10 +31,10 @@
   <asset:stylesheet href="static/css/components/theme.css"/>
 
   <g:if test="${Environment.isDevelopmentEnvironmentAvailable()}">
-    <asset:javascript src="vendor/vue.js"/>
+    <asset:javascript src="vendor/vue.global.js"/>
   </g:if>
   <g:else>
-    <asset:javascript src="vendor/vue.min.js"/>
+    <asset:javascript src="vendor/vue.global.prod.js"/>
   </g:else>
   <asset:javascript src="static/js/chunk-common.js"/>
   <asset:javascript src="static/js/chunk-vendors.js"/>
@@ -43,7 +43,7 @@
     <asset:javascript src="respond.min.js"/>
     <![endif]-->
   <asset:javascript src="vendor/jquery.js" />
-  <asset:javascript src="bootstrap.js" />
+  <asset:javascript src="bootstrap-all.js" />
 </head>
 
 <g:set var="titleLink" value="${grailsApplication.config.getProperty('rundeck.gui.titleLink', String)}"/>
