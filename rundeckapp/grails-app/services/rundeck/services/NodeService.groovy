@@ -409,8 +409,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     void onProjectNodesLoaded(final String project, final INodeSet loaded) {
         try {
             recordProjectNodeCount(project, loaded)
-        } catch (Exception t) {
-            log.warn("Unable to record node count metrics for project ${project}: ${t.message}")
+        } catch (Exception e) {
+            log.warn("Unable to record node count metrics for project ${project}: ${e.message}")
         }
     }
 
