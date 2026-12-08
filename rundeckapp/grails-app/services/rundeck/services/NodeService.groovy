@@ -80,7 +80,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     public static final String PROJECT_NODES_GAUGE = 'rundeck.project.nodes'
     /** Micrometer gauge: number of node sources that failed in the latest node load per project, tagged {@code project}. */
     public static final String PROJECT_NODES_SOURCE_ERRORS_GAUGE = 'rundeck.project.nodes.source_errors'
-    /** Micrometer gauge: epoch seconds of the last node load per project in which every source succeeded, tagged {@code project}. */
+    /** Micrometer gauge: epoch seconds of the last completed node load per project, including loads with failed sources, tagged {@code project}. Use {@link #PROJECT_NODES_SOURCE_ERRORS_GAUGE} to detect failing sources. */
     public static final String PROJECT_NODES_LAST_LOAD_GAUGE = 'rundeck.project.nodes.last_load_timestamp_seconds'
     /** Config key (rundeck.metrics.project.nodes.enabled) to disable the per-project node gauges, default true. */
     public static final String PROJECT_NODES_METRICS_ENABLED = 'metrics.project.nodes.enabled'
