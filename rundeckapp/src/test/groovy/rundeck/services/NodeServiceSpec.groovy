@@ -213,6 +213,33 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'gone').gauge() == null
     }
 
+    def "disabling the metrics at runtime removes the registered gauges"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        def enabled = true
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> { enabled }
+        }
+        service.frameworkService = projectsExist(['p1', 'p2'])
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+        service.recordProjectNodeCount('p2', new NodeSetImpl())
+
+        when:
+        enabled = false
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+
+        then:
+        registry.getMeters().isEmpty()
+
+        when: 're-enabled'
+        enabled = true
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+
+        then:
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
+    }
+
     def "a load that finishes after project deletion does not re-create the gauges"() {
         given:
         def registry = new SimpleMeterRegistry()

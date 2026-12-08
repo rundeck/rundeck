@@ -411,13 +411,19 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Record the node count after a load of a project's nodes. Registers the per-project gauges on first use.
      * The last load timestamp advances only when no source failed, so it keeps showing the last fully successful
      * load; the source error gauge says how many sources failed in the latest load.
-     * No-op without a MeterRegistry or when disabled via {@link #PROJECT_NODES_METRICS_ENABLED}.
+     * No-op without a MeterRegistry. When disabled via {@link #PROJECT_NODES_METRICS_ENABLED}, removes any gauges
+     * registered earlier instead of recording.
      * @param project project name
      * @param nodes the freshly loaded node set
      * @param sourceErrors number of node sources that failed in this load
      */
     void recordProjectNodeCount(final String project, final INodeSet nodes, final int sourceErrors = 0) {
-        if (!meterRegistry || !configurationService?.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
+        if (!meterRegistry) {
+            return
+        }
+        if (!configurationService?.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)) {
+            //disabled at runtime: drop the gauges instead of leaving them exposed with frozen values
+            removeAllProjectNodeGauges()
             return
         }
         synchronized (projectNodeMetricsLock) {
@@ -464,12 +470,28 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             if (frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
                 return
             }
-            projectNodeCounts.remove(project)
-            projectNodeLoadTimes.remove(project)
-            projectNodeSourceErrors.remove(project)
-            [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE, PROJECT_NODES_SOURCE_ERRORS_GAUGE].each { String name ->
-                meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
-            }
+            removeProjectNodeGauges(project)
+        }
+    }
+
+    /**
+     * Remove the gauges of every tracked project, when the metrics are disabled at runtime.
+     */
+    private void removeAllProjectNodeGauges() {
+        synchronized (projectNodeMetricsLock) {
+            new ArrayList<String>(projectNodeCounts.keySet()).each { String project -> removeProjectNodeGauges(project) }
+        }
+    }
+
+    /**
+     * Remove one project's gauges and tracking state. Caller holds {@code projectNodeMetricsLock}.
+     */
+    private void removeProjectNodeGauges(final String project) {
+        projectNodeCounts.remove(project)
+        projectNodeLoadTimes.remove(project)
+        projectNodeSourceErrors.remove(project)
+        [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE, PROJECT_NODES_SOURCE_ERRORS_GAUGE].each { String name ->
+            meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
         }
     }
 
@@ -486,7 +508,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                     "rundeck_project_nodes_last_load_timestamp_seconds gauges, tagged by project, on /monitoring/prometheus. One series per project."
                 defaultValue "true"
                 required false
-                restart true
+                restart false
                 datatype "Boolean"
                 visibility 'Advanced'
                 category 'Metrics'
