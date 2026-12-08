@@ -81,7 +81,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     /** Config key (rundeck.metrics.project.nodes.enabled) to disable the per-project node gauges, default true. */
     public static final String PROJECT_NODES_METRICS_ENABLED = 'metrics.project.nodes.enabled'
     /** Full System Configuration key for {@link #PROJECT_NODES_METRICS_ENABLED}. */
-    public static final String PROJECT_NODES_METRICS_CONFIG_KEY = 'rundeck.metrics.project.nodes.enabled'
+    public static final String PROJECT_NODES_METRICS_CONFIG_KEY = 'rundeck.' + PROJECT_NODES_METRICS_ENABLED
 
     def metricService
     @Autowired(required = false)
@@ -402,7 +402,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     void onProjectNodesLoaded(final String project, final Map<String, Throwable> loadErrors, final INodeSet loaded) {
         try {
             recordProjectNodeCount(project, loaded, loadErrors?.size() ?: 0)
-        } catch (Throwable t) {
+        } catch (Exception t) {
             log.warn("Unable to record node count metrics for project ${project}: ${t.message}")
         }
     }
