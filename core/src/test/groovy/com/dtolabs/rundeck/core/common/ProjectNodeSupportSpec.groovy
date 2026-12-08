@@ -505,6 +505,29 @@ class ProjectNodeSupportSpec extends Specification {
         ProjectNodeSupport.takeLastLoadErrors().isEmpty()
     }
 
+    def "shared source errors are never seen empty while a failing project reloads"() {
+        given:
+        def support = supportWithSources([:], [{ -> Thread.sleep(2); throw new ResourceModelSourceException('boom') } as Closure<INodeSet>])
+        support.getNodeSet()
+        def done = new java.util.concurrent.atomic.AtomicBoolean(false)
+        def sawEmpty = new java.util.concurrent.atomic.AtomicBoolean(false)
+        def reader = Thread.start {
+            while (!done.get()) {
+                if (support.getResourceModelSourceExceptionsMap().isEmpty()) {
+                    sawEmpty.set(true)
+                }
+            }
+        }
+
+        when:
+        20.times { support.getNodeSet() }
+        done.set(true)
+        reader.join()
+
+        then:
+        !sawEmpty.get()
+    }
+
     def "sources are queried in parallel and merged in source order"() {
         given:
         // every source waits for all the others to start, which can only complete if they run concurrently

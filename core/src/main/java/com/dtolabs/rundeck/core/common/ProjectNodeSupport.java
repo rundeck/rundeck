@@ -185,14 +185,10 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     @Override
     public INodeSet getNodeSet() {
         final NodeSetMerge list = getNodeSetMerge();
-        Map<String,Exception> exceptions = new HashMap<>();
+        Map<String, Throwable> exceptions = new HashMap<>();
 
         //resolve sources first: a config change reloads them and resets the init failures
         final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
-        nodesSourceExceptions.clear();
-        synchronized (nodesSourceInitExceptions) {
-            nodesSourceExceptions.putAll(nodesSourceInitExceptions);
-        }
         querySources(sources, (i, result) -> {
             //configured source index: sources that failed to initialize are not in the list
             final LoadedResourceModelSource source = sources.get(i);
@@ -209,14 +205,21 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             }
             if (error != null) {
                 exceptions.put(index + ".source", error);
+            } else if (result.cacheFailure() != null) {
+                //a caching source failed and returned cached nodes: the nodes may be stale, so report it
+                exceptions.put(index + ".source", result.cacheFailure());
             }
         });
-        synchronized (nodesSourceExceptions){
-            nodesSourceExceptions.putAll(exceptions);
-        }
-        final Map<String, Throwable> loadErrors = new HashMap<>(exceptions);
+        final Map<String, Throwable> loadErrors = new HashMap<>();
         synchronized (nodesSourceInitExceptions) {
             loadErrors.putAll(nodesSourceInitExceptions);
+        }
+        loadErrors.putAll(exceptions);
+        //replace the shared errors in one step, so a concurrent reader sees the previous or the new load's errors,
+        //never an empty map in between
+        synchronized (nodesSourceExceptions) {
+            nodesSourceExceptions.clear();
+            nodesSourceExceptions.putAll(loadErrors);
         }
         LAST_LOAD_ERRORS.set(loadErrors);
         return list;
@@ -238,7 +241,10 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     /**
      * Result of querying a single node source
      */
-    private record SourceResult(INodeSet nodes, ResourceModelSourceException error) {
+    private record SourceResult(INodeSet nodes, ResourceModelSourceException error, Throwable cacheFailure) {
+        SourceResult(INodeSet nodes, ResourceModelSourceException error) {
+            this(nodes, error, null);
+        }
     }
 
     /**
@@ -462,6 +468,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     private static SourceResult querySource(final ResourceModelSource nodesSource) {
         INodeSet nodes = null;
         ResourceModelSourceException error = null;
+        Throwable cacheFallback = null;
         //keep an enclosing query's slot, for a source that loads another project's nodes on this thread
         final AtomicReference<Throwable> enclosingCacheFailure = CACHE_FAILURE.get();
         final AtomicReference<Throwable> cacheFailure = new AtomicReference<>();
@@ -474,7 +481,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 logger.warn("Empty nodes result from " + sourceContext(nodesSource));
             }
             //a caching source catches the failure, records it with StoreExceptionHandler and returns cached nodes
-            final Throwable cacheFallback = cacheFailure.get();
+            cacheFallback = cacheFailure.get();
             if (null != cacheFallback) {
                 logger.warn(
                         "Loading nodes from {} failed after {} ms, using {} cached nodes: {}",
@@ -516,7 +523,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 CACHE_FAILURE.set(enclosingCacheFailure);
             }
         }
-        return new SourceResult(nodes, error);
+        return new SourceResult(nodes, error, cacheFallback);
     }
 
     /**
@@ -553,7 +560,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     @Override
     public Map<String,Throwable> getResourceModelSourceExceptionsMap() {
         synchronized (nodesSourceExceptions) {
-            return Collections.unmodifiableMap(nodesSourceExceptions);
+            return Collections.unmodifiableMap(new HashMap<>(nodesSourceExceptions));
         }
     }
 
