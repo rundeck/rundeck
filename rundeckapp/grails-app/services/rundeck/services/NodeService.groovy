@@ -44,6 +44,7 @@ import com.google.common.cache.RemovalNotification
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListenableFutureTask
+import groovy.transform.CompileStatic
 import groovy.transform.Immutable
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
@@ -431,6 +432,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * @param sourceErrors number of node sources that failed in this load, or null if unknown: then the node count
      *                     is updated, but the error gauge and the success timestamp stay as they were
      */
+    @CompileStatic
     void recordProjectNodeCount(final String project, final INodeSet nodes, final Integer sourceErrors = 0) {
         if (!meterRegistry) {
             return
@@ -483,6 +485,10 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         sample
     }
 
+    /**
+     * @param project project name
+     * @return true if the framework project manager knows the project
+     */
     private boolean projectExists(final String project) {
         frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)
     }

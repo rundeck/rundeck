@@ -635,6 +635,13 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     ) {
     }
 
+    /**
+     * Takes the source list, the init failures of that list and the publish flag together, under the lock that
+     * guards config reloads, so a load reports the init failures of the sources it queried and not of a list a
+     * concurrent reload replaced. Clears the publish flag: the init failures are published to the shared errors
+     * once, by the load that takes this snapshot.
+     * @return the snapshot for one load
+     */
     private synchronized SourceSnapshot snapshotSources() {
         final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
         synchronized (nodesSourceInitExceptions) {
