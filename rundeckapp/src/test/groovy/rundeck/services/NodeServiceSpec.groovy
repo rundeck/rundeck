@@ -403,6 +403,40 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         timeBefore == 0d
     }
 
+    def "one load's gauge values are published together, not interleaved with another load's"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        service.frameworkService = projectsExist(['p1'])
+        INodeSet two = new NodeSetImpl()
+        ['a', 'b'].each { two.putNode(new NodeEntryImpl(it)) }
+        service.recordProjectNodeCount('p1', two)
+        def values = service.projectNodeGauges.get('p1')
+
+        when: "another load is publishing while this thread holds the project's publication lock"
+        def publisher
+        synchronized (values) {
+            publisher = Thread.start { service.recordProjectNodeCount('p1', new NodeSetImpl(), 1) }
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+            while (publisher.state != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                Thread.yield()
+            }
+            assert publisher.state == Thread.State.BLOCKED
+            //nothing of the blocked load is visible yet
+            assert registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge().value() == 2d
+            assert registry.get(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'p1').gauge().value() == 0d
+        }
+        publisher.join(30000)
+
+        then: "once released, the count and the error gauge come from the same load"
+        !publisher.alive
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge().value() == 0d
+        registry.get(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'p1').gauge().value() == 1d
+    }
+
     def "a load that read the metrics as enabled does not register after they are disabled"() {
         given:
         def registry = new SimpleMeterRegistry()

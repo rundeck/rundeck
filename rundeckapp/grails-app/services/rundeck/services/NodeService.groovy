@@ -453,11 +453,15 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                 values = projectNodeGauges.computeIfAbsent(project) { String key -> registerProjectNodeGauges(key) }
             }
         }
-        values.count.set(nodes?.nodes?.size() ?: 0)
-        if (sourceErrors != null) {
-            values.sourceErrors.set(sourceErrors)
-            if (sourceErrors == 0) {
-                values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
+        //publish one load's values together: overlapping loads of a project must not leave the count of one load
+        //next to the error gauge of another. Short, and does not cover node loading.
+        synchronized (values) {
+            values.count.set(nodes?.nodes?.size() ?: 0)
+            if (sourceErrors != null) {
+                values.sourceErrors.set(sourceErrors)
+                if (sourceErrors == 0) {
+                    values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
+                }
             }
         }
     }
