@@ -65,11 +65,11 @@ class NodeServiceMetricsIntegrationSpec extends Specification {
 
         cleanup:
         nodeService.frameworkService = originalFrameworkService
-        nodeService.meterRegistry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', PROJECT).meters()
-                   .each { nodeService.meterRegistry.remove(it) }
-        nodeService.meterRegistry.find(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', PROJECT).meters()
-                   .each { nodeService.meterRegistry.remove(it) }
-        nodeService.meterRegistry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', PROJECT).meters()
-                   .each { nodeService.meterRegistry.remove(it) }
+        [NodeService.PROJECT_NODES_GAUGE,
+         NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE,
+         NodeService.PROJECT_NODES_LAST_LOAD_GAUGE].each { String name ->
+            nodeService.meterRegistry.find(name).tag('project', PROJECT).meters()
+                       .each { nodeService.meterRegistry.remove(it) }
+        }
     }
 }

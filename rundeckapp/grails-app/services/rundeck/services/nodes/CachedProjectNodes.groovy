@@ -21,6 +21,8 @@ import com.dtolabs.rundeck.core.common.IProjectNodes
 import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.resources.ResourceModelSource
 
+import java.util.function.BiConsumer
+
 /**
  * Created by greg on 1/15/16.
  */
@@ -43,7 +45,7 @@ class CachedProjectNodes implements IProjectNodes {
      * Called with the node set and the source errors of that load after every reload, on the loading thread, whether the reload came from the cache refresh or from an
      * uncached {@link #getNodeSet()} call. Optional.
      */
-    Closure onLoad
+    BiConsumer<INodeSet, Map<String, Throwable>> onLoad
 
     List<ReadableProjectNodes> getResourceModelSources() {
         nodeSupport.resourceModelSources
@@ -63,7 +65,7 @@ class CachedProjectNodes implements IProjectNodes {
         Map<String, Throwable> errors = capture.observed() ?
                 capture.errors() :
                 new HashMap<String, Throwable>(nodeSupport?.resourceModelSourceExceptionsMap ?: [:])
-        onLoad?.call(nodes, errors)
+        onLoad?.accept(nodes, errors)
         nodes
     }
 }

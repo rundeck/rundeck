@@ -296,9 +296,6 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      * Result of querying a single node source
      */
     private record SourceResult(INodeSet nodes, ResourceModelSourceException error, Throwable cacheFailure) {
-        SourceResult(INodeSet nodes, ResourceModelSourceException error) {
-            this(nodes, error, null);
-        }
     }
 
     /**
@@ -419,7 +416,8 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             //like any load with failed sources, and the node cache keeps that partial set until its next refresh
             final SourceResult failed = new SourceResult(
                     null,
-                    new ResourceModelSourceException("Failed loading nodes: " + e, e)
+                    new ResourceModelSourceException("Failed loading nodes: " + e, e),
+                    null
             );
             while (consumed < total) {
                 consumer.accept(consumed++, failed);
