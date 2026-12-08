@@ -439,6 +439,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (sample == null) {
             //checked inside the per-key atomic registration: a load that read "enabled" before a runtime disable, or
             //finishes after project deletion, must not register gauges
+            //the project lookup is a DB query that runs under the map's bin lock on purpose: it must be atomic with the
+            //registration. It runs once per project, and loads of registered projects take the lock-free get above.
             sample = projectNodeSamples.computeIfAbsent(project) { String key ->
                 (projectNodeMetricsEnabled() && projectExists(key)) ? registerProjectNodeGauges(key) : null
             }
@@ -519,6 +521,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      */
     private void removeGaugesWhenProjectGone(final String project) {
         //runs in afterCommit, after the project row is deleted: a failure here must not surface to the caller
+        //the project lookup runs under the map's bin lock so it is atomic with a registration for the same project.
+        //It runs once per delete.
         try {
             projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
                 if (projectExists(key)) {
