@@ -449,6 +449,37 @@ class ScmService {
         new ScmPluginInvalidInput(fullMessage, Validator.errorReport('dir', fullMessage))
     }
 
+    private ScmPluginInvalidInput validateSafeGitReconfiguration(
+            String integration,
+            String project,
+            String type,
+            Map config
+    ) {
+        if (!isGitScmPlugin(integration, type)) {
+            return null
+        }
+
+        ScmPluginConfigData existingConfig = loadScmConfig(project, integration)
+        if (existingConfig?.type != type || !existingConfig.config?.dir) {
+            return null
+        }
+
+        File existingDir = new File(existingConfig.config.dir as String).canonicalFile
+        File requestedDir = new File(config.dir as String).canonicalFile
+        if (existingDir != requestedDir) {
+            return null
+        }
+
+        if (existingConfig.config.url != config.url || existingConfig.config.branch != config.branch) {
+            return invalidScmDir(
+                    "Base Directory is already used by the current SCM configuration.",
+                    "Choose a different directory when changing the Git URL or branch."
+            )
+        }
+
+        null
+    }
+
     /**
      * Track deleted jobs by repo path
      * Project->[ repoPath -> [id: jobid, jobAndGroupPath: String] ]
@@ -692,6 +723,15 @@ class ScmService {
         Map normalizedConfig
         try {
             normalizedConfig = validateAndNormalizeScmConfig(integration, project, type, config)
+            ScmPluginInvalidInput reconfigurationError = validateSafeGitReconfiguration(
+                    integration,
+                    project,
+                    type,
+                    normalizedConfig
+            )
+            if (reconfigurationError) {
+                return [valid: false, report: reconfigurationError.report]
+            }
         } catch (ScmPluginInvalidInput e) {
             return [valid: false, report: e.report]
         }

@@ -1397,6 +1397,50 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         projectsBase?.deleteDir()
     }
 
+    def "save git plugin setup rejects in-place URL or branch reconfiguration"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File scmDir = new File(projectsBase, "${project}/ScmExport")
+        scmDir.mkdirs()
+        def auth = Mock(UserAndRolesAuthContext)
+        def config = [dir: scmDir.absolutePath, url: 'https://example.com/new.git', branch: 'main']
+        def validated = new ValidatedPlugin(valid: true)
+        ScmExportPlugin oldPlugin = Mock(ScmExportPlugin)
+        TestCloseable oldCloser = new TestCloseable()
+        service.loadedExportPlugins[project] = Closeables.closeableProvider(oldPlugin, oldCloser)
+        ScmPluginConfigData existingConfig = Mock(ScmPluginConfigData) {
+            getType() >> 'git-export'
+            getConfig() >> [
+                    dir   : scmDir.absolutePath,
+                    url   : 'https://example.com/old.git',
+                    branch: 'main'
+            ]
+        }
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.savePluginSetup(auth, ScmService.EXPORT, project, 'git-export', config)
+
+        then:
+        1 * service.pluginService.validatePlugin(*_) >> validated
+        1 * service.pluginConfigService.loadScmConfig(project, _, _) >> existingConfig
+        0 * service.pluginService.retainPlugin(*_)
+        0 * service.pluginConfigService.storeConfig(*_)
+        !result.valid
+        result.report.errors.dir.contains('Choose a different directory when changing the Git URL or branch')
+        service.loadedExportPlugins[project].provider == oldPlugin
+        !oldCloser.closed
+
+        cleanup:
+        projectsBase?.deleteDir()
+    }
+
     def "load git plugin with config rejects unsafe persisted config before retaining plugin"() {
         given:
         String project = 'aproj'
@@ -1461,7 +1505,7 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         1 * importFactory.createPlugin(_, { it.dir == scmDir.canonicalPath }, [], true) >> importPlugin
         1 * service.pluginConfigService.storeConfig(_, project, _)
         1 * importPlugin.getSetupAction(_) >> null
-        0 * service.pluginConfigService.loadScmConfig(*_)
+        1 * service.pluginConfigService.loadScmConfig(project, _, _) >> null
         result.valid
 
         cleanup:
