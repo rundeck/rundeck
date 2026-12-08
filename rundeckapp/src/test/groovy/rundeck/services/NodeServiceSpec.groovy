@@ -418,6 +418,10 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         secondResult.is(second)
         firstResult.is(first)
         reported.size() == 2
+
+        cleanup: "also when the second reload throws, so the first thread is not left blocked"
+        release?.countDown()
+        t1?.join(30000)
     }
 
     def "onProjectNodesLoaded never throws"() {
