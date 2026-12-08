@@ -45,7 +45,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -88,43 +87,8 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      */
     private static final ThreadLocal<AtomicReference<Throwable>> CACHE_FAILURE = new ThreadLocal<>();
 
-    /**
-     * Set only while {@link #captureLoadErrors} runs on this thread, and always removed afterwards, so a load that
-     * nobody captures leaves nothing behind on a pooled thread.
-     */
-    private static final ThreadLocal<ErrorSink> LOAD_ERRORS_SINK = new ThreadLocal<>();
-
-    /**
-     * Collects the errors of the {@link #getNodeSet()} that runs inside a capture, and whether one ran at all.
-     */
-    private static final class ErrorSink {
-        final Map<String, Throwable> errors = new HashMap<>();
-        boolean observed;
-    }
-
-    /**
-     * Outcome of {@link #captureLoadErrors}.
-     *
-     * @param result   what the load returned
-     * @param errors   source errors by source id of the observed load; empty if none was observed
-     * @param observed true if a {@link #getNodeSet()} ran on the capturing thread. False means the load went through
-     *                 another thread or never reached this class, so {@code errors} says nothing about its health and
-     *                 must not be read as "no errors".
-     * @param <T>      load result type
-     */
-    public record LoadCapture<T>(T result, Map<String, Throwable> errors, boolean observed) {
-    }
-
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
-    /**
-     * Source initialization failures, kept until sources are reloaded since failed sources are not retried. Every
-     * load reports them through {@link #captureLoadErrors}; {@link #getResourceModelSourceExceptionsMap()} shows
-     * them only after the load that opened the sources, as before.
-     */
-    private final Map<String, Exception> nodesSourceInitExceptions = new HashMap<>(); // guarded by itself
-    /** True from opening sources until the next load publishes their init failures to the shared errors. */
-    private boolean initFailuresUnpublished;
     private long                                                                   nodesSourcesLastReload = -1L;
     private List<LoadedResourceModelSource>                                        nodesSourceList;
     /**
@@ -213,11 +177,10 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     @Override
     public INodeSet getNodeSet() {
         final NodeSetMerge list = getNodeSetMerge();
-        Map<String, Throwable> exceptions = new HashMap<>();
+        Map<String,Exception> exceptions = new HashMap<>();
 
-        //resolve sources first: a config change reloads them and resets the init failures
-        final SourceSnapshot snapshot = snapshotSources();
-        final List<LoadedResourceModelSource> sources = snapshot.sources();
+        nodesSourceExceptions.clear();
+        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
         querySources(sources, (i, result) -> {
             //configured source index: sources that failed to initialize are not in the list
             final LoadedResourceModelSource source = sources.get(i);
@@ -234,64 +197,19 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             }
             if (error != null) {
                 exceptions.put(index + ".source", error);
-            } else if (result.cacheFailure() != null) {
-                //a caching source failed and returned cached nodes: the nodes may be stale, so report it
-                exceptions.put(index + ".source", result.cacheFailure());
             }
         });
-        //the init failures of the source list this load queried, not of a list a concurrent reload may have replaced
-        final Map<String, Throwable> loadErrors = new HashMap<>(snapshot.initFailures());
-        loadErrors.putAll(exceptions);
-        final Map<String, Throwable> shared =
-                new HashMap<>(snapshot.publishInitFailures() ? snapshot.initFailures() : Map.of());
-        shared.putAll(exceptions);
-        //replace the shared errors in one step, so a concurrent reader sees the previous or the new load's errors,
-        //never an empty map in between
-        synchronized (nodesSourceExceptions) {
-            nodesSourceExceptions.clear();
-            nodesSourceExceptions.putAll(shared);
-        }
-        final ErrorSink sink = LOAD_ERRORS_SINK.get();
-        if (sink != null) {
-            sink.errors.clear();
-            sink.errors.putAll(loadErrors);
-            sink.observed = true;
+        synchronized (nodesSourceExceptions){
+            nodesSourceExceptions.putAll(exceptions);
         }
         return list;
 
     }
 
     /**
-     * Runs a load on the calling thread and returns the source errors of its {@link #getNodeSet()}: sources that
-     * failed to initialize, failed to load, or fell back to cached nodes. Unlike
-     * {@link #getResourceModelSourceExceptionsMap()}, the result is not affected by loads running on other threads.
-     * Check {@link LoadCapture#observed()}: if the load handed its work to another thread, nothing is captured.
-     * Nothing is stored on the thread after the call, whether or not the load fails.
-     *
-     * @param load the load, which calls {@link #getNodeSet()} on this thread, possibly through wrappers
-     * @param <T>  load result type
-     * @return the load result with the captured errors
-     */
-    public static <T> LoadCapture<T> captureLoadErrors(final Supplier<T> load) {
-        final ErrorSink sink = new ErrorSink();
-        final ErrorSink enclosing = LOAD_ERRORS_SINK.get();
-        LOAD_ERRORS_SINK.set(sink);
-        try {
-            final T result = load.get();
-            return new LoadCapture<>(result, new HashMap<>(sink.errors), sink.observed);
-        } finally {
-            if (enclosing == null) {
-                LOAD_ERRORS_SINK.remove();
-            } else {
-                LOAD_ERRORS_SINK.set(enclosing);
-            }
-        }
-    }
-
-    /**
      * Result of querying a single node source
      */
-    private record SourceResult(INodeSet nodes, ResourceModelSourceException error, Throwable cacheFailure) {
+    private record SourceResult(INodeSet nodes, ResourceModelSourceException error) {
     }
 
     /**
@@ -412,8 +330,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             //like any load with failed sources, and the node cache keeps that partial set until its next refresh
             final SourceResult failed = new SourceResult(
                     null,
-                    new ResourceModelSourceException("Failed loading nodes: " + e, e),
-                    null
+                    new ResourceModelSourceException("Failed loading nodes: " + e, e)
             );
             while (consumed < total) {
                 consumer.accept(consumed++, failed);
@@ -516,7 +433,6 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     private static SourceResult querySource(final ResourceModelSource nodesSource) {
         INodeSet nodes = null;
         ResourceModelSourceException error = null;
-        Throwable cacheFallback = null;
         //keep an enclosing query's slot, for a source that loads another project's nodes on this thread
         final AtomicReference<Throwable> enclosingCacheFailure = CACHE_FAILURE.get();
         final AtomicReference<Throwable> cacheFailure = new AtomicReference<>();
@@ -529,7 +445,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 logger.warn("Empty nodes result from " + sourceContext(nodesSource));
             }
             //a caching source catches the failure, records it with StoreExceptionHandler and returns cached nodes
-            cacheFallback = cacheFailure.get();
+            final Throwable cacheFallback = cacheFailure.get();
             if (null != cacheFallback) {
                 logger.warn(
                         "Loading nodes from {} failed after {} ms, using {} cached nodes: {}",
@@ -571,7 +487,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 CACHE_FAILURE.set(enclosingCacheFailure);
             }
         }
-        return new SourceResult(nodes, error, cacheFallback);
+        return new SourceResult(nodes, error);
     }
 
     /**
@@ -608,7 +524,7 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
     @Override
     public Map<String,Throwable> getResourceModelSourceExceptionsMap() {
         synchronized (nodesSourceExceptions) {
-            return Collections.unmodifiableMap(new HashMap<>(nodesSourceExceptions));
+            return Collections.unmodifiableMap(nodesSourceExceptions);
         }
     }
 
@@ -618,41 +534,6 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             resourceModelSources.stream()
                                 .map(i -> (ReadableProjectNodes) i)
                                 .collect(Collectors.toList());
-    }
-
-    /**
-     * The sources a load queries and the init failures of that same source list, taken together so a concurrent
-     * config reload cannot replace one without the other.
-     *
-     * @param sources             the sources, as of this snapshot
-     * @param initFailures        sources that failed to initialize when this list was opened
-     * @param publishInitFailures true if this is the first load since the sources were opened
-     */
-    private record SourceSnapshot(
-            List<LoadedResourceModelSource> sources,
-            Map<String, Exception> initFailures,
-            boolean publishInitFailures
-    ) {
-    }
-
-    /**
-     * Takes the source list, the init failures of that list and the publish flag together, under the lock that
-     * guards config reloads, so a load reports the init failures of the sources it queried and not of a list a
-     * concurrent reload replaced. Clears the publish flag: the init failures are published to the shared errors
-     * once, by the load that takes this snapshot.
-     * @return the snapshot for one load
-     */
-    private synchronized SourceSnapshot snapshotSources() {
-        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
-        synchronized (nodesSourceInitExceptions) {
-            final SourceSnapshot snapshot = new SourceSnapshot(
-                    sources,
-                    new HashMap<>(nodesSourceInitExceptions),
-                    initFailuresUnpublished
-            );
-            initFailuresUnpublished = false;
-            return snapshot;
-        }
     }
 
     private synchronized List<LoadedResourceModelSource> getResourceModelSourcesInternal() {
@@ -695,9 +576,6 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      */
     private synchronized void unloadSources() {
         nodesSourceList = new ArrayList<>();
-        synchronized (nodesSourceInitExceptions) {
-            nodesSourceInitExceptions.clear();
-        }
         Closeables.closeQuietly(nodeSourceReferences);
         nodeSourceReferences = new HashSet<>();
         sourcesOpened = false;
@@ -742,11 +620,6 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 exceptions.put(i + ".source" ,e);
             }
             i++;
-        }
-        synchronized (nodesSourceInitExceptions) {
-            nodesSourceInitExceptions.clear();
-            nodesSourceInitExceptions.putAll(exceptions);
-            initFailuresUnpublished = true;
         }
         synchronized (nodesSourceExceptions) {
             nodesSourceExceptions.putAll(exceptions);

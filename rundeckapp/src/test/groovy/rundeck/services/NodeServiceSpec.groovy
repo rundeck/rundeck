@@ -191,7 +191,6 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'keep').gauge() != null
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'gone').gauge() == null
         registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
-        registry.find(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE).tag('project', 'gone').gauge() == null
     }
 
     def "inside a transaction refreshProjectNodes removes gauges only after the commit"() {
@@ -292,32 +291,23 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.getMeters().isEmpty()
     }
 
-    def "partial load updates the count, reports source errors and still advances the last load timestamp"() {
+    def "partial load updates the count and still advances the last load timestamp"() {
         given:
-        def registry = metricsOn(['proj1', 'proj2'])
+        def registry = metricsOn(['proj1'])
         INodeSet two = new NodeSetImpl()
         two.putNode(new NodeEntryImpl('a'))
         two.putNode(new NodeEntryImpl('b'))
         INodeSet one = new NodeSetImpl()
         one.putNode(new NodeEntryImpl('a'))
-        def value = { String name, String project -> registry.get(name).tag('project', project).gauge().value() }
+        def value = { String name -> registry.get(name).tag('project', 'proj1').gauge().value() }
 
-        when: 'a healthy load, then a load with one failing source'
-        service.onProjectNodesLoaded('proj1', [:], two)
-        service.onProjectNodesLoaded('proj1', ['1.source': new Exception('boom')], one)
+        when: 'a full load, then a load that returns a partial set'
+        service.onProjectNodesLoaded('proj1', two)
+        service.onProjectNodesLoaded('proj1', one)
 
         then:
-        value(NodeService.PROJECT_NODES_GAUGE, 'proj1') == 1d
-        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj1') == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1') > 0d
-
-        when: 'the first load of a project already has a failing source'
-        service.onProjectNodesLoaded('proj2', ['1.source': new Exception('boom')], new NodeSetImpl())
-
-        then: 'a series exists, and a project whose sources always fail still shows when it loaded'
-        value(NodeService.PROJECT_NODES_GAUGE, 'proj2') == 0d
-        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj2') == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj2') > 0d
+        value(NodeService.PROJECT_NODES_GAUGE) == 1d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE) > 0d
     }
 
     def "uncached getNodeSet reloads record the gauges via the onLoad callback"() {
@@ -328,7 +318,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         def cached = new CachedProjectNodes(
                 doCache: false,
                 source: Mock(ResourceModelSource) { getNodes() >> loaded },
-                onLoad: { INodeSet n, Map errors -> seen = n }
+                onLoad: { INodeSet n -> seen = n }
         )
 
         when:
@@ -337,49 +327,6 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         then:
         result.is(loaded)
         seen.is(loaded)
-    }
-
-    def "an uncached reload that left the calling thread reports unknown errors"() {
-        given:
-        INodeSet loaded = new NodeSetImpl()
-        loaded.putNode(new NodeEntryImpl('a'))
-        boolean called = false
-        Map seenErrors = ['unset': new Exception('x')]
-        def support = Mock(com.dtolabs.rundeck.core.common.ProjectNodeSupport) {
-            getResourceModelSourceExceptionsMap() >> [:]
-        }
-        def cached = new CachedProjectNodes(
-                doCache: false,
-                nodeSupport: support,
-                source: Mock(ResourceModelSource) { getNodes() >> loaded },
-                onLoad: { INodeSet n, Map errors -> called = true; seenErrors = errors }
-        )
-
-        when: "the source never ran getNodeSet on the capturing thread"
-        cached.getNodeSet()
-
-        then: "the errors are reported as unknown, not as the possibly unrelated shared map"
-        called
-        seenErrors == null
-    }
-
-    def "unknown source errors update the count and timestamp but keep the error gauge"() {
-        given:
-        def registry = metricsOn(['p1'])
-        INodeSet one = new NodeSetImpl()
-        one.putNode(new NodeEntryImpl('a'))
-        INodeSet three = new NodeSetImpl()
-        ['a', 'b', 'c'].each { three.putNode(new NodeEntryImpl(it)) }
-        def value = { String name -> registry.get(name).tag('project', 'p1').gauge().value() }
-
-        when: "a load with one failing source, then a load whose errors are unknown"
-        service.onProjectNodesLoaded('p1', ['1.source': new Exception('boom')], one)
-        service.onProjectNodesLoaded('p1', null, three)
-
-        then:
-        value(NodeService.PROJECT_NODES_GAUGE) == 3d
-        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE) == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE) > 0d
     }
 
     def "a load that read the metrics as enabled does not register after they are disabled"() {
@@ -449,7 +396,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         def cached = new CachedProjectNodes(
                 doCache: false,
                 source: Mock(ResourceModelSource) { getNodes() >> { calls.getAndIncrement() == 0 ? first : second } },
-                onLoad: { INodeSet n, Map errors ->
+                onLoad: { INodeSet n ->
                     reported << n
                     if (n.is(first)) {
                         inCallback.countDown()
@@ -481,7 +428,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         }
 
         when:
-        service.onProjectNodesLoaded('p', [:], new NodeSetImpl())
+        service.onProjectNodesLoaded('p', new NodeSetImpl())
 
         then:
         noExceptionThrown()

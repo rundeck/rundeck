@@ -55,18 +55,16 @@ class NodeServiceMetricsIntegrationSpec extends Specification {
         ['a', 'b', 'c'].each { nodes.putNode(new NodeEntryImpl(it)) }
 
         when:
-        nodeService.recordProjectNodeCount(PROJECT, nodes, 0)
+        nodeService.recordProjectNodeCount(PROJECT, nodes)
         def scrape = applicationContext.getBean('prometheusMeterRegistry').scrape()
 
         then:
         scrape =~ /(?m)^rundeck_project_nodes\{[^}]*project="${PROJECT}"[^}]*\} 3\.0$/
-        scrape =~ /(?m)^rundeck_project_nodes_source_errors\{[^}]*project="${PROJECT}"[^}]*\} 0\.0$/
         scrape =~ /(?m)^rundeck_project_nodes_last_load_timestamp_seconds\{[^}]*project="${PROJECT}"[^}]*\} /
 
         cleanup:
         nodeService.frameworkService = originalFrameworkService
         [NodeService.PROJECT_NODES_GAUGE,
-         NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE,
          NodeService.PROJECT_NODES_LAST_LOAD_GAUGE].each { String name ->
             nodeService.meterRegistry.find(name).tag('project', PROJECT).meters()
                        .each { nodeService.meterRegistry.remove(it) }

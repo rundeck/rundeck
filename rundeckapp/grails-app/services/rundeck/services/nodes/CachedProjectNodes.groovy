@@ -21,8 +21,7 @@ import com.dtolabs.rundeck.core.common.IProjectNodes
 import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.resources.ResourceModelSource
 
-import java.util.function.BiConsumer
-import java.util.function.Supplier
+import java.util.function.Consumer
 
 /**
  * Created by greg on 1/15/16.
@@ -43,11 +42,10 @@ class CachedProjectNodes implements IProjectNodes {
      */
     volatile Date loadedTime
     /**
-     * Called with the node set and the source errors of that load (null if they could not be captured) after
-     * every reload, on the loading thread, whether the reload came from the cache refresh or from an uncached
-     * {@link #getNodeSet()} call. Optional.
+     * Called with the node set of a load after every reload, on the loading thread, whether the reload came from
+     * the cache refresh or from an uncached {@link #getNodeSet()} call. Optional.
      */
-    BiConsumer<INodeSet, Map<String, Throwable>> onLoad
+    Consumer<INodeSet> onLoad
 
     List<ReadableProjectNodes> getResourceModelSources() {
         nodeSupport.resourceModelSources
@@ -61,14 +59,10 @@ class CachedProjectNodes implements IProjectNodes {
      * Reload the node set and run {@link #onLoad}.
      */
     INodeSet reloadNodeSet() {
-        def capture = ProjectNodeSupport.captureLoadErrors({ source.getNodes() } as Supplier<INodeSet>)
         //keep this load's result in a local: with caching off, overlapping loads share the nodes field
-        INodeSet loaded = capture.result()
+        INodeSet loaded = source.getNodes()
         nodes = loaded
-        //a load that left the calling thread cannot be captured, and the shared errors may belong to another load:
-        //report unknown (null) instead of guessing
-        Map<String, Throwable> errors = capture.observed() ? capture.errors() : null
-        onLoad?.accept(loaded, errors)
+        onLoad?.accept(loaded)
         loaded
     }
 }
