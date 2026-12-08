@@ -42,7 +42,7 @@ class CachedProjectNodes implements IProjectNodes {
      */
     volatile Date loadedTime
     /**
-     * Called with the node set and the source errors of that load after every reload, on the loading thread, whether the reload came from the cache refresh or from an
+     * Called with the node set and the source errors of that load (null if they could not be captured) after every reload, on the loading thread, whether the reload came from the cache refresh or from an
      * uncached {@link #getNodeSet()} call. Optional.
      */
     BiConsumer<INodeSet, Map<String, Throwable>> onLoad
@@ -63,10 +63,9 @@ class CachedProjectNodes implements IProjectNodes {
         //keep this load's result in a local: with caching off, overlapping loads share the nodes field
         INodeSet loaded = capture.result()
         nodes = loaded
-        //a load that left the calling thread cannot be captured: read the shared errors instead of reporting none
-        Map<String, Throwable> errors = capture.observed() ?
-                capture.errors() :
-                new HashMap<String, Throwable>(nodeSupport?.resourceModelSourceExceptionsMap ?: [:])
+        //a load that left the calling thread cannot be captured, and the shared errors may belong to another load:
+        //report unknown (null) instead of guessing
+        Map<String, Throwable> errors = capture.observed() ? capture.errors() : null
         onLoad?.accept(loaded, errors)
         loaded
     }

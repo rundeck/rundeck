@@ -353,26 +353,54 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seen.is(loaded)
     }
 
-    def "an uncached reload that left the calling thread reports the shared source errors"() {
+    def "an uncached reload that left the calling thread reports unknown errors"() {
         given:
         INodeSet loaded = new NodeSetImpl()
         loaded.putNode(new NodeEntryImpl('a'))
-        Map seenErrors = null
+        boolean called = false
+        Map seenErrors = ['unset': new Exception('x')]
         def support = Mock(com.dtolabs.rundeck.core.common.ProjectNodeSupport) {
-            getResourceModelSourceExceptionsMap() >> ['1.source': new Exception('boom')]
+            getResourceModelSourceExceptionsMap() >> [:]
         }
         def cached = new CachedProjectNodes(
                 doCache: false,
                 nodeSupport: support,
                 source: Mock(ResourceModelSource) { getNodes() >> loaded },
-                onLoad: { INodeSet n, Map errors -> seenErrors = errors }
+                onLoad: { INodeSet n, Map errors -> called = true; seenErrors = errors }
         )
 
         when: "the source never ran getNodeSet on the capturing thread"
         cached.getNodeSet()
 
-        then: "the shared errors are used instead of reporting none"
-        seenErrors.keySet() == ['1.source'] as Set
+        then: "the errors are reported as unknown, not as the possibly unrelated shared map"
+        called
+        seenErrors == null
+    }
+
+    def "unknown source errors update the count but keep the error gauge and success timestamp"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        service.frameworkService = projectsExist(['p1'])
+        INodeSet one = new NodeSetImpl()
+        one.putNode(new NodeEntryImpl('a'))
+        INodeSet three = new NodeSetImpl()
+        ['a', 'b', 'c'].each { three.putNode(new NodeEntryImpl(it)) }
+        def value = { String name -> registry.get(name).tag('project', 'p1').gauge().value() }
+
+        when: "a load with one failing source, then a load whose errors are unknown"
+        service.onProjectNodesLoaded('p1', ['1.source': new Exception('boom')], one)
+        double timeBefore = value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE)
+        service.onProjectNodesLoaded('p1', null, three)
+
+        then:
+        value(NodeService.PROJECT_NODES_GAUGE) == 3d
+        value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE) == 1d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE) == timeBefore
+        timeBefore == 0d
     }
 
     def "a load that read the metrics as enabled does not register after they are disabled"() {

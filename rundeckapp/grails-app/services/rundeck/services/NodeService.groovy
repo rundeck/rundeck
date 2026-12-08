@@ -404,12 +404,13 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * {@link ProjectNodeSupport} catches source failures and returns a partial or empty merged set.
      * Never throws, so metrics cannot break node loading.
      * @param project project name
-     * @param loadErrors source errors of this load, from {@link ProjectNodeSupport#captureLoadErrors}
+     * @param loadErrors source errors of this load, from {@link ProjectNodeSupport#captureLoadErrors}, or null if
+     *                   they could not be determined (the load left the calling thread)
      * @param loaded the freshly loaded node set
      */
     void onProjectNodesLoaded(final String project, final Map<String, Throwable> loadErrors, final INodeSet loaded) {
         try {
-            recordProjectNodeCount(project, loaded, loadErrors?.size() ?: 0)
+            recordProjectNodeCount(project, loaded, loadErrors == null ? null : loadErrors.size())
         } catch (Exception t) {
             log.warn("Unable to record node count metrics for project ${project}: ${t.message}")
         }
@@ -423,9 +424,10 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * registered earlier instead of recording.
      * @param project project name
      * @param nodes the freshly loaded node set
-     * @param sourceErrors number of node sources that failed in this load
+     * @param sourceErrors number of node sources that failed in this load, or null if unknown: then the node count
+     *                     is updated, but the error gauge and the success timestamp stay as they were
      */
-    void recordProjectNodeCount(final String project, final INodeSet nodes, final int sourceErrors = 0) {
+    void recordProjectNodeCount(final String project, final INodeSet nodes, final Integer sourceErrors = 0) {
         if (!meterRegistry) {
             return
         }
@@ -452,9 +454,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             }
         }
         values.count.set(nodes?.nodes?.size() ?: 0)
-        values.sourceErrors.set(sourceErrors)
-        if (sourceErrors == 0) {
-            values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
+        if (sourceErrors != null) {
+            values.sourceErrors.set(sourceErrors)
+            if (sourceErrors == 0) {
+                values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
+            }
         }
     }
 
