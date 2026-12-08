@@ -43,8 +43,9 @@ class CachedProjectNodes implements IProjectNodes {
      */
     volatile Date loadedTime
     /**
-     * Called with the node set and the source errors of that load (null if they could not be captured) after every reload, on the loading thread, whether the reload came from the cache refresh or from an
-     * uncached {@link #getNodeSet()} call. Optional.
+     * Called with the node set and the source errors of that load (null if they could not be captured) after
+     * every reload, on the loading thread, whether the reload came from the cache refresh or from an uncached
+     * {@link #getNodeSet()} call. Optional.
      */
     BiConsumer<INodeSet, Map<String, Throwable>> onLoad
 
