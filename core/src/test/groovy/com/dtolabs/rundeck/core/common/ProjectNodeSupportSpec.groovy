@@ -479,54 +479,64 @@ class ProjectNodeSupportSpec extends Specification {
     }
 
     def "load errors are per thread, not shared with overlapping loads"() {
-        given:
-        def failStarted = new CountDownLatch(1)
-        def okDone = new CountDownLatch(1)
-        def fail = true
+        given: "the first load blocks in its source and then fails; the overlapping second load succeeds"
+        def calls = new java.util.concurrent.atomic.AtomicInteger(0)
+        def firstInSource = new CountDownLatch(1)
+        def releaseFirst = new CountDownLatch(1)
         def support = supportWithSources([:], [{ ->
-            if (fail) {
-                fail = false
-                failStarted.countDown()
-                okDone.await(10, TimeUnit.SECONDS)
+            if (calls.getAndIncrement() == 0) {
+                firstInSource.countDown()
+                releaseFirst.await()
                 throw new ResourceModelSourceException('boom')
             }
             nodes('a', 'v1')
         } as Closure<INodeSet>])
-        def failErrors, okErrors
+        def firstErrors = new java.util.concurrent.atomic.AtomicReference<Map>()
+        def first = Thread.start {
+            support.getNodeSet()
+            firstErrors.set(ProjectNodeSupport.takeLastLoadErrors())
+        }
+        assert firstInSource.await(30, TimeUnit.SECONDS)
 
-        when:
-        def t1 = Thread.start { support.getNodeSet(); failErrors = ProjectNodeSupport.takeLastLoadErrors() }
-        failStarted.await(10, TimeUnit.SECONDS)
-        def t2 = Thread.start { support.getNodeSet(); okErrors = ProjectNodeSupport.takeLastLoadErrors(); okDone.countDown() }
-        [t1, t2]*.join()
+        when: "the second load runs to completion while the first is still in flight, then the first fails"
+        support.getNodeSet()
+        def secondErrors = ProjectNodeSupport.takeLastLoadErrors()
+        releaseFirst.countDown()
+        first.join(30000)
 
-        then:
-        failErrors.keySet() == ['1.source'] as Set
-        okErrors.isEmpty()
-        ProjectNodeSupport.takeLastLoadErrors().isEmpty()
+        then: "each load sees only its own errors"
+        !first.alive
+        secondErrors.isEmpty()
+        firstErrors.get().keySet() == ['1.source'] as Set
     }
 
-    def "shared source errors are never seen empty while a failing project reloads"() {
-        given:
-        def support = supportWithSources([:], [{ -> Thread.sleep(2); throw new ResourceModelSourceException('boom') } as Closure<INodeSet>])
-        support.getNodeSet()
-        def done = new java.util.concurrent.atomic.AtomicBoolean(false)
-        def sawEmpty = new java.util.concurrent.atomic.AtomicBoolean(false)
-        def reader = Thread.start {
-            while (!done.get()) {
-                if (support.getResourceModelSourceExceptionsMap().isEmpty()) {
-                    sawEmpty.set(true)
-                }
+    def "shared source errors stay visible while a reload is in flight"() {
+        given: "a first load that fails, then a reload that blocks in its source and succeeds"
+        def calls = new java.util.concurrent.atomic.AtomicInteger(0)
+        def reloadInSource = new CountDownLatch(1)
+        def releaseReload = new CountDownLatch(1)
+        def support = supportWithSources([:], [{ ->
+            def call = calls.getAndIncrement()
+            if (call == 0) {
+                throw new ResourceModelSourceException('boom')
             }
-        }
+            reloadInSource.countDown()
+            releaseReload.await()
+            nodes('a', 'v1')
+        } as Closure<INodeSet>])
+        support.getNodeSet()
+        def reload = Thread.start { support.getNodeSet() }
+        assert reloadInSource.await(30, TimeUnit.SECONDS)
 
-        when:
-        20.times { support.getNodeSet() }
-        done.set(true)
-        reader.join()
+        when: "the shared errors are read while the reload is blocked mid-load"
+        def during = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        releaseReload.countDown()
+        reload.join(30000)
 
-        then:
-        !sawEmpty.get()
+        then: "the previous load's errors are still visible, and the finished successful reload clears them"
+        during == ['1.source'] as Set
+        !reload.alive
+        support.getResourceModelSourceExceptionsMap().isEmpty()
     }
 
     def "sources are queried in parallel and merged in source order"() {
