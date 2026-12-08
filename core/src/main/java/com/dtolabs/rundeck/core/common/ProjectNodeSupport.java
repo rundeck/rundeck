@@ -95,8 +95,14 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
 
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
-    /** Source initialization failures; kept until sources are reloaded, since failed sources are not retried. */
+    /**
+     * Source initialization failures, kept until sources are reloaded since failed sources are not retried. Every
+     * load reports them through {@link #takeLastLoadErrors()}; {@link #getResourceModelSourceExceptionsMap()} shows
+     * them only after the load that opened the sources, as before.
+     */
     private final Map<String, Exception> nodesSourceInitExceptions = Collections.synchronizedMap(new HashMap<>());
+    /** True from opening sources until the next load publishes their init failures to the shared errors. */
+    private boolean initFailuresUnpublished;
     private long                                                                   nodesSourcesLastReload = -1L;
     private List<LoadedResourceModelSource>                                        nodesSourceList;
     /**
@@ -211,15 +217,21 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             }
         });
         final Map<String, Throwable> loadErrors = new HashMap<>();
+        final Map<String, Throwable> shared = new HashMap<>();
         synchronized (nodesSourceInitExceptions) {
             loadErrors.putAll(nodesSourceInitExceptions);
+            if (initFailuresUnpublished) {
+                shared.putAll(nodesSourceInitExceptions);
+                initFailuresUnpublished = false;
+            }
         }
         loadErrors.putAll(exceptions);
+        shared.putAll(exceptions);
         //replace the shared errors in one step, so a concurrent reader sees the previous or the new load's errors,
         //never an empty map in between
         synchronized (nodesSourceExceptions) {
             nodesSourceExceptions.clear();
-            nodesSourceExceptions.putAll(loadErrors);
+            nodesSourceExceptions.putAll(shared);
         }
         LAST_LOAD_ERRORS.set(loadErrors);
         return list;
@@ -658,8 +670,11 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             }
             i++;
         }
-        nodesSourceInitExceptions.clear();
-        nodesSourceInitExceptions.putAll(exceptions);
+        synchronized (nodesSourceInitExceptions) {
+            nodesSourceInitExceptions.clear();
+            nodesSourceInitExceptions.putAll(exceptions);
+            initFailuresUnpublished = true;
+        }
         synchronized (nodesSourceExceptions) {
             nodesSourceExceptions.putAll(exceptions);
             for (String validSource : validSources) {

@@ -422,19 +422,20 @@ class ProjectNodeSupportSpec extends Specification {
         set
     }
 
-    def "source initialization failure is reported on consecutive loads"() {
+    def "source initialization failure is in the load errors on consecutive loads but not the shared errors"() {
         given:
         def support = supportWithSources([:], [{ -> nodes('a', 'v1') } as Closure<INodeSet>, null])
 
         when:
         support.getNodeSet()
-        def first = support.getResourceModelSourceExceptionsMap().keySet()
+        def first = ProjectNodeSupport.takeLastLoadErrors().keySet()
         support.getNodeSet()
-        def second = support.getResourceModelSourceExceptionsMap().keySet()
+        def second = ProjectNodeSupport.takeLastLoadErrors().keySet()
 
         then:
         first == ['2.source'] as Set
         second == ['2.source'] as Set
+        support.getResourceModelSourceExceptionsMap().isEmpty()
     }
 
     def "removing a failed source clears its init failure on the next load"() {
@@ -465,12 +466,12 @@ class ProjectNodeSupportSpec extends Specification {
 
         when:
         support.getNodeSet()
-        def before = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        def before = new HashSet(ProjectNodeSupport.takeLastLoadErrors().keySet())
         props.remove('resources.source.2.type')
         props.remove('resources.source.2.config.file')
         modified[0] = new Date(2000)
         support.getNodeSet()
-        def after = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        def after = new HashSet(ProjectNodeSupport.takeLastLoadErrors().keySet())
 
         then:
         before == ['2.source'] as Set
