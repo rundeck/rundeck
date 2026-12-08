@@ -13,7 +13,6 @@ orbs:
   aws-cli: circleci/aws-cli@5.4.2
   node: circleci/node@7.2.1
   slack: circleci/slack@6.1.3
-  snyk: snyk/snyk@2.3.0 # https://circleci.com/developer/orbs/orb/snyk/snyk
   git: pagerduty/git@0.1.0 # https://circleci.com/developer/orbs/orb/pagerduty/git (public PD orb)
 
 # Slack notifier
@@ -426,78 +425,6 @@ jobs:
       - run-build-step:
           step-name: Run Redocly OpenAPI Linting
           command: openapi_tests
-
-  #Snyk tests
-  test-snyk:
-    <<: *job-defaults
-    executor:
-      name: docker-builder
-      resource_class: large.gen2
-    steps:
-      - setup_docker:
-          docker_layer_caching: true
-      - checkout
-      - restore-build-cache
-      - install-build-dependencies
-      - attach_workspace:
-          at: ~/workspace
-      - snyk/install
-      - run-build-step:
-          step-name: Configure Snyk
-          # this will need to be updated if the project changes owners
-          command: snyk config set org='rundeck-core-mtgfa3XPaKGbFtHj9aRXhg'
-      - run-build-step:
-          step-name: Run Snyk monitors to track vulnerabilities
-          # Run monitor first to push results to webui
-          command: |
-            if [ "$CIRCLE_BRANCH" = "main" ]; then
-              snyk monitor --all-projects --detection-depth=10 --exclude=examples
-            else
-              echo "Skipping monitor for non-main branch - no data sent to dashboard"
-            fi
-      - run:
-          name: Run Snyk test (ignoring scan results)
-          # Don't fail the build giving the Core team some time to clean the repo using the monitors
-          no_output_timeout: 30m
-          command: |
-            source scripts/circleci/setup.sh
-            snyk test --severity-threshold=medium --all-projects --detection-depth=10 --exclude=examples --json > snyk-results.json || true
-      - run:
-          name: CVE Summary
-          command: |
-            if [ -f snyk-results.json ]; then
-              # Check if scan failed (error field present)
-              if jq -e '.error' snyk-results.json > /dev/null 2>&1; then
-                echo "Snyk scan failed - see snyk-results.json for details"
-                exit 0
-              fi
-              cve_count=$(jq '[.[] | select(type == "object") | select(.vulnerabilities != null) | .vulnerabilities[] | select( (.identifiers.CVE | length > 0 ) or (.identifiers.GHSA | length > 0) or (.identifiers.CWE | length > 0 ) )] | length' snyk-results.json)
-              if [ "$cve_count" -gt 0 ]; then
-                echo "=== CVEs Found ==="
-                jq -r '.[] | select(type == "object") | select(.vulnerabilities != null) | .vulnerabilities[] | select( (.identifiers.CVE | length > 0) or (.identifiers.GHSA | length > 0) or (.identifiers.CWE | length > 0 ) ) | [( [.identifiers.CVE,.identifiers.GHSA,.identifiers.CWE] | map(select(.!=null and .!=[])) | flatten | join(",")), .severity, .moduleName, .title] | @csv' snyk-results.json | sort -u | tee snyk-summary.csv
-                echo "=================="
-              else
-                echo "No CVEs found - clean scan!"
-              fi
-            else
-              echo "No snyk-results.json found — skipping CVE summary"
-            fi
-      - run:
-          name: Convert Snyk results to JUnit XML
-          when: always
-          command: |
-            if [ -f snyk-results.json ]; then
-              mkdir -p test-results/junit
-              bash scripts/convert_snyk_junit.sh snyk-results.json > test-results/junit/snyk-junit.xml
-            fi
-      - store_test_results:
-          path: test-results
-      - store_artifacts:
-          path: snyk-results.json
-          destination: snyk-results.json
-      - store_artifacts:
-          path: snyk-summary.csv
-          destination: snyk-summary.csv
 
   # Publish Docker Images
   docker-publish:
@@ -1015,12 +942,6 @@ workflows:
           name: T Packaging
           <<: *require-selenium
           <<: *slack-defaults
-      - test-snyk:
-          name: Snyk Security Scan
-          <<: *require-selenium
-          context:
-            - Snyk
-            - Cloudsmith
       - wizcli-scan:
           name: WizCLI Scan Preview
           <<: *require-selenium
