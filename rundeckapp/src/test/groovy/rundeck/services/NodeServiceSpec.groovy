@@ -18,7 +18,6 @@ package rundeck.services
 
 import com.dtolabs.rundeck.core.common.Framework
 import com.dtolabs.rundeck.core.common.INodeSet
-import com.dtolabs.rundeck.core.common.IProjectNodes
 import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.common.IRundeckProjectConfig
 import com.dtolabs.rundeck.core.common.NodeEntryImpl
@@ -240,10 +239,8 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         INodeSet good = new NodeSetImpl()
         good.putNode(new NodeEntryImpl('a'))
         good.putNode(new NodeEntryImpl('b'))
-        def healthy = Mock(IProjectNodes) { getResourceModelSourceExceptionsMap() >> [:] }
-        def failing = Mock(IProjectNodes) {
-            getResourceModelSourceExceptionsMap() >> ['1.source': new Exception('boom')]
-        }
+        def healthy = [:]
+        def failing = ['1.source': new Exception('boom')]
 
         when:
         service.onProjectNodesLoaded('proj1', healthy, good)
@@ -272,27 +269,6 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seen.is(loaded)
     }
 
-    def "overlapping uncached reloads never run load and onLoad concurrently"() {
-        given:
-        def active = new java.util.concurrent.atomic.AtomicInteger(0)
-        def maxActive = new java.util.concurrent.atomic.AtomicInteger(0)
-        def enter = { ->
-            maxActive.accumulateAndGet(active.incrementAndGet()) { a, b -> Math.max(a, b) }
-            Thread.sleep(20)
-        }
-        def cached = new CachedProjectNodes(
-                doCache: false,
-                source: Mock(ResourceModelSource) { getNodes() >> { enter(); new NodeSetImpl() } },
-                onLoad: { INodeSet n -> active.decrementAndGet() }
-        )
-
-        when:
-        (1..4).collect { Thread.start { cached.getNodeSet() } }*.join()
-
-        then:
-        maxActive.get() == 1
-    }
-
     def "onProjectNodesLoaded never throws"() {
         given:
         service.meterRegistry = new SimpleMeterRegistry()
@@ -301,7 +277,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         }
 
         when:
-        service.onProjectNodesLoaded('p', Mock(IProjectNodes) { getResourceModelSourceExceptionsMap() >> [:] }, new NodeSetImpl())
+        service.onProjectNodesLoaded('p', [:], new NodeSetImpl())
 
         then:
         noExceptionThrown()

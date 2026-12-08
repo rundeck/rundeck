@@ -477,6 +477,34 @@ class ProjectNodeSupportSpec extends Specification {
         after.isEmpty()
     }
 
+    def "load errors are per thread, not shared with overlapping loads"() {
+        given:
+        def failStarted = new CountDownLatch(1)
+        def okDone = new CountDownLatch(1)
+        def fail = true
+        def support = supportWithSources([:], [{ ->
+            if (fail) {
+                fail = false
+                failStarted.countDown()
+                okDone.await(10, TimeUnit.SECONDS)
+                throw new ResourceModelSourceException('boom')
+            }
+            nodes('a', 'v1')
+        } as Closure<INodeSet>])
+        def failErrors, okErrors
+
+        when:
+        def t1 = Thread.start { support.getNodeSet(); failErrors = ProjectNodeSupport.takeLastLoadErrors() }
+        failStarted.await(10, TimeUnit.SECONDS)
+        def t2 = Thread.start { support.getNodeSet(); okErrors = ProjectNodeSupport.takeLastLoadErrors(); okDone.countDown() }
+        [t1, t2]*.join()
+
+        then:
+        failErrors.keySet() == ['1.source'] as Set
+        okErrors.isEmpty()
+        ProjectNodeSupport.takeLastLoadErrors().isEmpty()
+    }
+
     def "sources are queried in parallel and merged in source order"() {
         given:
         // every source waits for all the others to start, which can only complete if they run concurrently

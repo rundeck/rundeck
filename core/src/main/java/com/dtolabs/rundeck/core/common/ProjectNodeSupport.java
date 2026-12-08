@@ -87,6 +87,12 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      */
     private static final ThreadLocal<AtomicReference<Throwable>> CACHE_FAILURE = new ThreadLocal<>();
 
+    /**
+     * Source errors of the last {@link #getNodeSet()} on this thread, so a caller can read the errors of its own load
+     * even while other loads of the same project overlap and share {@link #nodesSourceExceptions}.
+     */
+    private static final ThreadLocal<Map<String, Throwable>> LAST_LOAD_ERRORS = new ThreadLocal<>();
+
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
     /** Source initialization failures; kept until sources are reloaded, since failed sources are not retried. */
@@ -208,8 +214,25 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
         synchronized (nodesSourceExceptions){
             nodesSourceExceptions.putAll(exceptions);
         }
+        final Map<String, Throwable> loadErrors = new HashMap<>(exceptions);
+        synchronized (nodesSourceInitExceptions) {
+            loadErrors.putAll(nodesSourceInitExceptions);
+        }
+        LAST_LOAD_ERRORS.set(loadErrors);
         return list;
 
+    }
+
+    /**
+     * Returns and clears the source errors of the last {@link #getNodeSet()} call made on the calling thread. Unlike
+     * {@link #getResourceModelSourceExceptionsMap()}, the result is not affected by loads running on other threads.
+     *
+     * @return errors by source id, empty if the load succeeded or no load ran on this thread
+     */
+    public static Map<String, Throwable> takeLastLoadErrors() {
+        final Map<String, Throwable> errors = LAST_LOAD_ERRORS.get();
+        LAST_LOAD_ERRORS.remove();
+        return errors != null ? errors : Collections.emptyMap();
     }
 
     /**
