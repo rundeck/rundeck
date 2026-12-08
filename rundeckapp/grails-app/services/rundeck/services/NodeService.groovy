@@ -445,8 +445,13 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             if (sample == null) {
                 return
             }
-            //a disable that ran its cleanup while this registration was in progress did not see the new entry. The next
-            //load finds metrics disabled above and removes it.
+            //a disable whose cleanup ran while this registration was in progress did not see the new entry. The entry is
+            //in the map now, so a repeat check here either sees the disable and cleans up, or the disable has not
+            //started its cleanup yet and will find the entry.
+            if (!projectNodeMetricsEnabled()) {
+                removeAllProjectNodeGauges()
+                return
+            }
         }
         sample.count = nodes?.nodes?.size() ?: 0
         sample.lastLoad = (long) (System.currentTimeMillis() / 1000)

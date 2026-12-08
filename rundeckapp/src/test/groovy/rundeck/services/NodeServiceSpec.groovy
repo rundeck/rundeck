@@ -346,6 +346,23 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.getMeters().isEmpty()
     }
 
+    def "a registration that finishes after the metrics were disabled removes its gauges"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        //reads: enabled before the lookup, enabled inside the registration, disabled once it is published
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >>> [true, true, false]
+        }
+        service.frameworkService = projectsExist(['p1'])
+
+        when:
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+
+        then:
+        registry.getMeters().isEmpty()
+    }
+
     def "overlapping uncached reloads each return and report their own result"() {
         given: "the first reload blocks in its callback while a second reload completes"
         INodeSet first = new NodeSetImpl()
