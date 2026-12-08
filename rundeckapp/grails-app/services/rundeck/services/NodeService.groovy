@@ -481,10 +481,10 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     }
 
     /**
-     * Enabled by default, also when no configuration service is available.
+     * Enabled by default.
      */
     private boolean projectNodeMetricsEnabled() {
-        !configurationService || configurationService.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)
+        configurationService.getBoolean(PROJECT_NODES_METRICS_ENABLED, true)
     }
 
     /**

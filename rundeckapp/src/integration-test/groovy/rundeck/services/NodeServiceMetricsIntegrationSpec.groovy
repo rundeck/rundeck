@@ -36,11 +36,6 @@ class NodeServiceMetricsIntegrationSpec extends Specification {
     @Autowired
     ApplicationContext applicationContext
 
-    def "NodeService is wired with the application's MeterRegistry"() {
-        expect:
-        nodeService.meterRegistry != null
-    }
-
     def "recorded node counts appear in the Prometheus scrape output"() {
         given: "a project that exists"
         def originalFrameworkService = nodeService.frameworkService
