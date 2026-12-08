@@ -426,9 +426,7 @@ class ProjectNodeSupportSpec extends Specification {
      * Run a load of the support and return the source errors of that load
      */
     private static Map<String, Throwable> loadErrors(ProjectNodeSupport support) {
-        Map<String, Throwable> errors = [:]
-        ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, errors)
-        errors
+        ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>).errors()
     }
 
     def "an uncaptured load leaves no load errors on the thread for a later capture"() {
@@ -438,23 +436,36 @@ class ProjectNodeSupportSpec extends Specification {
 
         when: "a failing load runs outside a capture, then an unrelated capture runs a healthy load"
         support.getNodeSet()
-        def errors = [:]
-        ProjectNodeSupport.captureLoadErrors({ healthy.getNodeSet() } as java.util.function.Supplier<INodeSet>, errors)
+        def capture = ProjectNodeSupport.captureLoadErrors({ healthy.getNodeSet() } as java.util.function.Supplier<INodeSet>)
 
         then: "the earlier failure does not show up"
-        errors.isEmpty()
+        capture.observed()
+        capture.errors().isEmpty()
     }
 
-    def "a load that throws inside a capture propagates and leaves the errors untouched"() {
-        given:
-        def errors = [:]
-
+    def "a load that throws inside a capture propagates"() {
         when:
-        ProjectNodeSupport.captureLoadErrors({ throw new IllegalStateException('load failed') } as java.util.function.Supplier<INodeSet>, errors)
+        ProjectNodeSupport.captureLoadErrors({ throw new IllegalStateException('load failed') } as java.util.function.Supplier<INodeSet>)
 
         then:
         thrown(IllegalStateException)
-        errors.isEmpty()
+    }
+
+    def "a load that hands its work to another thread is not reported as observed"() {
+        given:
+        def support = supportWithSources([:], [{ -> throw new ResourceModelSourceException('boom') } as Closure<INodeSet>])
+
+        when: "the load runs getNodeSet on a different thread than the capturing one"
+        def capture = ProjectNodeSupport.captureLoadErrors({
+            INodeSet result = null
+            Thread.start { result = support.getNodeSet() }.join()
+            result
+        } as java.util.function.Supplier<INodeSet>)
+
+        then: "the capture says it saw nothing, rather than reporting no errors"
+        !capture.observed()
+        capture.errors().isEmpty()
+        support.getResourceModelSourceExceptionsMap().keySet() == ['1.source'] as Set
     }
 
     def "source initialization failure is in the load errors on consecutive loads but not the shared errors"() {
@@ -1371,12 +1382,14 @@ class ProjectNodeSupportSpec extends Specification {
         def support = supportWithCachedSource(flaky)
 
         when:
-        def firstLoad = [:]
-        def first = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, firstLoad)
+        def firstCapture = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>)
+        def first = firstCapture.result()
+        def firstLoad = firstCapture.errors()
         def firstShared = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
         def firstMessage = support.getResourceModelSourceExceptionsMap()['1.source']?.message
-        def secondLoad = [:]
-        def second = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>, secondLoad)
+        def secondCapture = ProjectNodeSupport.captureLoadErrors({ support.getNodeSet() } as java.util.function.Supplier<INodeSet>)
+        def second = secondCapture.result()
+        def secondLoad = secondCapture.errors()
 
         then: "the first load serves cached nodes and reports the failure in both places"
         first.nodeNames as List == ['cached']

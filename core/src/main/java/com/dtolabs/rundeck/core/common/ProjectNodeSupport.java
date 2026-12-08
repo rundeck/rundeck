@@ -91,7 +91,28 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
      * Set only while {@link #captureLoadErrors} runs on this thread, and always removed afterwards, so a load that
      * nobody captures leaves nothing behind on a pooled thread.
      */
-    private static final ThreadLocal<Map<String, Throwable>> LOAD_ERRORS_SINK = new ThreadLocal<>();
+    private static final ThreadLocal<ErrorSink> LOAD_ERRORS_SINK = new ThreadLocal<>();
+
+    /**
+     * Collects the errors of the {@link #getNodeSet()} that runs inside a capture, and whether one ran at all.
+     */
+    private static final class ErrorSink {
+        final Map<String, Throwable> errors = new HashMap<>();
+        boolean observed;
+    }
+
+    /**
+     * Outcome of {@link #captureLoadErrors}.
+     *
+     * @param result   what the load returned
+     * @param errors   source errors by source id of the observed load; empty if none was observed
+     * @param observed true if a {@link #getNodeSet()} ran on the capturing thread. False means the load went through
+     *                 another thread or never reached this class, so {@code errors} says nothing about its health and
+     *                 must not be read as "no errors".
+     * @param <T>      load result type
+     */
+    public record LoadCapture<T>(T result, Map<String, Throwable> errors, boolean observed) {
+    }
 
     private IRundeckProjectConfig                                                  projectConfig;
     private final Map<String, Throwable>                                           nodesSourceExceptions;
@@ -233,36 +254,34 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
             nodesSourceExceptions.clear();
             nodesSourceExceptions.putAll(shared);
         }
-        final Map<String, Throwable> sink = LOAD_ERRORS_SINK.get();
+        final ErrorSink sink = LOAD_ERRORS_SINK.get();
         if (sink != null) {
-            sink.clear();
-            sink.putAll(loadErrors);
+            sink.errors.clear();
+            sink.errors.putAll(loadErrors);
+            sink.observed = true;
         }
         return list;
 
     }
 
     /**
-     * Runs a load on the calling thread and copies the source errors of its {@link #getNodeSet()} into
-     * {@code errors}: sources that failed to initialize, failed to load, or fell back to cached nodes. Unlike
+     * Runs a load on the calling thread and returns the source errors of its {@link #getNodeSet()}: sources that
+     * failed to initialize, failed to load, or fell back to cached nodes. Unlike
      * {@link #getResourceModelSourceExceptionsMap()}, the result is not affected by loads running on other threads.
+     * Check {@link LoadCapture#observed()}: if the load handed its work to another thread, nothing is captured.
      * Nothing is stored on the thread after the call, whether or not the load fails.
      *
-     * @param load   the load, which calls {@link #getNodeSet()} on this thread, possibly through wrappers
-     * @param errors receives the errors by source id after the load, replacing its contents; left unchanged if the
-     *               load throws
-     * @param <T>    load result type
-     * @return the load result
+     * @param load the load, which calls {@link #getNodeSet()} on this thread, possibly through wrappers
+     * @param <T>  load result type
+     * @return the load result with the captured errors
      */
-    public static <T> T captureLoadErrors(final java.util.function.Supplier<T> load, final Map<String, Throwable> errors) {
-        final Map<String, Throwable> sink = new HashMap<>();
-        final Map<String, Throwable> enclosing = LOAD_ERRORS_SINK.get();
+    public static <T> LoadCapture<T> captureLoadErrors(final java.util.function.Supplier<T> load) {
+        final ErrorSink sink = new ErrorSink();
+        final ErrorSink enclosing = LOAD_ERRORS_SINK.get();
         LOAD_ERRORS_SINK.set(sink);
         try {
             final T result = load.get();
-            errors.clear();
-            errors.putAll(sink);
-            return result;
+            return new LoadCapture<>(result, new HashMap<>(sink.errors), sink.observed);
         } finally {
             if (enclosing == null) {
                 LOAD_ERRORS_SINK.remove();

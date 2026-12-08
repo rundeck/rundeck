@@ -353,6 +353,28 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seen.is(loaded)
     }
 
+    def "an uncached reload that left the calling thread reports the shared source errors"() {
+        given:
+        INodeSet loaded = new NodeSetImpl()
+        loaded.putNode(new NodeEntryImpl('a'))
+        Map seenErrors = null
+        def support = Mock(com.dtolabs.rundeck.core.common.ProjectNodeSupport) {
+            getResourceModelSourceExceptionsMap() >> ['1.source': new Exception('boom')]
+        }
+        def cached = new CachedProjectNodes(
+                doCache: false,
+                nodeSupport: support,
+                source: Mock(ResourceModelSource) { getNodes() >> loaded },
+                onLoad: { INodeSet n, Map errors -> seenErrors = errors }
+        )
+
+        when: "the source never ran getNodeSet on the capturing thread"
+        cached.getNodeSet()
+
+        then: "the shared errors are used instead of reporting none"
+        seenErrors.keySet() == ['1.source'] as Set
+    }
+
     def "onProjectNodesLoaded never throws"() {
         given:
         service.meterRegistry = new SimpleMeterRegistry()
