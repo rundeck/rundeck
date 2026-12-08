@@ -172,7 +172,7 @@ class ScmService {
         try {
             def context = scmOperationContext(username, roles, project)
             try{
-                initPlugin(integration, context, pluginConfig.type, pluginConfig.config)
+                initPlugin(integration, context, pluginConfig.type, pluginConfig.config, true, false)
             }catch(ScmPluginException validationException){
                 log.error("Unable to initialize SCM for project ${project} for integration ${integration}", validationException)
                 return false
@@ -586,8 +586,24 @@ class ScmService {
      * @param modifiedListeners used when running validation, so it doesn't add the plugin to the listeners
      * @return
      */
-    def initPlugin(String integration, ScmOperationContext context, String type, Map config, modifiedListeners = true) {
-        def candidate = initPluginCandidate(integration, context, type, config, modifiedListeners, null, true)
+    def initPlugin(
+            String integration,
+            ScmOperationContext context,
+            String type,
+            Map config,
+            modifiedListeners = true,
+            boolean enforceProjectContainment = true
+    ) {
+        def candidate = initPluginCandidate(
+                integration,
+                context,
+                type,
+                config,
+                modifiedListeners,
+                null,
+                true,
+                enforceProjectContainment
+        )
         registerPlugin(integration, candidate.loaded, candidate.changeListener, context.frameworkProject)
         candidate.plugin
     }
@@ -599,7 +615,8 @@ class ScmService {
             Map config,
             boolean modifiedListeners,
             List<String> importTrackedItems,
-            boolean loadStoredImportTrackedItems
+            boolean loadStoredImportTrackedItems,
+            boolean enforceProjectContainment = true
     ) {
         def validation = validatePluginSetup(integration, context.frameworkProject, type, config)
         if (!validation) {
@@ -611,7 +628,13 @@ class ScmService {
                     validation?.report
             )
         }
-        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
+        Map normalizedConfig = validateAndNormalizeScmConfig(
+                integration,
+                context.frameworkProject,
+                type,
+                config,
+                enforceProjectContainment
+        )
         def loaded = loadPluginWithConfig(
                 integration,
                 context,
@@ -619,7 +642,8 @@ class ScmService {
                 normalizedConfig,
                 true,
                 importTrackedItems,
-                loadStoredImportTrackedItems
+                loadStoredImportTrackedItems,
+                enforceProjectContainment
         )
 
         def plugin
@@ -1020,7 +1044,7 @@ class ScmService {
     }
 
     def loadPluginWithConfig(String integration, ScmOperationContext context, String type, Map config, boolean initialize = true) {
-        loadPluginWithConfig(integration, context, type, config, initialize, null, true)
+        loadPluginWithConfig(integration, context, type, config, initialize, null, true, true)
     }
 
     def loadPluginWithConfig(
@@ -1032,7 +1056,35 @@ class ScmService {
             List<String> importTrackedItems,
             boolean loadStoredImportTrackedItems
     ) {
-        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config, false)
+        loadPluginWithConfig(
+                integration,
+                context,
+                type,
+                config,
+                initialize,
+                importTrackedItems,
+                loadStoredImportTrackedItems,
+                true
+        )
+    }
+
+    def loadPluginWithConfig(
+            String integration,
+            ScmOperationContext context,
+            String type,
+            Map config,
+            boolean initialize,
+            List<String> importTrackedItems,
+            boolean loadStoredImportTrackedItems,
+            boolean enforceProjectContainment
+    ) {
+        Map normalizedConfig = validateAndNormalizeScmConfig(
+                integration,
+                context.frameworkProject,
+                type,
+                config,
+                enforceProjectContainment
+        )
         switch (integration) {
             case EXPORT:
                 return loadExportPluginWithConfig(context, type, normalizedConfig, initialize)
