@@ -45,7 +45,6 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListenableFutureTask
 import groovy.transform.CompileStatic
-import groovy.transform.Immutable
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Tag
@@ -65,7 +64,6 @@ import rundeck.services.nodes.CachedProjectNodes
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Provides asynchronous loading and caching of nodesets for projects
@@ -159,21 +157,19 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             );
 
 
-    // Latest sample per project, read by that project's gauges. Scrapes read these only; they never trigger a node
+    // Latest values per project, read by that project's gauges. Scrapes read these only; they never trigger a node
     // source load. Registration and removal run inside the map's per-key atomic operations, so a late load cannot
     // re-create a deleted project's gauges.
-    private final ConcurrentHashMap<String, AtomicReference<ProjectNodeSample>> projectNodeSamples = new ConcurrentHashMap<>()
+    private final ConcurrentHashMap<String, ProjectNodeValues> projectNodeSamples = new ConcurrentHashMap<>()
 
     /**
-     * What one load of a project published, replaced as a whole so count and timestamp always come from the same
-     * load.
+     * What the last load of a project published, read by that project's gauges.
      */
-    @Immutable
-    static class ProjectNodeSample {
+    static class ProjectNodeValues {
         /** Number of nodes in the loaded node set; a partial set after a partly failed load. */
-        int count
+        volatile int count
         /** Epoch seconds when the load completed, also when some sources failed; 0 before the first load. */
-        long lastLoad
+        volatile long lastLoad
     }
 
     private File _frameworkVarDir
@@ -449,33 +445,24 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             if (sample == null) {
                 return
             }
-            //a disable that ran its cleanup while this registration was still in progress did not see this entry, as it
-            //was not in the map yet. Now it is published: any disable after this check sees it, any before is seen here.
-            if (!projectNodeMetricsEnabled()) {
-                removeAllProjectNodeGauges()
-                return
-            }
+            //a disable that ran its cleanup while this registration was in progress did not see the new entry. The next
+            //load finds metrics disabled above and removes it.
         }
-        sample.set(
-            new ProjectNodeSample(
-                    nodes?.nodes?.size() ?: 0,
-                    (long) (System.currentTimeMillis() / 1000)
-            )
-        )
+        sample.count = nodes?.nodes?.size() ?: 0
+        sample.lastLoad = (long) (System.currentTimeMillis() / 1000)
     }
 
     /**
-     * Register one project's three gauges, which read the returned sample.
+     * Register one project's three gauges, which read the returned values.
      */
-    private AtomicReference<ProjectNodeSample> registerProjectNodeGauges(final String project) {
-        def sample = new AtomicReference<ProjectNodeSample>(new ProjectNodeSample(0, 0L))
+    private ProjectNodeValues registerProjectNodeGauges(final String project) {
+        def values = new ProjectNodeValues()
         def tags = [Tag.of('project', project)]
-        [(PROJECT_NODES_GAUGE)          : { ProjectNodeSample v -> v.count },
-         (PROJECT_NODES_LAST_LOAD_GAUGE): { ProjectNodeSample v -> v.lastLoad }].each { String name, Closure<Number> read ->
-            Gauge.builder(name, sample) { AtomicReference<ProjectNodeSample> r -> read.call(r.get()).doubleValue() }
-                 .tags(tags).register(meterRegistry)
-        }
-        sample
+        Gauge.builder(PROJECT_NODES_GAUGE, values) { ProjectNodeValues v -> v.count as double }
+             .tags(tags).register(meterRegistry)
+        Gauge.builder(PROJECT_NODES_LAST_LOAD_GAUGE, values) { ProjectNodeValues v -> v.lastLoad as double }
+             .tags(tags).register(meterRegistry)
+        values
     }
 
     /**
@@ -521,7 +508,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * @param project project name
      */
     private void removeGaugesWhenProjectGone(final String project) {
-        projectNodeSamples.computeIfPresent(project) { String key, AtomicReference<ProjectNodeSample> sample ->
+        projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
             if (projectExists(key)) {
                 return sample
             }
@@ -534,8 +521,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Remove the gauges of every tracked project, when the metrics are disabled at runtime.
      */
     private void removeAllProjectNodeGauges() {
-        new ArrayList<String>(projectNodeSamples.keySet()).each { String project ->
-            projectNodeSamples.computeIfPresent(project) { String key, AtomicReference<ProjectNodeSample> sample ->
+        projectNodeSamples.keySet().each { String project ->
+            projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
                 removeProjectNodeMeters(key)
                 null
             }
