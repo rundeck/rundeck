@@ -1,4 +1,4 @@
-FROM redhat/ubi8:8.10-1793308674@sha256:c322aa68f2d630b36b9faab64094357f62720be2f56f7099376ca2d6c4fe389b
+FROM redhat/ubi8:8.10-1796232539@sha256:27bbeae0316ffa318f3ec15ce24a199127d8d02bb208bb09f15f3fbba9bd6ed2
 
 RUN yum -y update
 # Grails 7: Java 17 required
