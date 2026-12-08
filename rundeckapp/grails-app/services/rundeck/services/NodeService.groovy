@@ -435,17 +435,22 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             removeAllProjectNodeGauges()
             return
         }
-        synchronized (projectNodeMetricsLock) {
-            //a load that finishes after project deletion must not re-create the gauges
-            if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
-                return
+        //common case: already registered, so no lock and no project lookup per load. A project removed meanwhile only
+        //leaves this load writing to values that are no longer registered.
+        def values = projectNodeGauges.get(project)
+        if (values == null) {
+            synchronized (projectNodeMetricsLock) {
+                //a load that finishes after project deletion must not re-create the gauges
+                if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
+                    return
+                }
+                values = projectNodeGauges.computeIfAbsent(project) { String key -> registerProjectNodeGauges(key) }
             }
-            def values = projectNodeGauges.computeIfAbsent(project) { String key -> registerProjectNodeGauges(key) }
-            values.count.set(nodes?.nodes?.size() ?: 0)
-            values.sourceErrors.set(sourceErrors)
-            if (sourceErrors == 0) {
-                values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
-            }
+        }
+        values.count.set(nodes?.nodes?.size() ?: 0)
+        values.sourceErrors.set(sourceErrors)
+        if (sourceErrors == 0) {
+            values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
         }
     }
 
@@ -486,6 +491,9 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Remove the gauges of every tracked project, when the metrics are disabled at runtime.
      */
     private void removeAllProjectNodeGauges() {
+        if (projectNodeGauges.isEmpty()) {
+            return
+        }
         synchronized (projectNodeMetricsLock) {
             new ArrayList<String>(projectNodeGauges.keySet()).each { String project -> removeProjectNodeGauges(project) }
         }

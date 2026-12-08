@@ -254,6 +254,36 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
     }
 
+    def "later loads of a registered project take no project lookup and still update the gauges"() {
+        given:
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        int lookups = 0
+        def projectMgr = Stub(com.dtolabs.rundeck.core.common.ProjectManager) {
+            existsFrameworkProject('p1') >> { lookups++; true }
+        }
+        service.frameworkService = Stub(FrameworkService) {
+            getRundeckFramework() >> Stub(com.dtolabs.rundeck.core.common.Framework) {
+                getFrameworkProjectMgr() >> projectMgr
+            }
+        }
+        INodeSet two = new NodeSetImpl()
+        two.putNode(new NodeEntryImpl('a'))
+        two.putNode(new NodeEntryImpl('b'))
+
+        when:
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+        service.recordProjectNodeCount('p1', two)
+        service.recordProjectNodeCount('p1', two)
+
+        then: "only the registering load looked the project up"
+        lookups == 1
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge().value() == 2d
+    }
+
     def "a load that finishes after project deletion does not re-create the gauges"() {
         given:
         def registry = new SimpleMeterRegistry()
