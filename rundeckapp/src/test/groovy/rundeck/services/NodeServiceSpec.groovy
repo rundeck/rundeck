@@ -193,6 +193,28 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE).tag('project', 'gone').gauge() == null
     }
 
+    def "refreshProjectNodes does not throw when the project lookup fails"() {
+        given:
+        def fail = false
+        def registry = metricsOn()
+        service.frameworkService = Stub(FrameworkService) {
+            getRundeckFramework() >> Stub(Framework) {
+                getFrameworkProjectMgr() >> Stub(ProjectManager) {
+                    existsFrameworkProject('p1') >> { if (fail) { throw new IllegalStateException('lookup down') }; true }
+                }
+            }
+        }
+        service.recordProjectNodeCount('p1', new NodeSetImpl())
+        fail = true
+
+        when:
+        service.refreshProjectNodes('p1')
+
+        then:
+        noExceptionThrown()
+        registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
+    }
+
     def "inside a transaction refreshProjectNodes removes gauges only after the commit"() {
         given:
         def existing = ['gone'] as Set

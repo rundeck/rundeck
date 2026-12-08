@@ -487,7 +487,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
 
     /**
      * Drop the gauges for a project that no longer exists, so they do not linger as stale series.
-     * Called from {@link #refreshProjectNodes}, which project deletion triggers inside the deleting transaction. Until
+     * Called from {@link #refreshProjectNodes}, which project deletion triggers inside the deleting transaction. Never
+     * throws, so metrics cannot break project delete, create or config save. Until
      * that transaction commits, another thread's load still sees the project, and may register its gauges after
      * this ran. So inside a transaction the check runs after the commit, when no load can still see the project.
      */
@@ -495,15 +496,19 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry) {
             return
         }
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                void afterCommit() {
-                    removeGaugesWhenProjectGone(project)
-                }
-            })
-        } else {
-            removeGaugesWhenProjectGone(project)
+        try {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    void afterCommit() {
+                        removeGaugesWhenProjectGone(project)
+                    }
+                })
+            } else {
+                removeGaugesWhenProjectGone(project)
+            }
+        } catch (Exception e) {
+            log.warn("Unable to remove node count metrics for project ${project}: ${e.message}")
         }
     }
 
@@ -513,12 +518,17 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * @param project project name
      */
     private void removeGaugesWhenProjectGone(final String project) {
-        projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
-            if (projectExists(key)) {
-                return sample
+        //runs in afterCommit, after the project row is deleted: a failure here must not surface to the caller
+        try {
+            projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
+                if (projectExists(key)) {
+                    return sample
+                }
+                removeProjectNodeMeters(key)
+                null
             }
-            removeProjectNodeMeters(key)
-            null
+        } catch (Exception e) {
+            log.warn("Unable to remove node count metrics for project ${project}: ${e.message}")
         }
     }
 
