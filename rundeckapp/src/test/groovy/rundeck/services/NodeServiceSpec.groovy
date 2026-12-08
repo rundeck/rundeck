@@ -453,6 +453,43 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.getMeters().isEmpty()
     }
 
+    def "a registration in progress when the metrics are disabled does not leave its gauges exposed"() {
+        given: "a registration that has passed the enabled check and waits in the project lookup"
+        def registry = new SimpleMeterRegistry()
+        def enabled = true
+        def inLookup = new java.util.concurrent.CountDownLatch(1)
+        def releaseLookup = new java.util.concurrent.CountDownLatch(1)
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> { enabled }
+        }
+        //not a Spock mock: a mock serializes calls, so the blocked lookup would also block the other thread's mock calls
+        def projects = [existsFrameworkProject: { String name ->
+            if (name == 'p1') {
+                inLookup.countDown()
+                releaseLookup.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            true
+        }] as ProjectManager
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getFrameworkProjectMgr() >> projects
+            }
+        }
+        def registering = Thread.start { service.recordProjectNodeCount('p1', new NodeSetImpl()) }
+        assert inLookup.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the metrics are disabled and another load runs its cleanup, which cannot see p1 yet"
+        enabled = false
+        service.recordProjectNodeCount('p2', new NodeSetImpl())
+        releaseLookup.countDown()
+        registering.join(30000)
+
+        then:
+        !registering.alive
+        registry.getMeters().isEmpty()
+    }
+
     def "overlapping uncached reloads each return and report their own result"() {
         given: "the first reload blocks in its callback while a second reload completes"
         INodeSet first = new NodeSetImpl()

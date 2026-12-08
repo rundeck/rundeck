@@ -453,6 +453,12 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             if (sample == null) {
                 return
             }
+            //a disable that ran its cleanup while this registration was still in progress did not see this entry, as it
+            //was not in the map yet. Now it is published: any disable after this check sees it, any before is seen here.
+            if (!projectNodeMetricsEnabled()) {
+                removeAllProjectNodeGauges()
+                return
+            }
         }
         sample.updateAndGet { ProjectNodeSample prev ->
             new ProjectNodeSample(
