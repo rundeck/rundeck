@@ -49,11 +49,11 @@ class MetricsSpec extends BaseContainer {
                 matcher.find() ? matcher.group(1) as int : null
             }
         when: "the project nodes have loaded and been scraped"
-            def uiCount = client.get("/project/${PROJECT_NAME}/resources", Map).size()
+            def apiCount = client.get("/project/${PROJECT_NAME}/resources", Map).size()
             def scraped = waitFor({ scrapeCount() }, { it != null }, WaitingTime.EXCESSIVE)
         then: "the gauge equals the node count the resources API returns"
-            uiCount > 0
-            scraped == uiCount
+            apiCount > 0
+            scraped == apiCount
             client.doGetAcceptAll("/monitoring/prometheus").body().string()
                   .contains("rundeck_project_nodes_last_load_timestamp_seconds")
     }
