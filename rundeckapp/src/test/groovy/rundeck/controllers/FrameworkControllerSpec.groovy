@@ -1307,6 +1307,43 @@ class FrameworkControllerSpec extends Specification implements ControllerUnitTes
         response.status == 404
     }
 
+    def "list project sources reports the error recorded for a failing source"() {
+        setup:
+        def projectNodes = Stub(IProjectNodes) {
+            listResourceModelConfigurations() >> [[type: 'file'], [type: 'stub']]
+            getWriteableResourceModelSources() >> []
+            getResourceModelSourceExceptionsMap() >> ['2.source': new ResourceModelSourceException('File does not exist: /x')]
+        }
+        controller.frameworkService = Stub(FrameworkService) {
+            existsFrameworkProject('test') >> true
+            getFrameworkProject('test') >> Stub(IRundeckProject) {
+                getProjectNodes() >> projectNodes
+            }
+        }
+        controller.rundeckAuthContextProcessor = Stub(AppAuthContextProcessor) {
+            authorizeProjectConfigure(_, 'test') >> true
+        }
+        controller.apiService = Stub(ApiService) {
+            requireApi(_, _, _) >> true
+            requireParameters(_, _, _) >> true
+            requireExists(_, _, _) >> true
+            requireAuthorized(_, _, _) >> true
+        }
+        params.project = 'test'
+        request.addHeader('Accept', 'application/json')
+
+        when:
+        controller.apiSourcesList()
+
+        then:
+        response.status == 200
+        response.json.sources.size() == 2
+        response.json.sources[0].index == 1
+        !response.json.sources[0].errors
+        response.json.sources[1].index == 2
+        response.json.sources[1].errors == 'File does not exist: /x'
+    }
+
     def "POST project source resources, not writeable, should result in 405 response"() {
         setup:
         controller.frameworkService = Mock(FrameworkService) {
