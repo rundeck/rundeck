@@ -400,7 +400,13 @@ class ScmService {
         )
     }
 
-    private Map validateAndNormalizeScmConfig(String integration, String project, String type, Map config)
+    private Map validateAndNormalizeScmConfig(
+            String integration,
+            String project,
+            String type,
+            Map config,
+            boolean enforceProjectContainment = true
+    )
             throws ScmPluginInvalidInput
     {
         if (!isGitScmPlugin(integration, type)) {
@@ -418,7 +424,7 @@ class ScmService {
             throw invalidScmDir("Base Directory could not be resolved.", e.message)
         }
 
-        if (!isContainedBy(projectBase, requestedDir)) {
+        if (enforceProjectContainment && !isContainedBy(projectBase, requestedDir)) {
             throw invalidScmDir(
                     "Base Directory must be within the Rundeck project directory: ${projectBase.absolutePath}.",
                     requestedDir.absolutePath
@@ -605,11 +611,12 @@ class ScmService {
                     validation?.report
             )
         }
+        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
         def loaded = loadPluginWithConfig(
                 integration,
                 context,
                 type,
-                config,
+                normalizedConfig,
                 true,
                 importTrackedItems,
                 loadStoredImportTrackedItems
@@ -1025,7 +1032,7 @@ class ScmService {
             List<String> importTrackedItems,
             boolean loadStoredImportTrackedItems
     ) {
-        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config)
+        Map normalizedConfig = validateAndNormalizeScmConfig(integration, context.frameworkProject, type, config, false)
         switch (integration) {
             case EXPORT:
                 return loadExportPluginWithConfig(context, type, normalizedConfig, initialize)

@@ -1441,7 +1441,7 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         projectsBase?.deleteDir()
     }
 
-    def "load git plugin with config rejects unsafe persisted config before retaining plugin"() {
+    def "load git export plugin allows legacy persisted config outside project"() {
         given:
         String project = 'aproj'
         File projectsBase = File.createTempDir('rundeck-projects', 'test')
@@ -1449,6 +1449,8 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         def ctx = Mock(ScmOperationContext) {
             getFrameworkProject() >> project
         }
+        ScmExportPluginFactory exportFactory = Mock(ScmExportPluginFactory)
+        ScmExportPlugin exportPlugin = Mock(ScmExportPlugin)
 
         service.pluginService = Mock(PluginService)
         service.frameworkService = Mock(FrameworkService) {
@@ -1456,21 +1458,47 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         }
 
         when:
-        service.loadPluginWithConfig(integration, ctx, type, [dir: outsideDir.absolutePath])
+        def loaded = service.loadPluginWithConfig(ScmService.EXPORT, ctx, 'git-export', [dir: outsideDir.absolutePath])
 
         then:
-        0 * service.pluginService.retainPlugin(*_)
-        ScmPluginInvalidInput err = thrown()
-        err.report.errors.dir.contains('Base Directory must be within the Rundeck project directory')
+        1 * service.pluginService.retainPlugin('git-export', _) >> Closeables.closeableProvider(exportFactory, new TestCloseable())
+        1 * exportFactory.createPlugin(ctx, { it.dir == outsideDir.canonicalPath }, true) >> exportPlugin
+        loaded.provider == exportPlugin
 
         cleanup:
         projectsBase?.deleteDir()
         outsideDir?.deleteDir()
+    }
 
-        where:
-        integration       | type
-        ScmService.EXPORT | 'git-export'
-        ScmService.IMPORT | 'git-import'
+    def "load git import plugin allows legacy persisted config outside project"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def ctx = Mock(ScmOperationContext) {
+            getFrameworkProject() >> project
+        }
+        ScmImportPluginFactory importFactory = Mock(ScmImportPluginFactory)
+        ScmImportPlugin importPlugin = Mock(ScmImportPlugin)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def loaded = service.loadPluginWithConfig(ScmService.IMPORT, ctx, 'git-import', [dir: outsideDir.absolutePath])
+
+        then:
+        1 * service.pluginService.retainPlugin('git-import', _) >> Closeables.closeableProvider(importFactory, new TestCloseable())
+        1 * service.pluginConfigService.loadScmConfig(project, _, _) >> null
+        1 * importFactory.createPlugin(ctx, { it.dir == outsideDir.canonicalPath }, [], true) >> importPlugin
+        loaded.provider == importPlugin
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
     }
 
     def "save git import setup initializes with submitted tracking state instead of previous persisted items"() {
