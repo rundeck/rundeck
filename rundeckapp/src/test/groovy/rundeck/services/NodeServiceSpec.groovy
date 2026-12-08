@@ -141,12 +141,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "recordProjectNodeCount sets node count and last load gauges tagged by project"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
-        service.frameworkService = projectsExist(['proj1'])
+        def registry = metricsOn(['proj1'])
         INodeSet nodeSet = new NodeSetImpl()
         nodeSet.putNode(new NodeEntryImpl('a'))
         nodeSet.putNode(new NodeEntryImpl('b'))
@@ -169,11 +164,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "recordProjectNodeCount is a no-op when disabled or without a registry"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> false
-        }
-        service.meterRegistry = registry
+        def registry = metricsOn([], { false })
 
         when:
         service.recordProjectNodeCount('proj1', new NodeSetImpl())
@@ -186,19 +177,8 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "refreshProjectNodes removes gauges only when the project no longer exists"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
         def existing = ['keep', 'gone'] as Set
-        service.frameworkService = Mock(FrameworkService) {
-            getRundeckFramework() >> Mock(Framework) {
-                getFrameworkProjectMgr() >> Mock(ProjectManager) {
-                    existsFrameworkProject(_) >> { args -> existing.contains(args[0]) }
-                }
-            }
-        }
+        def registry = metricsOn(existing)
         service.recordProjectNodeCount('keep', new NodeSetImpl())
         service.recordProjectNodeCount('gone', new NodeSetImpl())
         existing.remove('gone')
@@ -216,19 +196,8 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "inside a transaction refreshProjectNodes removes gauges only after the commit"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
         def existing = ['gone'] as Set
-        service.frameworkService = Mock(FrameworkService) {
-            getRundeckFramework() >> Mock(Framework) {
-                getFrameworkProjectMgr() >> Mock(ProjectManager) {
-                    existsFrameworkProject(_) >> { args -> existing.contains(args[0]) }
-                }
-            }
-        }
+        def registry = metricsOn(existing)
         service.recordProjectNodeCount('gone', new NodeSetImpl())
         existing.remove('gone')
         TransactionSynchronizationManager.initSynchronization()
@@ -248,13 +217,8 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "disabling the metrics at runtime removes the registered gauges"() {
         given:
-        def registry = new SimpleMeterRegistry()
         def enabled = true
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> { enabled }
-        }
-        service.frameworkService = projectsExist(['p1', 'p2'])
+        def registry = metricsOn(['p1', 'p2'], { enabled })
         service.recordProjectNodeCount('p1', new NodeSetImpl())
         service.recordProjectNodeCount('p2', new NodeSetImpl())
 
@@ -319,12 +283,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "a load that finishes after project deletion does not re-create the gauges"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
-        service.frameworkService = projectsExist([])
+        def registry = metricsOn([])
 
         when:
         service.recordProjectNodeCount('deleted', new NodeSetImpl())
@@ -335,12 +294,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "partial load updates the count, reports source errors and keeps the last fully successful timestamp"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
-        service.frameworkService = projectsExist(['proj1', 'proj2'])
+        def registry = metricsOn(['proj1', 'proj2'])
         INodeSet two = new NodeSetImpl()
         two.putNode(new NodeEntryImpl('a'))
         two.putNode(new NodeEntryImpl('b'))
@@ -412,12 +366,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
     def "unknown source errors update the count but keep the error gauge and success timestamp"() {
         given:
-        def registry = new SimpleMeterRegistry()
-        service.meterRegistry = registry
-        service.configurationService = Mock(ConfigurationService) {
-            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
-        }
-        service.frameworkService = projectsExist(['p1'])
+        def registry = metricsOn(['p1'])
         INodeSet one = new NodeSetImpl()
         one.putNode(new NodeEntryImpl('a'))
         INodeSet three = new NodeSetImpl()
@@ -544,6 +493,22 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
     def "node metrics are exposed as a system config prop"() {
         expect:
         service.systemConfigProps*.key == [NodeService.PROJECT_NODES_METRICS_CONFIG_KEY]
+    }
+
+    /**
+     * Wires a fresh registry, the metrics enabled flag and the existing projects into the service.
+     * @param existing project names that exist; read on every lookup, so a test may change it later
+     * @param enabled the value of the enabled flag; read on every lookup, so a test may change it later
+     * @return the registry that the service writes to
+     */
+    private SimpleMeterRegistry metricsOn(Collection<String> existing = [], Closure<Boolean> enabled = { true }) {
+        def registry = new SimpleMeterRegistry()
+        service.meterRegistry = registry
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> { enabled() }
+        }
+        service.frameworkService = projectsExist(existing)
+        registry
     }
 
     private FrameworkService projectsExist(Collection<String> names) {
