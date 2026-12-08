@@ -292,7 +292,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.getMeters().isEmpty()
     }
 
-    def "partial load updates the count, reports source errors and keeps the last fully successful timestamp"() {
+    def "partial load updates the count, reports source errors and still advances the last load timestamp"() {
         given:
         def registry = metricsOn(['proj1', 'proj2'])
         INodeSet two = new NodeSetImpl()
@@ -304,21 +304,20 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
         when: 'a healthy load, then a load with one failing source'
         service.onProjectNodesLoaded('proj1', [:], two)
-        double okTime = value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1')
         service.onProjectNodesLoaded('proj1', ['1.source': new Exception('boom')], one)
 
         then:
         value(NodeService.PROJECT_NODES_GAUGE, 'proj1') == 1d
         value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj1') == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1') == okTime
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj1') > 0d
 
         when: 'the first load of a project already has a failing source'
         service.onProjectNodesLoaded('proj2', ['1.source': new Exception('boom')], new NodeSetImpl())
 
-        then: 'a series exists, with no successful load yet'
+        then: 'a series exists, and a project whose sources always fail still shows when it loaded'
         value(NodeService.PROJECT_NODES_GAUGE, 'proj2') == 0d
         value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE, 'proj2') == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj2') == 0d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE, 'proj2') > 0d
     }
 
     def "uncached getNodeSet reloads record the gauges via the onLoad callback"() {
@@ -364,7 +363,7 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         seenErrors == null
     }
 
-    def "unknown source errors update the count but keep the error gauge and success timestamp"() {
+    def "unknown source errors update the count and timestamp but keep the error gauge"() {
         given:
         def registry = metricsOn(['p1'])
         INodeSet one = new NodeSetImpl()
@@ -375,14 +374,12 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
         when: "a load with one failing source, then a load whose errors are unknown"
         service.onProjectNodesLoaded('p1', ['1.source': new Exception('boom')], one)
-        double timeBefore = value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE)
         service.onProjectNodesLoaded('p1', null, three)
 
         then:
         value(NodeService.PROJECT_NODES_GAUGE) == 3d
         value(NodeService.PROJECT_NODES_SOURCE_ERRORS_GAUGE) == 1d
-        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE) == timeBefore
-        timeBefore == 0d
+        value(NodeService.PROJECT_NODES_LAST_LOAD_GAUGE) > 0d
     }
 
     def "a load that read the metrics as enabled does not register after they are disabled"() {

@@ -168,7 +168,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
 
     /**
      * What one load of a project published, replaced as a whole so count, errors and timestamp always come from
-     * the same load or, for errors and timestamp, from the last load that could determine them.
+     * the same load or, for errors, from the last load that could determine them.
      */
     @Immutable
     static class ProjectNodeSample {
@@ -423,14 +423,14 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
 
     /**
      * Record the node count after a load of a project's nodes. Registers the per-project gauges on first use.
-     * The last load timestamp advances only when no source failed, so it keeps showing the last fully successful
-     * load; the source error gauge says how many sources failed in the latest load.
+     * The last load timestamp advances on every load, also when sources failed, so it shows when the project's nodes
+     * were last loaded; the source error gauge says how many sources failed in the latest load.
      * No-op without a MeterRegistry. When disabled via {@link #PROJECT_NODES_METRICS_ENABLED}, removes any gauges
      * registered earlier instead of recording.
      * @param project project name
      * @param nodes the freshly loaded node set
      * @param sourceErrors number of node sources that failed in this load, or null if unknown: then the node count
-     *                     is updated, but the error gauge and the success timestamp stay as they were
+     *                     is updated, but the error gauge stays as it was
      */
     @CompileStatic
     void recordProjectNodeCount(final String project, final INodeSet nodes, final Integer sourceErrors = 0) {
@@ -465,7 +465,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             new ProjectNodeSample(
                     nodes?.nodes?.size() ?: 0,
                     sourceErrors != null ? sourceErrors : prev.sourceErrors,
-                    sourceErrors == 0 ? (long) (System.currentTimeMillis() / 1000) : prev.lastLoad
+                    (long) (System.currentTimeMillis() / 1000)
             )
         }
     }
