@@ -44,6 +44,7 @@ import com.google.common.cache.RemovalNotification
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListenableFutureTask
+import groovy.transform.Immutable
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Tag
@@ -60,8 +61,6 @@ import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.transaction.support.TransactionSynchronization
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import rundeck.services.nodes.CachedProjectNodes
-
-import groovy.transform.Immutable
 
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
