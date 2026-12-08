@@ -239,14 +239,11 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
                 exceptions.put(index + ".source", result.cacheFailure());
             }
         });
-        final Map<String, Throwable> loadErrors = new HashMap<>();
-        final Map<String, Throwable> shared = new HashMap<>();
         //the init failures of the source list this load queried, not of a list a concurrent reload may have replaced
-        loadErrors.putAll(snapshot.initFailures());
-        if (snapshot.publishInitFailures()) {
-            shared.putAll(snapshot.initFailures());
-        }
+        final Map<String, Throwable> loadErrors = new HashMap<>(snapshot.initFailures());
         loadErrors.putAll(exceptions);
+        final Map<String, Throwable> shared =
+                new HashMap<>(snapshot.publishInitFailures() ? snapshot.initFailures() : Map.of());
         shared.putAll(exceptions);
         //replace the shared errors in one step, so a concurrent reader sees the previous or the new load's errors,
         //never an empty map in between
