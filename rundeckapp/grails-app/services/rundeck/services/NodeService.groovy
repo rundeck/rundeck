@@ -455,8 +455,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                 return
             }
         }
-        sample.count = nodes?.nodes?.size() ?: 0
-        sample.lastLoad = (long) (System.currentTimeMillis() / 1000)
+        //overlapping loads of one project write the pair together, so it always comes from a single load
+        synchronized (sample) {
+            sample.count = nodes?.nodes?.size() ?: 0
+            sample.lastLoad = (long) (System.currentTimeMillis() / 1000)
+        }
     }
 
     /**
