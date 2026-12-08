@@ -161,9 +161,16 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     // Backing values for the per-project gauges. Scrapes read these only; they never trigger a node source load.
     // Serializes gauge publication and deletion cleanup so a late load cannot re-create a deleted project's gauges.
     private final Object projectNodeMetricsLock = new Object()
-    private final ConcurrentHashMap<String, AtomicInteger> projectNodeCounts = new ConcurrentHashMap<>()
-    private final ConcurrentHashMap<String, AtomicLong> projectNodeLoadTimes = new ConcurrentHashMap<>()
-    private final ConcurrentHashMap<String, AtomicInteger> projectNodeSourceErrors = new ConcurrentHashMap<>()
+    private final ConcurrentHashMap<String, ProjectNodeGaugeValues> projectNodeGauges = new ConcurrentHashMap<>()
+
+    /**
+     * Backing values of one project's gauges, which are registered and removed together.
+     */
+    static class ProjectNodeGaugeValues {
+        final AtomicInteger count = new AtomicInteger(0)
+        final AtomicInteger sourceErrors = new AtomicInteger(0)
+        final AtomicLong lastLoad = new AtomicLong(0)
+    }
 
     private File _frameworkVarDir
 
@@ -433,28 +440,27 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
                 return
             }
-            projectNodeCounts.computeIfAbsent(project) { String key ->
-                def count = new AtomicInteger(0)
-                Gauge.builder(PROJECT_NODES_GAUGE, count) { AtomicInteger c -> c.get() as double }
-                     .tags([Tag.of('project', key)]).register(meterRegistry)
-                count
-            }.set(nodes?.nodes?.size() ?: 0)
-            projectNodeSourceErrors.computeIfAbsent(project) { String key ->
-                def errors = new AtomicInteger(0)
-                Gauge.builder(PROJECT_NODES_SOURCE_ERRORS_GAUGE, errors) { AtomicInteger e -> e.get() as double }
-                     .tags([Tag.of('project', key)]).register(meterRegistry)
-                errors
-            }.set(sourceErrors)
-            def lastLoad = projectNodeLoadTimes.computeIfAbsent(project) { String key ->
-                def time = new AtomicLong(0)
-                Gauge.builder(PROJECT_NODES_LAST_LOAD_GAUGE, time) { AtomicLong t -> t.get() as double }
-                     .tags([Tag.of('project', key)]).register(meterRegistry)
-                time
-            }
+            def values = projectNodeGauges.computeIfAbsent(project) { String key -> registerProjectNodeGauges(key) }
+            values.count.set(nodes?.nodes?.size() ?: 0)
+            values.sourceErrors.set(sourceErrors)
             if (sourceErrors == 0) {
-                lastLoad.set((long) (System.currentTimeMillis() / 1000))
+                values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
             }
         }
+    }
+
+    /**
+     * Register one project's three gauges, read from the returned values.
+     */
+    private ProjectNodeGaugeValues registerProjectNodeGauges(final String project) {
+        def values = new ProjectNodeGaugeValues()
+        def tags = [Tag.of('project', project)]
+        [(PROJECT_NODES_GAUGE): values.count,
+         (PROJECT_NODES_SOURCE_ERRORS_GAUGE): values.sourceErrors,
+         (PROJECT_NODES_LAST_LOAD_GAUGE): values.lastLoad].each { String name, Number backing ->
+            Gauge.builder(name, backing) { Number n -> n.doubleValue() }.tags(tags).register(meterRegistry)
+        }
+        values
     }
 
     /**
@@ -466,7 +472,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             return
         }
         synchronized (projectNodeMetricsLock) {
-            if (!projectNodeCounts.containsKey(project)) {
+            if (!projectNodeGauges.containsKey(project)) {
                 return
             }
             if (frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
@@ -481,7 +487,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      */
     private void removeAllProjectNodeGauges() {
         synchronized (projectNodeMetricsLock) {
-            new ArrayList<String>(projectNodeCounts.keySet()).each { String project -> removeProjectNodeGauges(project) }
+            new ArrayList<String>(projectNodeGauges.keySet()).each { String project -> removeProjectNodeGauges(project) }
         }
     }
 
@@ -489,9 +495,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Remove one project's gauges and tracking state. Caller holds {@code projectNodeMetricsLock}.
      */
     private void removeProjectNodeGauges(final String project) {
-        projectNodeCounts.remove(project)
-        projectNodeLoadTimes.remove(project)
-        projectNodeSourceErrors.remove(project)
+        projectNodeGauges.remove(project)
         [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE, PROJECT_NODES_SOURCE_ERRORS_GAUGE].each { String name ->
             meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
         }
