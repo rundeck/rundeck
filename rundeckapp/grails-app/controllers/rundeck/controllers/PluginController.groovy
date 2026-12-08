@@ -594,17 +594,29 @@ Since: v49''',
             descMap
         }
         def singularMessage = message(code: "framework.service.${service}.label", default: service)?.toString()
+        //Grails 8: every message must be resolved before the render closure. Inside it the delegate
+        //is a StreamingJsonDelegate, which intercepts a bare message(..) call as a JSON key - it
+        //emits a duplicate root "message" key and writes null for the value.
+        def indexedMessage = message(
+                code: "framework.service.${service}.label.indexed",
+                default: singularMessage + ' {0}'
+        )?.toString()
+        def pluralMessage = message(
+                code: "framework.service.${service}.label.plural",
+                default: singularMessage
+        )?.toString()
+        def addButtonMessage = message(
+                code: "framework.service.${service}.add.title",
+                default: 'Add ' + singularMessage
+        )?.toString()
         render(contentType: 'application/json') {
             delegate.service service
             delegate.descriptions data
-            labels(
+            delegate.labels(
                 singular: singularMessage,
-                indexed: message(
-                    code: "framework.service.${service}.label.indexed",
-                    default: singularMessage + ' {0}'
-                ),
-                plural: message(code: "framework.service.${service}.label.plural", default: singularMessage),
-                addButton: message(code: "framework.service.${service}.add.title", default: 'Add ' + singularMessage),
+                indexed: indexedMessage,
+                plural: pluralMessage,
+                addButton: addButtonMessage,
                 )
         }
     }

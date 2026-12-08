@@ -3533,15 +3533,33 @@ Since: v56''',
     }
 
     /**
+     * Build the "Invalid parameters" message for a command object binding failure.
+     *
+     * Grails 8: this must be resolved <em>before</em> entering a
+     * {@code render(contentType: 'application/json') { .. }} closure. Inside that closure the
+     * delegate is a {@code StreamingJsonBuilder.StreamingJsonDelegate}, and the taglib AST
+     * transform rewrites {@code g.message(..)} into {@code CompiledTagInvocation.invoke(delegate, ..)},
+     * for which no overload matches - it fails with a MissingMethodException at runtime.
+     *
+     * @param errors the binding errors of the failed command object
+     * @return a human readable, localized message listing every binding error
+     */
+    private String invalidParametersMessage(org.springframework.validation.Errors errors) {
+        "Invalid parameters: " + errors.allErrors.collect { g.message(error: it) }.join(", ")
+    }
+
+    /**
      * Execute job specified by parameters, and return json results
      */
     public def runJobInline(RunJobCommand runParams, ExtraCommand extra) {
         def results=[:]
         if ([runParams, extra].any { it.hasErrors() }) {
             request.errors = [runParams, extra].find { it.hasErrors() }.errors
+            //Grails 8: resolve the message before the render closure (see invalidParametersMessage).
+            def invalidMessage = invalidParametersMessage(request.errors)
             return render(contentType: 'application/json') {
                 delegate.error 'invalid'
-                delegate.message  "Invalid parameters: " + request.errors.allErrors.collect { g.message(error: it) }.join(", ")
+                delegate.message  invalidMessage
             }
         }
         withForm{
@@ -3589,9 +3607,11 @@ Since: v56''',
         def results = [:]
         if ([runParams, extra].any { it.hasErrors() }) {
             request.errors = [runParams, extra].find { it.hasErrors() }.errors
+            //Grails 8: resolve the message before the render closure (see invalidParametersMessage).
+            def invalidMessage = invalidParametersMessage(request.errors)
             return render(contentType: 'application/json') {
                 delegate.error 'invalid'
-                delegate.message  "Invalid parameters: " + request.errors.allErrors.collect { g.message(error: it) }.join(", ")
+                delegate.message  invalidMessage
             }
         }
         withForm {

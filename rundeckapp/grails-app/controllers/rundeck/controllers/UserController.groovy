@@ -1199,9 +1199,13 @@ For APIv53+, the results will also include:
 
         }.invalidToken{
             response.status= HttpServletResponse.SC_BAD_REQUEST
+            //Grails 8: resolve the message before the render closure. Inside it the delegate is a
+            //StreamingJsonDelegate, and the taglib transform rewrites g.message(..) to
+            //CompiledTagInvocation.invoke(delegate, ..), which has no matching overload.
+            def invalidTokenMessage = g.message(code: 'request.error.invalidtoken.message')
             render(contentType: "application/json") {
                 delegate.result  "error"
-                delegate.message g.message(code:'request.error.invalidtoken.message')
+                delegate.message invalidTokenMessage
             }
         }
     }
