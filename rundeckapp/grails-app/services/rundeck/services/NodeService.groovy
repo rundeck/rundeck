@@ -59,10 +59,11 @@ import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.core.task.AsyncTaskExecutor
 import rundeck.services.nodes.CachedProjectNodes
 
+import groovy.transform.Immutable
+
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Provides asynchronous loading and caching of nodesets for projects
@@ -158,18 +159,20 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             );
 
 
-    // Backing values for the per-project gauges. Scrapes read these only; they never trigger a node source load.
-    // Serializes gauge publication and deletion cleanup so a late load cannot re-create a deleted project's gauges.
-    private final Object projectNodeMetricsLock = new Object()
-    private final ConcurrentHashMap<String, ProjectNodeGaugeValues> projectNodeGauges = new ConcurrentHashMap<>()
+    // Latest sample per project, read by that project's gauges. Scrapes read these only; they never trigger a node
+    // source load. Registration and removal run inside the map's per-key atomic operations, so a late load cannot
+    // re-create a deleted project's gauges.
+    private final ConcurrentHashMap<String, AtomicReference<ProjectNodeSample>> projectNodeSamples = new ConcurrentHashMap<>()
 
     /**
-     * Backing values of one project's gauges, which are registered and removed together.
+     * What one load of a project published, replaced as a whole so count, errors and timestamp always come from
+     * the same load or, for errors and timestamp, from the last load that could determine them.
      */
-    static class ProjectNodeGaugeValues {
-        final AtomicInteger count = new AtomicInteger(0)
-        final AtomicInteger sourceErrors = new AtomicInteger(0)
-        final AtomicLong lastLoad = new AtomicLong(0)
+    @Immutable
+    static class ProjectNodeSample {
+        int count
+        int sourceErrors
+        long lastLoad
     }
 
     private File _frameworkVarDir
@@ -436,48 +439,45 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
             removeAllProjectNodeGauges()
             return
         }
-        //common case: already registered, so no lock and no project lookup per load. A project removed meanwhile only
-        //leaves this load writing to values that are no longer registered.
-        def values = projectNodeGauges.get(project)
-        if (values == null) {
-            synchronized (projectNodeMetricsLock) {
-                //decided under the lock that registers, so a load that read "enabled" before a runtime disable cannot
-                //register after the disable cleanup
-                if (!projectNodeMetricsEnabled()) {
-                    return
-                }
-                //a load that finishes after project deletion must not re-create the gauges
-                if (!frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
-                    return
-                }
-                values = projectNodeGauges.computeIfAbsent(project) { String key -> registerProjectNodeGauges(key) }
+        //common case: already registered, so no project lookup per load. A project removed meanwhile only leaves
+        //this load writing to a sample that is no longer registered.
+        def sample = projectNodeSamples.get(project)
+        if (sample == null) {
+            //checked inside the per-key atomic registration: a load that read "enabled" before a runtime disable, or
+            //finishes after project deletion, must not register gauges
+            sample = projectNodeSamples.computeIfAbsent(project) { String key ->
+                (projectNodeMetricsEnabled() && projectExists(key)) ? registerProjectNodeGauges(key) : null
+            }
+            if (sample == null) {
+                return
             }
         }
-        //publish one load's values together: overlapping loads of a project must not leave the count of one load
-        //next to the error gauge of another. Short, and does not cover node loading.
-        synchronized (values) {
-            values.count.set(nodes?.nodes?.size() ?: 0)
-            if (sourceErrors != null) {
-                values.sourceErrors.set(sourceErrors)
-                if (sourceErrors == 0) {
-                    values.lastLoad.set((long) (System.currentTimeMillis() / 1000))
-                }
-            }
+        sample.updateAndGet { ProjectNodeSample prev ->
+            new ProjectNodeSample(
+                    nodes?.nodes?.size() ?: 0,
+                    sourceErrors != null ? sourceErrors : prev.sourceErrors,
+                    sourceErrors == 0 ? (long) (System.currentTimeMillis() / 1000) : prev.lastLoad
+            )
         }
     }
 
     /**
-     * Register one project's three gauges, read from the returned values.
+     * Register one project's three gauges, which read the returned sample.
      */
-    private ProjectNodeGaugeValues registerProjectNodeGauges(final String project) {
-        def values = new ProjectNodeGaugeValues()
+    private AtomicReference<ProjectNodeSample> registerProjectNodeGauges(final String project) {
+        def sample = new AtomicReference<ProjectNodeSample>(new ProjectNodeSample(0, 0, 0L))
         def tags = [Tag.of('project', project)]
-        [(PROJECT_NODES_GAUGE): values.count,
-         (PROJECT_NODES_SOURCE_ERRORS_GAUGE): values.sourceErrors,
-         (PROJECT_NODES_LAST_LOAD_GAUGE): values.lastLoad].each { String name, Number backing ->
-            Gauge.builder(name, backing) { Number n -> n.doubleValue() }.tags(tags).register(meterRegistry)
+        [(PROJECT_NODES_GAUGE)             : { ProjectNodeSample v -> v.count },
+         (PROJECT_NODES_SOURCE_ERRORS_GAUGE): { ProjectNodeSample v -> v.sourceErrors },
+         (PROJECT_NODES_LAST_LOAD_GAUGE)   : { ProjectNodeSample v -> v.lastLoad }].each { String name, Closure<Number> read ->
+            Gauge.builder(name, sample) { AtomicReference<ProjectNodeSample> r -> read.call(r.get()).doubleValue() }
+                 .tags(tags).register(meterRegistry)
         }
-        values
+        sample
+    }
+
+    private boolean projectExists(final String project) {
+        frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)
     }
 
     /**
@@ -495,14 +495,12 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         if (!meterRegistry) {
             return
         }
-        synchronized (projectNodeMetricsLock) {
-            if (!projectNodeGauges.containsKey(project)) {
-                return
+        projectNodeSamples.computeIfPresent(project) { String key, AtomicReference<ProjectNodeSample> sample ->
+            if (projectExists(key)) {
+                return sample
             }
-            if (frameworkService.getRundeckFramework().frameworkProjectMgr.existsFrameworkProject(project)) {
-                return
-            }
-            removeProjectNodeGauges(project)
+            removeProjectNodeMeters(key)
+            null
         }
     }
 
@@ -510,19 +508,18 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Remove the gauges of every tracked project, when the metrics are disabled at runtime.
      */
     private void removeAllProjectNodeGauges() {
-        if (projectNodeGauges.isEmpty()) {
-            return
-        }
-        synchronized (projectNodeMetricsLock) {
-            new ArrayList<String>(projectNodeGauges.keySet()).each { String project -> removeProjectNodeGauges(project) }
+        new ArrayList<String>(projectNodeSamples.keySet()).each { String project ->
+            projectNodeSamples.computeIfPresent(project) { String key, AtomicReference<ProjectNodeSample> sample ->
+                removeProjectNodeMeters(key)
+                null
+            }
         }
     }
 
     /**
-     * Remove one project's gauges and tracking state. Caller holds {@code projectNodeMetricsLock}.
+     * Remove one project's gauges from the registry.
      */
-    private void removeProjectNodeGauges(final String project) {
-        projectNodeGauges.remove(project)
+    private void removeProjectNodeMeters(final String project) {
         [PROJECT_NODES_GAUGE, PROJECT_NODES_LAST_LOAD_GAUGE, PROJECT_NODES_SOURCE_ERRORS_GAUGE].each { String name ->
             meterRegistry.find(name).tag('project', project).meters().each { meterRegistry.remove(it) }
         }
