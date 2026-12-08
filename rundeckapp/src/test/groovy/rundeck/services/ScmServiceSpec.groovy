@@ -32,6 +32,7 @@ import com.dtolabs.rundeck.core.plugins.configuration.PropertyResolverFactory
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyScope
 import com.dtolabs.rundeck.core.plugins.configuration.ConfigurationException
 import com.dtolabs.rundeck.core.plugins.configuration.Validator
+import com.dtolabs.rundeck.core.plugins.views.Action
 import com.dtolabs.rundeck.core.plugins.views.BasicInputView
 import com.dtolabs.rundeck.plugins.jobs.JobChangeListener
 import com.dtolabs.rundeck.plugins.scm.JobChangeEvent
@@ -1571,6 +1572,58 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         cleanup:
         projectsBase?.deleteDir()
         outsideDir?.deleteDir()
+    }
+
+    def "import setup action does not persist undeclared tracking input keys"() {
+        given:
+        String project = 'aproj'
+        String actionId = 'initialize-tracking'
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+        }
+        Map storedConfig = [dir: '/legacy/outside', useFilePattern: 'false']
+        Map submittedConfig = [dir: '/tmp/evil', useFilePattern: 'true']
+        ScmPluginConfigData pluginConfig = Mock(ScmPluginConfigData) {
+            getConfig() >> storedConfig
+        }
+        ScmImportPlugin importPlugin = Mock(ScmImportPlugin)
+        service.initedProjects.add("${ScmService.IMPORT}/${project}")
+        service.loadedImportPlugins[project] = Closeables.closeableProvider(importPlugin, new TestCloseable())
+
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.frameworkService = Mock(FrameworkService) {
+            getServerUUID() >> null
+            isClusterModeEnabled() >> false
+            getFrameworkPropertyResolver(project, submittedConfig) >> Mock(PropertyResolver)
+        }
+        service.storageService = Mock(StorageService)
+
+        when:
+        def result = service.performImportAction(actionId, auth, project, submittedConfig, ['job.xml'])
+
+        then:
+        1 * importPlugin.getInputViewForAction(_, actionId) >> Mock(BasicInputView) {
+            getProperties() >> []
+        }
+        1 * importPlugin.getSetupAction(_) >> Mock(Action) {
+            getId() >> actionId
+        }
+        1 * importPlugin.scmImport(_, actionId, _, ['job.xml'], submittedConfig) >> Mock(ScmExportResult) {
+            isError() >> false
+            getId() >> 'abc123'
+            getMessage() >> 'ok'
+            getExtendedMessage() >> null
+        }
+        2 * service.pluginConfigService.loadScmConfig(project, _, _) >> pluginConfig
+        1 * pluginConfig.setConfig({
+            it.dir == '/legacy/outside' &&
+                    it.useFilePattern == 'false' &&
+                    !it.containsKey('evil')
+        })
+        1 * pluginConfig.setSetting('trackedItems', ['job.xml'])
+        1 * service.pluginConfigService.storeConfig(pluginConfig, project, _)
+        result.valid
+        result.commitId == 'abc123'
     }
 
     def "save git import setup initializes with submitted tracking state instead of previous persisted items"() {
