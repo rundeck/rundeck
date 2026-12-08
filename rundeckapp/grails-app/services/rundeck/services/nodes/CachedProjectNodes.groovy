@@ -22,6 +22,7 @@ import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.resources.ResourceModelSource
 
 import java.util.function.BiConsumer
+import java.util.function.Supplier
 
 /**
  * Created by greg on 1/15/16.
@@ -59,7 +60,7 @@ class CachedProjectNodes implements IProjectNodes {
      * Reload the node set and run {@link #onLoad}.
      */
     INodeSet reloadNodeSet() {
-        def capture = ProjectNodeSupport.captureLoadErrors({ source.getNodes() } as java.util.function.Supplier<INodeSet>)
+        def capture = ProjectNodeSupport.captureLoadErrors({ source.getNodes() } as Supplier<INodeSet>)
         //keep this load's result in a local: with caching off, overlapping loads share the nodes field
         INodeSet loaded = capture.result()
         nodes = loaded
