@@ -437,6 +437,46 @@ class ProjectNodeSupportSpec extends Specification {
         second == ['2.source'] as Set
     }
 
+    def "removing a failed source clears its init failure on the next load"() {
+        given:
+        def props = new Properties()
+        props['resources.source.1.type'] = 'file'
+        props['resources.source.1.config.file'] = '/tmp/file0'
+        props['resources.source.2.type'] = 'file'
+        props['resources.source.2.config.file'] = '/tmp/file1'
+        def modified = [new Date(1000)]
+        def config = Mock(IRundeckProjectConfig) {
+            getName() >> loadProject
+            getProperties() >> props
+            hasProperty(_) >> { String k -> props.containsKey(k) }
+            getProperty(_) >> { String k -> props.getProperty(k) }
+            getConfigLastModifiedTime() >> { modified[0] }
+        }
+        def sourceService = Mock(ResourceModelSourceService) {
+            getCloseableSourceForConfiguration('file', _) >> { String type, Properties p ->
+                if (p.getProperty('file') == '/tmp/file1') {
+                    throw new ExecutionServiceException('failed to initialize source 2')
+                }
+                Closeables.closeableProvider({ -> nodes('a', 'v1') } as ResourceModelSource)
+            }
+        }
+        def generatorService = ResourceFormatGeneratorService.getInstanceForFramework(framework, framework)
+        def support = new ProjectNodeSupport(File.createTempFile("ProjectNodeSupportSpec-varDir", "-tmp"), config, generatorService, sourceService)
+
+        when:
+        support.getNodeSet()
+        def before = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+        props.remove('resources.source.2.type')
+        props.remove('resources.source.2.config.file')
+        modified[0] = new Date(2000)
+        support.getNodeSet()
+        def after = new HashSet(support.getResourceModelSourceExceptionsMap().keySet())
+
+        then:
+        before == ['2.source'] as Set
+        after.isEmpty()
+    }
+
     def "sources are queried in parallel and merged in source order"() {
         given:
         // every source waits for all the others to start, which can only complete if they run concurrently

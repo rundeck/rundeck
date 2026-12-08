@@ -181,11 +181,12 @@ public class ProjectNodeSupport implements IProjectNodes, Closeable {
         final NodeSetMerge list = getNodeSetMerge();
         Map<String,Exception> exceptions = new HashMap<>();
 
+        //resolve sources first: a config change reloads them and resets the init failures
+        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
         nodesSourceExceptions.clear();
         synchronized (nodesSourceInitExceptions) {
             nodesSourceExceptions.putAll(nodesSourceInitExceptions);
         }
-        final List<LoadedResourceModelSource> sources = new ArrayList<>(getResourceModelSourcesInternal());
         querySources(sources, (i, result) -> {
             //configured source index: sources that failed to initialize are not in the list
             final LoadedResourceModelSource source = sources.get(i);
