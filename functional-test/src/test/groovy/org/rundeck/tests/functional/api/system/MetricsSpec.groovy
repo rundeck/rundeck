@@ -2,6 +2,7 @@ package org.rundeck.tests.functional.api.system
 
 import org.rundeck.util.annotations.APITest
 import org.rundeck.util.container.BaseContainer
+import org.rundeck.util.common.WaitingTime
 
 /**
  * Functional tests for Metrics endpoints (Rundeck 6.0 / Grails 7)
@@ -18,6 +19,7 @@ class MetricsSpec extends BaseContainer {
 
     def setupSpec() {
         startEnvironment()
+        setupProject()
     }
 
     // ========================================================================
@@ -36,6 +38,24 @@ class MetricsSpec extends BaseContainer {
                 // Prometheus text format
                 body.contains("application_started_time_seconds")
             }
+    }
+
+    def "Test prometheus project node count matches the project resources"() {
+        given:
+            def sample = ~/(?m)^rundeck_project_nodes\{[^}]*project="${PROJECT_NAME}"[^}]*\} (\d+)(?:\.\d+)?$/
+            def scrapeCount = {
+                def body = client.doGetAcceptAll("/monitoring/prometheus").body().string()
+                def matcher = body =~ sample
+                matcher.find() ? matcher.group(1) as int : null
+            }
+        when: "the project nodes have loaded and been scraped"
+            def apiCount = client.get("/project/${PROJECT_NAME}/resources", Map).size()
+            def scraped = waitFor({ scrapeCount() }, { it != null }, WaitingTime.EXCESSIVE)
+        then: "the gauge equals the node count the resources API returns"
+            apiCount > 0
+            scraped == apiCount
+            client.doGetAcceptAll("/monitoring/prometheus").body().string()
+                  .contains("rundeck_project_nodes_last_load_timestamp_seconds")
     }
 
     def "Test modern metrics list endpoint"() {

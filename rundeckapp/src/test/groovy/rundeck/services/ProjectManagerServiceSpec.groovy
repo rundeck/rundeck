@@ -534,6 +534,25 @@ class ProjectManagerServiceSpec extends Specification implements ServiceUnitTest
         null!=Project.findByName('test1')
     }
 
+    void "remove project has deleted the project before it refreshes the nodes"(){
+        setup:
+        def p = new Project(name:'test1')
+        p.save(flush: true)
+
+        service.configStorageService=Mock(ConfigStorageService)
+        service.projectCache=Mock(LoadingCache)
+        boolean existedAtRefresh = true
+        service.rundeckNodeService=Mock(NodeService){
+            1*refreshProjectNodes('test1') >> { existedAtRefresh = service.existsFrameworkProject('test1') }
+        }
+
+        when:
+        service.removeFrameworkProject('test1')
+
+        then: "node metrics cleanup, which runs on this refresh, sees the project as already gone"
+        !existedAtRefresh
+    }
+
     void "remove project does not exist"(){
 
         when:

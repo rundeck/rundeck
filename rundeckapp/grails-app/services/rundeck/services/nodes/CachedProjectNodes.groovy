@@ -21,6 +21,8 @@ import com.dtolabs.rundeck.core.common.IProjectNodes
 import com.dtolabs.rundeck.core.common.ProjectNodeSupport
 import com.dtolabs.rundeck.core.resources.ResourceModelSource
 
+import java.util.function.Consumer
+
 /**
  * Created by greg on 1/15/16.
  */
@@ -39,6 +41,11 @@ class CachedProjectNodes implements IProjectNodes {
      * When the background first load finished, used for the cache delay instead of cacheTime if set
      */
     volatile Date loadedTime
+    /**
+     * Called with the node set of a load after every reload, on the loading thread, whether the reload came from
+     * the cache refresh or from an uncached {@link #getNodeSet()} call. Optional.
+     */
+    Consumer<INodeSet> onLoad
 
     List<ReadableProjectNodes> getResourceModelSources() {
         nodeSupport.resourceModelSources
@@ -48,8 +55,14 @@ class CachedProjectNodes implements IProjectNodes {
         return doCache?nodes:reloadNodeSet()
     }
 
+    /**
+     * Reload the node set and run {@link #onLoad}.
+     */
     INodeSet reloadNodeSet() {
-        nodes = source.getNodes()
-        nodes
+        //keep this load's result in a local: with caching off, overlapping loads share the nodes field
+        INodeSet loaded = source.getNodes()
+        nodes = loaded
+        onLoad?.accept(loaded)
+        loaded
     }
 }
