@@ -520,9 +520,14 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      */
     private void removeGaugesWhenProjectGone(final String project) {
         //runs in afterCommit, after the project row is deleted: a failure here must not surface to the caller
-        //the project lookup runs under the map's bin lock so it is atomic with a registration for the same project.
-        //It runs once per delete.
         try {
+            //refreshProjectNodes also runs on project create, config save and load, where the project exists. Look it up
+            //outside the map's bin lock, so those calls never hold the lock during a DB query.
+            if (!projectNodeSamples.containsKey(project) || projectExists(project)) {
+                return
+            }
+            //the project looks deleted, so this is the delete path. Look up again under the bin lock, so removal is
+            //atomic with a registration for the same project and a project recreated meanwhile keeps its gauges.
             projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
                 if (projectExists(key)) {
                     return sample
