@@ -34,6 +34,7 @@ import org.rundeck.app.web.WebUtilService
 import org.rundeck.core.auth.AuthConstants
 
 import rundeck.AuthToken
+import rundeck.Execution
 import rundeck.User
 import rundeck.controllers.ApiController
 import rundeck.data.util.AuthenticationTokenUtils
@@ -863,6 +864,86 @@ class ApiServiceSpec extends Specification implements ServiceUnitTest<ApiService
         then:
         result == 1
         1 * provider.delete(_)
+    }
+
+    /**
+     * RUN-5294: jobDeleted was added while the current API version was v57 and leaked onto older versions.
+     * A deleted job (jobUuid set, job record gone) must still omit the key below v57.
+     */
+    @Unroll
+    def "execution json includes jobDeleted only from API v57 (version #apiVersion, explicit #passVersion)"() {
+        given:
+        mockDomain(Execution)
+        Execution execution = new Execution(
+                project: 'AProject',
+                user: 'testuser',
+                dateStarted: new Date(),
+                status: 'succeeded',
+                jobUuid: 'deleted-job-uuid'
+        )
+        assert execution.save(flush: true, failOnError: true)
+        List execlist = [[
+                execution: execution,
+                href: 'http://localhost/api/execution/1',
+                permalink: 'http://localhost/project/AProject/execution/show/1',
+                status: 'succeeded',
+                summary: 'echo'
+        ]]
+        Map rendered = [:]
+
+        when:
+        if (passVersion) {
+            service.renderExecutionsJson(execlist, [single: true], rendered, apiVersion)
+        } else {
+            service.renderExecutionsJson(execlist, [single: true], rendered)
+        }
+
+        then:
+        rendered.id == execution.id
+        rendered.containsKey('jobDeleted') == includesJobDeleted
+        !includesJobDeleted || rendered.jobDeleted == true
+
+        where:
+        apiVersion                      | passVersion | includesJobDeleted
+        ApiVersions.V40                 | true        | false
+        ApiVersions.V56                 | true        | false
+        ApiVersions.V57                 | true        | true
+        ApiVersions.API_CURRENT_VERSION | true        | true
+        ApiVersions.API_CURRENT_VERSION | false       | true
+    }
+
+    /**
+     * The API entry point must use the version stored on the request, and keep jobDeleted when the request has none.
+     */
+    @Unroll
+    def "respondExecutionsJson follows the request API version #apiVersion"() {
+        given:
+        HttpServletRequest request = Stub(HttpServletRequest) {
+            getAttribute('api_version') >> apiVersion
+        }
+        HttpServletResponse response = Mock(HttpServletResponse)
+        Integer seenVersion = null
+        service.metaClass.renderSuccessJson = { HttpServletResponse resp, Closure recall ->
+            recall.call()
+        }
+        service.metaClass.renderExecutionsJson = { list, paging, delegate, int version ->
+            seenVersion = version
+        }
+
+        when:
+        service.respondExecutionsJson(request, response, [], [:])
+
+        then:
+        seenVersion == expectedVersion
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(ApiService)
+
+        where:
+        apiVersion      | expectedVersion
+        ApiVersions.V40 | ApiVersions.V40
+        null            | ApiVersions.API_CURRENT_VERSION
+        ApiVersions.V57 | ApiVersions.V57
     }
 
     def "removeAllTokensByUser handles provider error"() {
