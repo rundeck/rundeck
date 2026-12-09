@@ -179,6 +179,33 @@ class ApiServiceSpec extends Specification implements ServiceUnitTest<ApiService
                 type:'directory',
                 href:'http://localhost:8080/api/14/project/test/acl/']
     }
+    def "renderSuccessJsonArray formats Date as the API date format, not a numeric offset"(){
+        given:
+        // 2026-12-09T14:08:08Z
+        Date when = new Date(1796825288000L)
+
+        when:
+        service.renderSuccessJsonArray(response, [[login: 'admin', created: when]])
+
+        then:
+        // The literal Z, not "+0000": groovy.json.JsonBuilder bypasses the Grails Date
+        // marshaller, so the format has to be pinned on the generator. See RUN-4550.
+        response.text == '[{"login":"admin","created":"2026-12-09T14:08:08Z"}]'
+    }
+
+    def "renderSuccessJson formats Date as the API date format, not a numeric offset"(){
+        given:
+        Date when = new Date(1796825288000L)
+
+        when:
+        service.renderSuccessJson(response) {
+            delegate.created(when)
+        }
+
+        then:
+        response.text == '{"created":"2026-12-09T14:08:08Z"}'
+    }
+
     def "xmlRenderDirList"(){
         given:
         def sw = new StringWriter()

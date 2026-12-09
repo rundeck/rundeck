@@ -23,8 +23,10 @@ import com.dtolabs.rundeck.core.authorization.Validation
 import grails.compiler.GrailsCompileStatic
 import grails.converters.JSON
 import grails.gorm.transactions.Transactional
+import com.dtolabs.rundeck.app.api.FormattedDate
 import groovy.json.JsonBuilder
 import groovy.json.JsonDelegate
+import groovy.json.JsonGenerator
 import groovy.transform.CompileStatic
 import groovy.xml.MarkupBuilder
 import org.rundeck.app.authorization.AppAuthContextEvaluator
@@ -425,6 +427,20 @@ class ApiService implements WebUtilService{
         }
     }
     /**
+     * Generator used for every JSON response built here.
+     *
+     * groovy.json.JsonBuilder does not consult the Grails converter configuration, so the Date
+     * marshaller registered by ApiMarshallerRegistrar (added for RUN-4550) does not apply to it.
+     * Without this generator it falls back to Groovy's own JSON_DATE_FORMAT,
+     * "yyyy-MM-dd'T'HH:mm:ssZ", whose unquoted Z renders a numeric offset ("+0000") instead of
+     * the literal "Z" the API has always published.
+     */
+    static final JsonGenerator API_JSON_GENERATOR = new JsonGenerator.Options()
+            .dateFormat(FormattedDate.DEFAULT_DATE_FORMAT, Locale.US)
+            .timezone("GMT")
+            .build()
+
+    /**
      * Render JSON to the response, using a builder with the closure
      * @param response
      * @param recall
@@ -441,7 +457,7 @@ class ApiService implements WebUtilService{
         cloned.resolveStrategy = Closure.DELEGATE_FIRST
         def returnValue = cloned.call()
         def content = jsonDelegate.content ?: returnValue
-        JsonBuilder builder = new JsonBuilder(content)
+        JsonBuilder builder = new JsonBuilder(content, API_JSON_GENERATOR)
         def writer = response.writer
         writer << builder.toString()
         writer.flush()
@@ -460,7 +476,7 @@ class ApiService implements WebUtilService{
     def renderSuccessJsonArray(HttpServletResponse response, List list){
         response.contentType=JSON_CONTENT_TYPE
         response.characterEncoding='UTF-8'
-        JsonBuilder builder = new JsonBuilder()
+        JsonBuilder builder = new JsonBuilder(API_JSON_GENERATOR)
         builder(list)
         def writer = response.writer
         writer << builder.toString()
