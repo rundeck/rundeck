@@ -139,6 +139,11 @@ so suppling the `user` field will have no effect. Also, specifying an `authToken
             return
         }
 
+        // importData and shouldImportToken are set only by WebhookService.importWebhook.
+        // A public save must not be able to turn those flags on and skip token authorization.
+        jsonBody.remove('importData')
+        jsonBody.remove('shouldImportToken')
+
         def msg = webhookService.saveHook(authContext,jsonBody)
         if(msg.err) response.status = 400
 
