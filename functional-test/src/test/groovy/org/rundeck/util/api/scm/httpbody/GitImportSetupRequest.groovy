@@ -71,7 +71,7 @@ class GitImportSetupRequest implements GitSetupRequest<GitImportSetupRequest> {
 
     @Override
     GitImportSetupRequest forProject(String project){
-        this.config.dir = "/home/rundeck/${project}/ScmImport"
+        this.config.dir = "/home/rundeck/projects/${project}/ScmImport"
 
         return this
     }

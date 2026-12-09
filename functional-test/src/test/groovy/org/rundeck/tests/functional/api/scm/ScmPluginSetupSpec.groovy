@@ -8,6 +8,7 @@ import org.rundeck.util.api.responses.common.RundeckResponse
 import org.rundeck.util.api.scm.httpbody.ScmPluginsListResponse
 import org.rundeck.util.api.scm.httpbody.ScmProjectConfigResponse
 import org.rundeck.util.api.scm.httpbody.GitExportSetupRequest
+import org.rundeck.util.api.scm.httpbody.GitImportSetupRequest
 import org.rundeck.util.api.scm.httpbody.SetupIntegrationResponse
 import org.rundeck.util.common.scm.ScmIntegration
 import org.rundeck.util.container.BaseContainer
@@ -65,6 +66,49 @@ class ScmPluginSetupSpec extends ScmBaseContainer {
         response.success
         response.message == "SCM Plugin Setup Complete"
         !response.validationErrors
+    }
+
+    def "should reject git setup outside project directory and preserve previous config for #integration"(){
+        given:
+        String projectName = "${PROJECT_NAME}-${integration.name}-invalid-dir"
+        setupProject(projectName)
+        GitScmApiClient scmClient = new GitScmApiClient(clientProvider).forIntegration(integration).forProject(projectName)
+        def validRequestBody = requestFactory().withRepo(remoteRepo).forProject(projectName)
+        String validDir = validRequestBody.config.dir
+
+        expect:
+        scmClient.callSetupIntegration(validRequestBody).response.success
+
+        when:
+        def requestBody = requestFactory().withRepo(remoteRepo).forProject(projectName)
+        requestBody.config.dir = "/home/rundeck/etc"
+
+        SetupIntegrationResponse response = scmClient.callSetupIntegration(requestBody, 400..400).response
+
+        then:
+        !response.success
+        response.message == "Some input values were not valid."
+        response.validationErrors.dir.contains("Base Directory must be within the Rundeck project directory")
+
+        when:
+        ScmPluginsListResponse scmPlugins = scmClient.callGetPluginsList().response
+
+        then:
+        ScmPluginsListResponse.ScmPlugin gitPlugin = scmPlugins.plugins.find { it.type == scmClient.pluginName }
+        gitPlugin
+        gitPlugin.configured
+        gitPlugin.enabled
+
+        when:
+        ScmProjectConfigResponse configResponse = scmClient.callGetProjectScmConfig().response
+
+        then:
+        configResponse.config.dir == validDir
+
+        where:
+        integration           | requestFactory
+        ScmIntegration.EXPORT | { GitExportSetupRequest.defaultRequest() }
+        ScmIntegration.IMPORT | { GitImportSetupRequest.defaultRequest() }
     }
 
     def "plugin must be present in scm plugins list with enabled false after disabling plugin"(){
