@@ -1195,7 +1195,6 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
         }
     }
 
-    @SuppressWarnings("unchecked")
     /**
      * Builds the {@link #USERINFOCACHE} key from the credentials and every setting that affects the
      * looked-up user and roles, so stacked modules with different settings don't share entries.
@@ -1205,8 +1204,23 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
      * @return md5 digest key
      */
     protected String userInfoCacheKey(String username, String password) {
-        return PasswordCredential.md5Digest(String.join("\u0000",
+        List<String> parts = userInfoCacheKeySettings();
+        parts.add(username + ":" + password);
+        return PasswordCredential.md5Digest(String.join("\u0000", parts));
+    }
+
+    /**
+     * Settings that change the user or roles a login resolves. Subclasses with extra options that
+     * affect the result must add them here.
+     *
+     * @return mutable list of setting values
+     */
+    protected List<String> userInfoCacheKeySettings() {
+        return new ArrayList<>(Arrays.asList(
+                getClass().getName(),
                 String.valueOf(_hostname), String.valueOf(_port), String.valueOf(_providerUrl),
+                String.valueOf(_contextFactory), String.valueOf(_authenticationMethod),
+                String.valueOf(_bindDn), String.valueOf(_bindPassword),
                 String.valueOf(_userBaseDn), String.valueOf(_userObjectClass),
                 String.valueOf(_userRdnAttribute), String.valueOf(_userIdAttribute),
                 String.valueOf(_forceBindingLoginNoAnonymousSearch),
@@ -1215,10 +1229,10 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
                 String.valueOf(_roleMemberAttribute), String.valueOf(_roleUsernameMemberAttribute),
                 String.valueOf(_roleObjectClass), String.valueOf(_rolePrefix),
                 String.valueOf(_nestedGroups), String.valueOf(_allGroups),
-                String.valueOf(_supplementalRoles),
-                username + ":" + password));
+                String.valueOf(_supplementalRoles)));
     }
 
+    @SuppressWarnings("unchecked")
     public void initialize(Subject subject, CallbackHandler callbackHandler, Map<String, ?> sharedState,
                            Map<String, ?> options) {
         super.initialize(subject, callbackHandler, sharedState, options);

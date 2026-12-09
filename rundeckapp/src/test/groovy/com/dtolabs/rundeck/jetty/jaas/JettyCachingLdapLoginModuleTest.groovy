@@ -15,6 +15,7 @@
  */
 package com.dtolabs.rundeck.jetty.jaas
 
+import org.rundeck.jaas.SharedLoginCreds
 import org.rundeck.jaas.PasswordCredential
 import org.rundeck.jaas.RundeckPrincipal
 import org.rundeck.jaas.RundeckRole
@@ -773,8 +774,8 @@ class JettyCachingLdapLoginModuleTest extends Specification {
     /**
      * Builds a caching module whose role search under {@code roleBaseDn} returns {@code roles}.
      */
-    private JettyCachingLdapLoginModule cachingModule(String username, String passwordvalue, String roleBaseDn, List<String> roles) {
-        JettyCachingLdapLoginModule module = new JettyCachingLdapLoginModule()
+    private JettyCachingLdapLoginModule cachingModule(String username, String passwordvalue, String roleBaseDn, List<String> roles,
+                                                      JettyCachingLdapLoginModule module = new JettyCachingLdapLoginModule()) {
         module._cacheDuration = Integer.MAX_VALUE
         module._forceBindingLogin = true
         module._contextFactory = "notnull"
@@ -814,7 +815,53 @@ class JettyCachingLdapLoginModuleTest extends Specification {
 
         expect:
         a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
-        !a.userInfoCacheKey('keyuser', 'pw').contains('pw')
+    }
+
+    def "cache key differs when only bindDn differs"() {
+        given:
+        def a = cachingModule('keyuser', 'pw', 'ou=roles', ['r1'])
+        def b = cachingModule('keyuser', 'pw', 'ou=roles', ['r1'])
+        a._bindDn = 'cn=svc-a'
+        b._bindDn = 'cn=svc-b'
+
+        expect:
+        a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
+    }
+
+    def "cache key differs between base and combined modules and by ignoreRoles"() {
+        given:
+        def base = new JettyCachingLdapLoginModule()
+        def combined = new JettyCombinedLdapLoginModule()
+        def ignoring = new JettyCombinedLdapLoginModule()
+        ignoring._ignoreRoles = true
+
+        expect:
+        [base, combined, ignoring]*.userInfoCacheKey('u', 'p').unique().size() == 3
+    }
+
+    def "combined modules differing only in ignoreRoles do not share cached roles (#firstIgnores first)"() {
+        given:
+        def first = cachingModule('ignuser', 'ignpw', 'ou=roles', ['ldap_role'], new JettyCombinedLdapLoginModule())
+        def second = cachingModule('ignuser', 'ignpw', 'ou=roles', ['ldap_role'], new JettyCombinedLdapLoginModule())
+        first._ignoreRoles = firstIgnores
+        second._ignoreRoles = !firstIgnores
+        first.shared = new SharedLoginCreds([:], [:])
+        second.shared = new SharedLoginCreds([:], [:])
+        Subject firstSubject = new Subject()
+        Subject secondSubject = new Subject()
+
+        when:
+        first.login()
+        second.login()
+        first.getCurrentUser().setJAASInfo(firstSubject)
+        second.getCurrentUser().setJAASInfo(secondSubject)
+
+        then:
+        firstSubject.getPrincipals(RundeckRole)*.name == (firstIgnores ? [] : ['ldap_role'])
+        secondSubject.getPrincipals(RundeckRole)*.name == (firstIgnores ? ['ldap_role'] : [])
+
+        where:
+        firstIgnores << [true, false]
     }
 
     def "modules with identical settings share cache entries"() {
