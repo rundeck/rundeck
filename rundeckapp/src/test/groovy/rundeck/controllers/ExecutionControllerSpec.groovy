@@ -1080,6 +1080,16 @@ class ExecutionControllerSpec extends Specification implements ControllerUnitTes
         response.text == "No output"
     }
 
+    def "apiExecutionAbort rejects GET to prevent cross-site execution control"() {
+        when: "the abort endpoint is called with GET"
+        request.method = 'GET'
+        params.id = '1'
+        controller.apiExecutionAbort()
+
+        then: "the request is rejected as method not allowed"
+        response.status == 405
+    }
+
     private <T extends Annotation> T getControllerMethodAnnotation(String name, Class<T> clazz) {
         artefactInstance.getClass().getDeclaredMethods().find { it.name == name }.getAnnotation(clazz)
     }

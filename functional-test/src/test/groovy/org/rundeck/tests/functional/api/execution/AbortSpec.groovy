@@ -50,4 +50,14 @@ class AbortSpec extends BaseContainer {
         then: "it should be 404"
         result.code() == 404
     }
+
+    def "abort rejects GET to prevent cross-site execution control"() {
+        when: "the abort endpoint is called with GET"
+        def result = getClient().doGetAcceptAll("/execution/999/abort")
+        def body = result.body().string()
+
+        then: "it should be rejected as method not allowed"
+        result.code() == 405
+        !body.contains('"abort"')
+    }
 }
