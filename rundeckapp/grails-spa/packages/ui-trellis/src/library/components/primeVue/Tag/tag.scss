@@ -37,3 +37,24 @@
     line-height: var(--lineHeights-short);
   }
 }
+
+// Dark mode: the filled severity tags keep their saturated fills; only the
+// pastel tag variants (light fill + dark text) need new surfaces.
+*[data-color-theme="dark"] {
+  .p-tag {
+    &.tag-node {
+      background: var(--primary-bg-color);
+      color: var(--font-color);
+    }
+
+    &.tag-workflow {
+      background: var(--orange-900);
+      color: var(--font-color);
+    }
+
+    &.tag-code {
+      background: var(--background-color-lvl3);
+      color: var(--font-color);
+    }
+  }
+}

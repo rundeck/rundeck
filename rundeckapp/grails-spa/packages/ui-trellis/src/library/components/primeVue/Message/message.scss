@@ -81,3 +81,56 @@
     }
   }
 }
+
+// Dark mode: severity fills use dark palette steps (the semantic *-bg-color
+// vars for warn/error stay light in dark, which would wash out the text).
+*[data-color-theme="dark"] {
+  .p-message {
+    color: var(--font-color);
+
+    .p-message-icon,
+    .p-message-close {
+      color: var(--font-color);
+    }
+
+    &.p-message-success {
+      background: var(--success-bg-color);
+      border-color: var(--success-color);
+      color: var(--font-color);
+
+      .p-message-close:focus-visible {
+        box-shadow: 0 0 0 0.2rem var(--success-color);
+      }
+    }
+
+    &.p-message-info {
+      background: var(--info-bg-color);
+      border-color: var(--info-color);
+      color: var(--font-color);
+
+      .p-message-close:focus-visible {
+        box-shadow: 0 0 0 0.2rem var(--info-color);
+      }
+    }
+
+    &.p-message-warn {
+      background: var(--orange-900);
+      border-color: var(--warning-color);
+      color: var(--font-color);
+
+      .p-message-close:focus-visible {
+        box-shadow: 0 0 0 0.2rem var(--warning-color);
+      }
+    }
+
+    &.p-message-error {
+      background: var(--red-900);
+      border-color: var(--danger-color);
+      color: var(--font-color);
+
+      .p-message-close:focus-visible {
+        box-shadow: 0 0 0 0.2rem var(--danger-color);
+      }
+    }
+  }
+}
