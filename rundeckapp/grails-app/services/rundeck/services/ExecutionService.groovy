@@ -4062,6 +4062,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param nodeFilter
      * @param nodeThreadcount
      * @param nodeKeepgoing
+     * @param childProject if non-null, the project the override filter, intersection and authorization use instead of the parent's
      * @return
      */
     StepExecutionContext overrideJobReferenceNodeFilter(
@@ -4073,10 +4074,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             Boolean nodeKeepgoing,
             String nodeRankAttribute,
             Boolean nodeRankOrderAscending,
-            Boolean nodeIntersect
+            Boolean nodeIntersect,
+            String childProject = null
     )
     {
         def builder = ExecutionContextImpl.builder(newContext);
+        def targetProject = childProject ?: newContext.frameworkProject
 
         if (nodeFilter) {
             //set nodeset for the context if doNodedispatch parameter is true
@@ -4100,14 +4103,17 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             def INodeSet trialNodes
             if (nodeIntersect) {
                 // Create intersection of overridden node filter and upstream job nodes
-                trialNodes = com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(nodeselector, origContext.nodes)
+                trialNodes = com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(
+                        nodeselector,
+                        childProject ? newContext.nodes : origContext.nodes
+                )
                 nodeselector = SelectorUtils.nodeList(trialNodes.nodeNames)
             } else {
-                trialNodes = frameworkService.filterNodeSet(nodeselector, newContext.frameworkProject)
+                trialNodes = frameworkService.filterNodeSet(nodeselector, targetProject)
             }
 
             INodeSet nodeSet = rundeckAuthContextProcessor.filterAuthorizedNodes(
-                    newContext.frameworkProject,
+                    targetProject,
                     new HashSet<String>(["read", "run"]),
                     trialNodes,
                     newContext.userAndRolesAuthContext);
@@ -4295,6 +4301,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         )
 
         if (nodeFilter || nodeIntersect) {
+            // frameworkProject is the outermost execution's project; the parent job's project is in the job data context
+            def parentProject = executionContext.dataContext?.job?.project ?: executionContext.frameworkProject
             newContext = overrideJobReferenceNodeFilter(
                     node,
                     executionContext,
@@ -4304,7 +4312,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                     nodeKeepgoing,
                     nodeRankAttribute,
                     nodeRankOrderAscending,
-                    nodeIntersect
+                    nodeIntersect,
+                    useChildNodes && se.project != parentProject ? se.project : null
             )
         }
         if(dovalidate){
@@ -4389,7 +4398,6 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         def project = null
         def failOnDisable = false
         def uuid
-        def childNodes = false
 
         def schedlist
 
@@ -4407,7 +4415,6 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             failOnDisable = jitem.failOnDisable
             uuid = jitem.uuid
             useName = jitem.useName
-            childNodes = jitem.childNodes
         }
 
         ScheduledExecution.withTransaction {

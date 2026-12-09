@@ -1274,6 +1274,146 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         '${nodecontext.nodea@anode} x y' | ['a', 'x', 'y']
     }
 
+    /**
+     * Build a node set from node name to instanceid attribute.
+     */
+    private static NodeSetImpl nodeSetOf(Map<String, String> nameToInstanceId) {
+        def nodeset = new NodeSetImpl()
+        nameToInstanceId.each { name, id ->
+            def n = new NodeEntryImpl(name)
+            n.setAttribute('instanceid', id)
+            nodeset.putNode(n)
+        }
+        nodeset
+    }
+
+    /**
+     * End to end through createJobReferenceContext: with useChildNodes and a referenced job in a different project,
+     * the referenced job's project (not the parent's) is used for node selection and authorization. Without
+     * useChildNodes, or when the referenced job is in the parent's project, behavior is unchanged.
+     */
+    @Unroll
+    def "createJobReferenceContext useChildNodes=#useChild outer=#outerProject jobProject=#jobProject jobFilter=#jobFilter override=#filter uses #project nodes, intersect=#intersect"() {
+        given:
+        def parentNodes = nodeSetOf(['vm-web-01': 'i-0abc', 'vm-web-02': 'i-0def'])
+        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def context = ExecutionContextImpl.builder()
+                                          .frameworkProject(outerProject)
+                                          .framework(Mock(Framework) { getFrameworkNodeName() >> 'rundeck-cluster-node1' }) // getFramework() only exposes a concrete Framework
+                                          .nodes(nodeSetOf(['vm-web-01': 'i-0abc'])) // parent step's current nodes
+                                          .threadCount(1)
+                                          .keepgoing(false)
+                                          .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123', 'project': 'projB']]) // parent job is in projB
+                                          .privateDataContext(['option': [:]])
+                                          .user('aUser')
+                                          .build()
+        ScheduledExecution se = new ScheduledExecution(
+                jobName: 'child',
+                project: jobProject,
+                groupPath: 'some/where',
+                description: 'a job',
+                doNodedispatch: jobFilter != null,
+                filter: jobFilter,
+                workflow: new Workflow(
+                        keepgoing: true,
+                        commands: [new CommandExec([adhocRemoteString: 'test buddy'])]
+                ),
+        )
+        assert se.save()
+
+        def authProjects = []
+        def filterProjects = []
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            _ * filterAuthorizedNodes(_, _, _, _) >> { args ->
+                authProjects << args[0]
+                args[2]
+            }
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            _ * filterNodeSet(_, _) >> { args ->
+                filterProjects << args[1]
+                def projectNodes = args[1] == 'projA' ? childNodes : parentNodes
+                args[0] == null ? projectNodes : com.dtolabs.rundeck.core.common.NodeFilter.filterNodes(args[0], projectNodes)
+            }
+            _ * getProjectGlobals(*_) >> [:]
+            _ * getFrameworkPropertiesMap() >> [:]
+            _ * getProjectProperties(_) >> [:]
+        }
+        service.fileUploadService = Mock(FileUploadService)
+        service.storageService = Mock(StorageService)
+        service.jobStateService = Mock(JobStateService)
+
+        when:
+        def newCtxt = service.createJobReferenceContext(
+                se, null, context, [] as String[], filter, false, null, null, null, null,
+                intersect, false, false, useChild
+        )
+
+        then:
+        newCtxt.nodes.nodeNames == expectNodes as Set
+        authProjects && (authProjects as Set) == (authCalls as Set)
+        filterProjects && (filterProjects as Set) == (filterCalls as Set)
+
+        where:
+        outerProject | useChild | jobProject | filter                | jobFilter            | intersect | project | authCalls          | filterCalls | expectNodes
+        // jobFilter 'instanceid: .*' models a referenced job whose own filter selects every child node, like the manual child job (tags: ssh)
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | 'instanceid: .*'     | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | 'instanceid: .*'     | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        // the referenced job's own filter (i-0abc) bounds the intersection; without intersect the override filter is applied project-wide
+        'projB'      | true     | 'projA'    | 'instanceid: .*'      | 'instanceid: i-0abc' | true      | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        'projB'      | true     | 'projA'    | 'instanceid: .*'      | 'instanceid: i-0abc' | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com', 'web-02.example.com']
+        // referenced job with node dispatch off: its base set is the server node, not the project (production createContext),
+        // so a cross-project intersect matches nothing and fails (manual row 6); without intersect the override filter is project-wide
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | true      | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: i-0abc'  | null                 | false     | 'projA' | ['projA']          | ['projA']   | ['web-01.example.com']
+        // childNodes off: unchanged legacy behavior, parent project and parent nodes
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | null                 | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
+        'projB'      | false    | 'projA'    | 'instanceid: i-0abc'  | null                 | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
+        // referenced job in the parent's project: unchanged legacy behavior even with childNodes on
+        // (intersect stays restricted to the parent step's nodes, not widened to the whole project)
+        'projB'      | true     | 'projB'    | 'instanceid: .*'      | null                 | true      | 'projB' | ['projB']          | ['projB']   | ['vm-web-01']
+        'projB'      | true     | 'projB'    | 'instanceid: .*'      | null                 | false     | 'projB' | ['projB']          | ['projB']   | ['vm-web-01', 'vm-web-02']
+        // cross-project filter matching no child node: empty node set (the dispatch then fails with "No nodes matched")
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | 'instanceid: .*'     | true      | 'projA' | ['projA']          | ['projA']   | []
+        'projB'      | true     | 'projA'    | 'instanceid: nomatch' | 'instanceid: .*'     | false     | 'projA' | ['projA']          | ['projA']   | []
+        // nested chain A -> B -> B: the outermost execution is in projA, but the parent job and the referenced job
+        // are both in projB, so this is a same-project reference and must keep legacy behavior.
+        // (createContext authorizes against the outermost project, so authCalls has both projects;
+        // only the override step filters nodes, against the parent job's project)
+        'projA'      | true     | 'projB'    | 'instanceid: .*'      | null                 | true      | 'projB' | ['projB', 'projA'] | ['projB']   | ['vm-web-01']
+    }
+
+    /**
+     * Without an override filter, nodeIntersect is unchanged even when childProject is set: the referenced job's
+     * node selector is intersected with the parent's nodes by name (never widened to all child nodes), and
+     * authorized against the context project.
+     */
+    def "overrideJobReferenceNodeFilter without a filter ignores childProject, intersects with parent nodes and authorizes against the context project"() {
+        given:
+        def parentCtx = ExecutionContextImpl.builder()
+                                            .frameworkProject('projB')
+                                            .nodes(nodeSetOf(['web-01.example.com': 'i-0abc']))
+                                            .build()
+        def childNodes = nodeSetOf(['web-01.example.com': 'i-0abc', 'web-02.example.com': 'i-0def'])
+        def childCtx = ExecutionContextImpl.builder()
+                                           .frameworkProject('projB')
+                                           .nodes(childNodes)
+                                           .nodeSelector(SelectorUtils.nodeList(childNodes.nodeNames as List))
+                                           .build()
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            1 * filterAuthorizedNodes('projB', _, _, _) >> { args -> args[2] }
+        }
+        service.frameworkService = Mock(FrameworkService)
+
+        when:
+        def newCtxt = service.overrideJobReferenceNodeFilter(
+                null, parentCtx, childCtx, null, null, null, null, null, true, 'projA'
+        )
+
+        then:
+        newCtxt.nodes.nodeNames == ['web-01.example.com'] as Set
+        0 * service.frameworkService._(*_)
+    }
 
     def "Create execution context with global vars"() {
         given:
