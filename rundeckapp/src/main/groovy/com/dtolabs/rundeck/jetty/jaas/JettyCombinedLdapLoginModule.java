@@ -81,7 +81,7 @@ public class JettyCombinedLdapLoginModule extends JettyCachingLdapLoginModule {
     @Override
     protected List<String> userInfoCacheKeySettings() {
         List<String> parts = super.userInfoCacheKeySettings();
-        parts.add(String.valueOf(_ignoreRoles));
+        parts.add(cacheKeyPart(_ignoreRoles));
         return parts;
     }
 

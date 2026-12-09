@@ -1205,7 +1205,8 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
      */
     protected String userInfoCacheKey(String username, String password) {
         List<String> parts = userInfoCacheKeySettings();
-        parts.add(username + ":" + password);
+        parts.add(cacheKeyPart(username));
+        parts.add(cacheKeyPart(password));
         return PasswordCredential.md5Digest(String.join("\u0000", parts));
     }
 
@@ -1217,19 +1218,34 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
      */
     protected List<String> userInfoCacheKeySettings() {
         return new ArrayList<>(Arrays.asList(
-                getClass().getName(),
-                String.valueOf(_hostname), String.valueOf(_port), String.valueOf(_providerUrl),
-                String.valueOf(_contextFactory), String.valueOf(_authenticationMethod),
-                String.valueOf(_bindDn), String.valueOf(_bindPassword),
-                String.valueOf(_userBaseDn), String.valueOf(_userObjectClass),
-                String.valueOf(_userRdnAttribute), String.valueOf(_userIdAttribute),
-                String.valueOf(_forceBindingLoginNoAnonymousSearch),
-                String.valueOf(_forceBindingLoginUseRootContextForRoles),
-                String.valueOf(_roleBaseDn), String.valueOf(_roleNameAttribute),
-                String.valueOf(_roleMemberAttribute), String.valueOf(_roleUsernameMemberAttribute),
-                String.valueOf(_roleObjectClass), String.valueOf(_rolePrefix),
-                String.valueOf(_nestedGroups), String.valueOf(_allGroups),
-                String.valueOf(_supplementalRoles)));
+                cacheKeyPart(getClass().getName()),
+                cacheKeyPart(_hostname), cacheKeyPart(_port), cacheKeyPart(_providerUrl),
+                cacheKeyPart(_contextFactory), cacheKeyPart(_authenticationMethod),
+                cacheKeyPart(_bindDn), cacheKeyPart(_bindPassword),
+                cacheKeyPart(_userBaseDn), cacheKeyPart(_userObjectClass),
+                cacheKeyPart(_userRdnAttribute), cacheKeyPart(_userIdAttribute),
+                cacheKeyPart(_forceBindingLoginNoAnonymousSearch),
+                cacheKeyPart(_forceBindingLoginUseRootContextForRoles),
+                cacheKeyPart(_roleBaseDn), cacheKeyPart(_roleNameAttribute),
+                cacheKeyPart(_roleMemberAttribute), cacheKeyPart(_roleUsernameMemberAttribute),
+                cacheKeyPart(_roleObjectClass), cacheKeyPart(_rolePrefix),
+                cacheKeyPart(_nestedGroups), cacheKeyPart(_allGroups),
+                cacheKeyPart(_supplementalRoles)));
+    }
+
+    /**
+     * Encodes one cache key value so that null and every string, including "null" or values
+     * containing the separator, map to distinct parts.
+     *
+     * @param value setting value, may be null
+     * @return "-" for null, otherwise the value's length, ':' and the value
+     */
+    protected static String cacheKeyPart(Object value) {
+        if (value == null) {
+            return "-";
+        }
+        String text = String.valueOf(value);
+        return text.length() + ":" + text;
     }
 
     @SuppressWarnings("unchecked")

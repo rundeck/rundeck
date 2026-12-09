@@ -817,6 +817,25 @@ class JettyCachingLdapLoginModuleTest extends Specification {
         a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
     }
 
+    def "cache key distinguishes an unset rolePrefix from the literal prefix null"() {
+        given:
+        def unset = new JettyCachingLdapLoginModule()
+        def literal = new JettyCachingLdapLoginModule()
+        unset._rolePrefix = null
+        literal._rolePrefix = 'null'
+
+        expect:
+        unset.userInfoCacheKey('u', 'p') != literal.userInfoCacheKey('u', 'p')
+    }
+
+    def "cache key distinguishes credentials that join to the same string"() {
+        given:
+        def module = new JettyCachingLdapLoginModule()
+
+        expect:
+        module.userInfoCacheKey('a:b', 'c') != module.userInfoCacheKey('a', 'b:c')
+    }
+
     def "cache key differs when only bindDn differs"() {
         given:
         def a = cachingModule('keyuser', 'pw', 'ou=roles', ['r1'])
