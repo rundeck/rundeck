@@ -561,6 +561,7 @@ class ExecutionController2Spec extends Specification implements ControllerUnitTe
 
         setupGetResource(execs[2])
         when:
+        request.method = 'POST'
         controller.apiExecutionAbort()
 
         then:
@@ -600,6 +601,7 @@ class ExecutionController2Spec extends Specification implements ControllerUnitTe
         session.subject = new Subject()
         setupGetResource(execs[2])
         when:
+        request.method = 'POST'
         controller.apiExecutionAbort()
 
         then:
@@ -640,6 +642,7 @@ class ExecutionController2Spec extends Specification implements ControllerUnitTe
             }
         }
         when:
+        request.method = 'POST'
         controller.apiExecutionAbort()
 
         then:
@@ -689,6 +692,7 @@ class ExecutionController2Spec extends Specification implements ControllerUnitTe
             }
         }
         when:
+        request.method = 'POST'
         controller.apiExecutionAbort()
 
         then:
