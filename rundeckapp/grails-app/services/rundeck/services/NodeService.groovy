@@ -523,12 +523,14 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         //runs in afterCommit, after the project row is deleted: a failure here must not surface to the caller
         try {
             //refreshProjectNodes also runs on project create, config save and load, where the project exists. Look it up
-            //outside the map's bin lock, so those calls never hold the lock during a DB query.
-            if (!projectNodeSamples.containsKey(project) || projectExists(project)) {
+            //outside the map's bin lock, so those calls never hold the lock during a DB query. Do not skip this on an
+            //untracked project: a first registration may be in progress and not published yet.
+            if (projectExists(project)) {
                 return
             }
-            //the project looks deleted, so this is the delete path. Look up again under the bin lock, so removal is
-            //atomic with a registration for the same project and a project recreated meanwhile keeps its gauges.
+            //the project looks deleted, so this is the delete path. computeIfPresent waits for a registration in
+            //progress for this key, then looks up again under the bin lock, so removal is atomic with that registration
+            //and a project recreated meanwhile keeps its gauges.
             projectNodeSamples.computeIfPresent(project) { String key, ProjectNodeValues sample ->
                 if (projectExists(key)) {
                     return sample

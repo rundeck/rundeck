@@ -215,6 +215,39 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         registry.find(NodeService.PROJECT_NODES_GAUGE).tag('project', 'p1').gauge() != null
     }
 
+    def "cleanup after a delete also removes gauges from a first registration that is still in progress"() {
+        given: "a registration that read the project as existing but has not published its gauges yet"
+        def registry = metricsOn()
+        def inLookup = new java.util.concurrent.CountDownLatch(1)
+        def deleteSeen = new java.util.concurrent.CountDownLatch(1)
+        //not a Spock mock: a mock serializes calls, so the blocked lookup would also block the cleanup thread
+        def projects = [existsFrameworkProject: { String name ->
+            if (Thread.currentThread().name == 'registering') {
+                inLookup.countDown()
+                deleteSeen.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return true
+            }
+            deleteSeen.countDown()
+            false
+        }] as ProjectManager
+        service.frameworkService = Stub(FrameworkService) {
+            getRundeckFramework() >> Stub(Framework) { getFrameworkProjectMgr() >> projects }
+        }
+        def registering = Thread.start('registering') { service.recordProjectNodeCount('p1', new NodeSetImpl()) }
+        assert inLookup.await(5, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the delete commits and its cleanup runs while the registration is in progress"
+        service.refreshProjectNodes('p1')
+        registering.join(10000)
+
+        then:
+        registry.getMeters().isEmpty()
+
+        cleanup:
+        deleteSeen?.countDown()
+        registering?.join(10000)
+    }
+
     def "refreshProjectNodes does not throw when the project lookup fails"() {
         given:
         def fail = false
