@@ -661,11 +661,13 @@ class ApiService implements WebUtilService{
         }
     }
     /**
-     * Render execution document for api response
+     * Render execution document for api response.
+     * Fields added after a version, including {@code jobDeleted} (v57), follow the requested API version.
      */
     public def respondExecutionsJson(HttpServletRequest request,HttpServletResponse response,execlist,paging=[:]) {
+        int apiVersion = getRequestApiVersion(request) ?: ApiVersions.API_CURRENT_VERSION
         renderSuccessJson(response){
-            renderExecutionsJson(execlist, paging, delegate)
+            renderExecutionsJson(execlist, paging, delegate, apiVersion)
         }
     }
     /**
@@ -759,10 +761,14 @@ class ApiService implements WebUtilService{
         }
     }
     /**
-     * Render execution list json given a List of executions, and a builder delegate
+     * Render execution list json given a List of executions, and a builder delegate.
+     * {@code jobDeleted} is included from API v57. Earlier versions keep the payload from before that field existed.
      * @param execlist list of Maps containing [execution:Execution, href: URL to execution, status: rendered status text, summary: rendered summary text]
+     * @param paging paging attributes
+     * @param delegate JSON builder delegate
+     * @param apiVersion requested API version. Callers without a versioned request use the current version, which includes jobDeleted
      */
-    public def renderExecutionsJson(execlist, paging = [:], delegate){
+    public def renderExecutionsJson(execlist, paging = [:], delegate, int apiVersion = ApiVersions.API_CURRENT_VERSION){
         def execAttrs = [count: execlist.size()]
         boolean isSingle=paging.single && execlist.size()==1
         if (paging) {
@@ -834,7 +840,9 @@ class ApiService implements WebUtilService{
                 if(e.note){
                     execMap.note=e.note
                 }
-                execMap.jobDeleted = e.isJobDeleted()
+                if(apiVersion >= ApiVersions.V57){
+                    execMap.jobDeleted = e.isJobDeleted()
+                }
                 execMap
             }
 
