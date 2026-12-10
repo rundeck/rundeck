@@ -45,6 +45,8 @@ import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.execution.workflow.SequentialWorkflowStrategy
 import com.dtolabs.rundeck.core.execution.workflow.WorkflowExecutionItem
 import com.dtolabs.rundeck.core.http.ApacheHttpClient
+import com.dtolabs.rundeck.core.http.RemoteUrlGuard
+import org.rundeck.app.data.options.RemoteUrlPolicy
 import com.dtolabs.rundeck.core.jobs.JobLifecycleComponentException
 import com.dtolabs.rundeck.core.plugins.DescribedPlugin
 import com.dtolabs.rundeck.core.plugins.ValidatedPlugin
@@ -2977,10 +2979,17 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
     @CompileStatic
     public boolean validateDefinitionOptions(ScheduledExecution scheduledExecution, Map params) {
         boolean failed = false
+        RemoteUrlGuard remoteUrlGuard = null
 
         scheduledExecution.options?.each { Option origopt ->
             EditOptsController._validateOption(origopt, userDataProvider, scheduledExecution, origopt.getConfigRemoteUrl(), null, scheduledExecution.scheduled)
             fileUploadService.validateFileOptConfig(origopt, origopt.errors)
+            if (origopt.realValuesUrl) {
+                if (remoteUrlGuard == null) {
+                    remoteUrlGuard = RemoteUrlPolicy.fromConfiguration(configurationService).guard
+                }
+                rejectBlockedValuesUrlHost(origopt, remoteUrlGuard)
+            }
 
             cleanSecureOptionFromDefaultValue(origopt)
 
@@ -2999,6 +3008,70 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
             }
         }
         return failed
+    }
+
+    /**
+     * Rejects the option's remote values URL when its literal host is blocked by the remote URL policy,
+     * for example {@code localhost} or a loopback, link-local or private IP literal. No DNS resolution
+     * happens here; host resolution is enforced again when the URL is fetched.
+     * <p>
+     * This save-time check is best effort only. When a {@code ${}} placeholder appears in the user info
+     * or inside the host (for example {@code http://127.0.0.1${option.x}}, {@code http://${u}@127.0.0.1/}
+     * or {@code http://localhost:${p}@example.com/}) the host is not fully known and the check is skipped.
+     * A placeholder that only appears in the port (for example {@code http://localhost:${p}/x}) does not
+     * change the host, so the literal host is still checked. The fetch-time guard is the enforcing control.
+     *
+     * @param option the option to check
+     * @param guard decides which literal hosts are blocked
+     */
+    @CompileStatic
+    private void rejectBlockedValuesUrlHost(Option option, RemoteUrlGuard guard) {
+        String host = literalValuesUrlHost(option.realValuesUrl)
+        if (host && guard.isLiteralHostBlocked(host)) {
+            option.errors.rejectValue(
+                    option.valuesUrl ? 'valuesUrl' : 'valuesUrlLong',
+                    'option.valuesUrl.hostNotAllowed.message',
+                    'The host of this URL is not allowed by the server configuration'
+            )
+        }
+    }
+
+    /**
+     * Extracts the host of an http(s) values URL when it is completely known. The authority is the text
+     * between the scheme and the first {@code /}, {@code ?} or {@code #}. When a {@code ${}} reference
+     * occurs in the user info, or before the host is complete, the real host cannot be known, for
+     * example {@code http://localhost:${globals.password}@example.com/x}, so null is returned and the
+     * save-time check is skipped. A reference only in the port, or after the authority (path, query,
+     * fragment), does not change the host. Best effort: the fetch-time guard is the enforcing control.
+     *
+     * @param url the configured values URL
+     * @return the literal host, or null for other schemes, malformed URLs or hosts built from references
+     */
+    @CompileStatic
+    private static String literalValuesUrlHost(String url) {
+        String lower = url.toLowerCase()
+        if (!(lower.startsWith('http://') || lower.startsWith('https://'))) {
+            return null
+        }
+        String marker = '\u0000'
+        String rest = url.substring(url.indexOf('://') + 3)
+                         .replaceAll('\\$\\{[^}]*\\}', marker)
+                         .replace('${', marker)
+        int end = rest.findIndexOf { it in ['/', '?', '#'] }
+        String authority = end >= 0 ? rest.substring(0, end) : rest
+        if (authority.contains(marker) && authority.contains('@')) {
+            return null
+        }
+        String hostPort = authority.substring(authority.lastIndexOf('@') + 1)
+        String host
+        if (hostPort.startsWith('[')) {
+            int close = hostPort.indexOf(']')
+            host = close < 0 ? null : hostPort.substring(0, close + 1)
+        } else {
+            int colon = hostPort.indexOf(':')
+            host = colon >= 0 ? hostPort.substring(0, colon) : hostPort
+        }
+        return host != null && host.contains(marker) ? null : host
     }
 
     /**
@@ -4499,6 +4572,7 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
             }
         }
 
+        RemoteUrlPolicy remoteUrlPolicy = RemoteUrlPolicy.fromConfiguration(configurationService)
         int count = retryCount
 
         //cycle to retry if getRemoteJSON dont get the remote values
@@ -4512,7 +4586,7 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
                 def projectConfig = framework.frameworkProjectMgr.loadProjectConfig(scheduledExecution.project)
                 boolean disableRemoteOptionJsonCheck = projectConfig.hasProperty(REMOTE_OPTION_DISABLE_JSON_CHECK)
 
-                remoteResult = ScheduledExecutionController.getRemoteJSON({ -> new ApacheHttpClient() }, srcUrl, configRemoteUrl, timeout, contimeout, retryCount, disableRemoteOptionJsonCheck)
+                remoteResult = ScheduledExecutionController.getRemoteJSON({ -> new ApacheHttpClient() }, srcUrl, configRemoteUrl, timeout, contimeout, retryCount, disableRemoteOptionJsonCheck, remoteUrlPolicy)
                 result = remoteResult.json
                 if (remoteResult.stats) {
                     remoteStats.putAll(remoteResult.stats)

@@ -22,4 +22,23 @@ class FeatureFlagConfigurableSpec extends Specification {
             !block.restart
             block.category == 'SCM'
     }
+
+    def "remote option url policy settings are registered"() {
+        when:
+            def props = new FeatureFlagConfigurable().systemConfigProps
+            def prop = props.find { it.key == key }
+
+        then:
+            prop != null
+            prop.datatype == datatype
+            prop.defaultValue == defaultValue
+            !prop.restart
+
+        where:
+            key                                                    | datatype  | defaultValue
+            'rundeck.jobs.options.remoteUrl.blockInternalAddresses' | 'Boolean' | 'true'
+            'rundeck.jobs.options.remoteUrl.allowedHosts'           | 'String'  | ''
+            'rundeck.jobs.options.remoteUrl.fileBaseDir'            | 'String'  | ''
+            'rundeck.jobs.options.remoteUrl.maxResponseBytes'       | 'Integer' | '10485760'
+    }
 }

@@ -38,6 +38,7 @@ import org.grails.web.json.JSONObject
 import org.grails.spring.beans.factory.InstanceFactoryBean
 import org.quartz.SchedulerException
 import org.rundeck.app.authorization.AppAuthContextProcessor
+import org.rundeck.app.data.options.RemoteUrlPolicy
 import org.rundeck.app.components.RundeckJobDefinitionManager
 import org.rundeck.app.components.jobs.ImportedJob
 import org.rundeck.app.components.jobs.JobQuery
@@ -5936,6 +5937,84 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
     }
 
     @Unroll
+    def "validate definition options remote values url #url blockInternal=#block allowed=#allowed is rejected: #rejected"() {
+        given:
+            def job = new ScheduledExecution()
+            def opt = new Option(name: 'opt1', optionType: 'text', enforced: false, required: false, valuesUrl: url)
+            job.addToOptions(opt)
+            service.fileUploadService = Mock(FileUploadService)
+            service.configurationService = Mock(ConfigurationService) {
+                getBoolean(RemoteUrlPolicy.PROP_BLOCK_INTERNAL, true) >> block
+                getString(RemoteUrlPolicy.PROP_ALLOWED_HOSTS, null) >> allowed
+            }
+        when:
+            def failed = service.validateDefinitionOptions(job, [:])
+        then:
+            failed == rejected
+            opt.errors.hasFieldErrors('valuesUrl') == rejected
+            job.errors.hasFieldErrors('options') == rejected
+        where:
+            url                                  | block | allowed        | rejected
+            'http://127.0.0.1/opts.json'         | true  | null           | true
+            'http://169.254.1.1/x'                | true  | null           | true
+            'http://[::1]:4440/opts.json'        | true  | null           | true
+            'http://127.0.0.1/${option.path}'    | true  | null           | true
+            'http://localhost/x?a=${option.q}'   | true  | null           | true
+            'http://localhost:${option.port}/x'  | true  | null           | true
+            'http://127.0.0.1:${option.port}/x'  | true  | null           | true
+            'http://[::1]:${option.port}/x'      | true  | null           | true
+            'http://localhost:${option.port}/x'  | true  | 'localhost'    | false
+            'http://example.com/opts.json'       | true  | null           | false
+            'http://${option.host}/opts.json'    | true  | null           | false
+            'http://127.0.0.1/opts.json'         | true  | '127.0.0.0/8'  | false
+            'http://localhost/opts.json'         | true  | 'localhost'    | false
+            'http://127.0.0.1/opts.json'         | false | null           | false
+    }
+
+    @Unroll
+    def "validate definition options remote values url #url with unknown host is not rejected at save time"() {
+        given:
+            def job = new ScheduledExecution()
+            def opt = new Option(name: 'opt1', optionType: 'text', enforced: false, required: false, valuesUrl: url)
+            job.addToOptions(opt)
+            service.fileUploadService = Mock(FileUploadService)
+            service.configurationService = Mock(ConfigurationService) {
+                getBoolean(RemoteUrlPolicy.PROP_BLOCK_INTERNAL, true) >> true
+                getString(RemoteUrlPolicy.PROP_ALLOWED_HOSTS, null) >> null
+            }
+        when:
+            def failed = service.validateDefinitionOptions(job, [:])
+        then:
+            "save-time check is best effort; the fetch-time guard enforces"
+            !failed
+            !opt.errors.hasFieldErrors('valuesUrl')
+        where:
+            url << ['http://127.0.0.1${option.x}', 'http://${option.u}@127.0.0.1/',
+                    'http://localhost:${globals.password}@example.com/x',
+                    'http://127.0.0.1:${option.port}@example.com/x',
+                    'http://user:${globals.password}@127.0.0.1/x',
+                    'http://127.0.0.${option.last}/x',
+                    'http://127.0.0.1$' + '{unterminated/x']
+    }
+
+    def "validate definition options remote values url in valuesUrlLong is rejected for blocked host"() {
+        given:
+            def job = new ScheduledExecution()
+            def opt = new Option(name: 'opt1', optionType: 'text', enforced: false, required: false)
+            opt.realValuesUrl = 'http://127.0.0.1/' + ('a' * 600)
+            job.addToOptions(opt)
+            service.fileUploadService = Mock(FileUploadService)
+            service.configurationService = Mock(ConfigurationService) {
+                getBoolean(RemoteUrlPolicy.PROP_BLOCK_INTERNAL, true) >> true
+            }
+        when:
+            def failed = service.validateDefinitionOptions(job, [:])
+        then:
+            failed
+            opt.errors.hasFieldErrors('valuesUrlLong')
+    }
+
+    @Unroll
     def "job definition option should remove options when updating"() {
 
         given: "a job with options"
@@ -6632,7 +6711,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
             }
 
             def input=[:]
-            ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck->
+            ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
                 input.url=url
                 input.timeout=vtimeout
                 input.contimeout=vcontimeout
@@ -6678,7 +6757,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
         ))
         se.save()
         def input=[:]
-        ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url,JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck->
+        ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url,JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
             input.url=url
             input.timeout=vtimeout
             input.contimeout=vcontimeout
@@ -6744,7 +6823,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
 
         when:"getRemoteJSON trow an exception"
         Exception e = new Exception("some exception")
-        ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck->
+        ScheduledExecutionController.metaClass.static.getRemoteJSON={ HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
             throw new Exception(e)
         }
         def result = service.loadOptionsRemoteValues(se,[option:'test'],'auser', null)
@@ -6780,7 +6859,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
         }
 
         when: "the remote values are not all strings or JSONObjects"
-        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck ->
+        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
             [json: json]
         }
         def result = service.loadOptionsRemoteValues(se, [option: 'test'], 'auser', null)
@@ -6829,7 +6908,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
         when: "the remote payload is filtered with a JSON path selecting integer ids"
         def payload = '{"results":[{"id":1,"label":"one"},{"id":2,"label":"two"}]}'
         def filter = new JobOptionConfigRemoteUrl(jsonFilter: '$.results.*.id')
-        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck ->
+        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
             [json: ScheduledExecutionController.remoteUrlParse(payload, filter).jsonElement]
         }
         def result = service.loadOptionsRemoteValues(se, [option: 'test'], 'auser', null)
@@ -6863,7 +6942,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
         }
 
         when: "the remote values contain an invalid entry"
-        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck ->
+        ScheduledExecutionController.metaClass.static.getRemoteJSON = { HttpClientCreator httpClientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int vtimeout, int vcontimeout, int vretry, boolean disableRemoteJsonCheck, RemoteUrlPolicy policy ->
             [json: json]
         }
         def result = service.loadOptionsRemoteValues(se, [option: 'test'], 'auser', null)

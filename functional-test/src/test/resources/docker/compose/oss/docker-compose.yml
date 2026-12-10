@@ -32,6 +32,8 @@ services:
       # that happens), and this property isn't part of that curated template.
       RUNDECK_ENVARS_UNSETALL: "false"
       RUNDECK_RESOURCEMODELSOURCE_FILE_ALLOWEDBASEPATHS: "/home/rundeck,/home/resource-model"
+      # Base directory for file: remote option URLs used by the JSON option fixtures under /home
+      RUNDECK_JOBS_OPTIONS_REMOTEURL_FILEBASEDIR: "/home"
       # Grails 7: Increase Hikari connection pool for Selenium tests
       SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "20"
       SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "5"

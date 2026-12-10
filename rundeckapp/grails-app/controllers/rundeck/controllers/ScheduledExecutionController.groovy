@@ -90,6 +90,8 @@ import org.rundeck.core.auth.access.NotFound
 import org.rundeck.core.auth.app.RundeckAccess
 import org.rundeck.core.auth.web.RdAuthorizeJob
 import org.rundeck.util.HttpClientCreator
+import org.rundeck.app.data.options.RemoteUrlFetcher
+import org.rundeck.app.data.options.RemoteUrlPolicy
 import org.rundeck.util.Toposort
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -1011,178 +1013,22 @@ if the step is a node step. Implicitly `"true"` if not present and not a job ste
      * lastModifiedDate: Last-Modified header (Date)
      * contentSHA1: SHA1 hash of the content
      *
+     * Delegates to {@link RemoteUrlFetcher}, which enforces the {@link RemoteUrlPolicy}
+     * (internal address blocking, redirect validation, response size cap, file: URL restriction).
+     *
      * @param url URL to request
      * @param timeout request timeout in seconds
+     * @param policy remote URL security policy, secure defaults when null
      * @return Map of data, [json: parsed json or null, stats: stats data, error: error message]
      *
      */
-    static Object getRemoteJSON(HttpClientCreator clientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int timeout, int contimeout, int retry=5,boolean disableRemoteOptionJsonCheck=false){
-        logger.debug("getRemoteJSON: "+url+", timeout: "+timeout+", retry: "+retry)
-
-        //attempt to get the URL JSON data
-        def stats=[:]
-        if(url.startsWith("http:") || url.startsWith("https:")){
-            HttpClient<HttpResponse> client = clientCreator.createClient()
-            client.setFollowRedirects(true)
-            client.setTimeout(timeout*1000)
-
-
-            URL urlo
-            String cleanUrl = url.replaceAll("^(https?://)([^:@/]+):[^@/]*@", '$1$2:****@');
-            try{
-                urlo = new URL(url)
-                if(urlo.userInfo){
-                    client.setUri(new URL(cleanUrl).toURI())
-                    UsernamePasswordCredentials cred = new UsernamePasswordCredentials(urlo.userInfo)
-                    client.setBasicAuthCredentials(cred.userName, cred.password)
-                } else if (configRemoteUrl && configRemoteUrl.authenticationType) {
-                    logger.debug("getRemoteJSON using authentication")
-                    URIBuilder uriBuilder = new URIBuilder(cleanUrl)
-
-                    if(configRemoteUrl.getAuthenticationType()==RemoteUrlAuthenticationType.BASIC){
-                        client.setUri(uriBuilder.build())
-                        logger.debug("Basic authentication with user ${configRemoteUrl.getUsername()}")
-                        client.setBasicAuthCredentials(configRemoteUrl.getUsername(), configRemoteUrl.getPassword())
-                    }
-                    if(configRemoteUrl.getAuthenticationType()==RemoteUrlAuthenticationType.API_KEY){
-                        if(configRemoteUrl.getApiTokenReporter()== ApiTokenReporter.HEADER){
-                            logger.debug("API key authentication with Header ${configRemoteUrl.getKeyName()}" )
-                            client.addHeader(configRemoteUrl.getKeyName(), configRemoteUrl.getToken())
-                        }else{
-                            logger.debug("API key authentication with query parameter ${configRemoteUrl.getKeyName()}" )
-                            //add as a query Param
-                            uriBuilder.addParameter(configRemoteUrl.getKeyName(), configRemoteUrl.getToken())
-                        }
-                        client.setUri(uriBuilder.build())
-                    }
-                    if(configRemoteUrl.getAuthenticationType()==RemoteUrlAuthenticationType.BEARER_TOKEN){
-                        logger.debug("Bearer Token Authentication" )
-                        client.addHeader("Authorization", "Bearer ${configRemoteUrl.getToken()}")
-                        client.setUri(uriBuilder.build())
-                    }
-                } else{
-                    client.setUri(urlo.toURI())
-                }
-            }catch(MalformedURLException e){
-                throw new Exception("Failed to configure base URL for authentication: "+e.getMessage(),e)
-            }
-            client.addHeader("Accept","application/json")
-            stats.url = cleanUrl;
-            stats.startTime = System.currentTimeMillis();
-            def results = [:]
-            client.execute { response ->
-                int resultCode = response.statusLine.statusCode
-                stats.httpStatusCode = response.statusLine.statusCode
-                stats.httpStatusText = response.statusLine.reasonPhrase
-                stats.finishTime = System.currentTimeMillis()
-                stats.durationTime=stats.finishTime-stats.startTime
-                stats.contentLength = response.getEntity().contentLength
-                final header = response.getFirstHeader("Last-Modified")
-                if(null!=header){
-                    stats.lastModifiedDate= DateUtils.parseDate(header.getValue())
-                }else{
-                    stats.lastModifiedDate=""
-                    stats.lastModifiedDateTime=""
-                }
-
-                def reasonCode = response.statusLine.reasonPhrase
-                if(resultCode>=200 && resultCode<=300){
-                    def expectedContentType="application/json"
-                    def resultType=''
-                    if (null != response.getFirstHeader("Content-Type")) {
-                        resultType = response.getFirstHeader("Content-Type").getValue();
-                    }
-                    String type = resultType;
-                    if (type.indexOf(";") > 0) {
-                        type = type.substring(0, type.indexOf(";")).trim();
-                    }
-
-                    boolean continueRendering=true
-
-                    if(!disableRemoteOptionJsonCheck &&
-                       !expectedContentType.equals(type)){
-                        continueRendering=false
-                    }
-
-                    if (continueRendering) {
-                        final stream = response.getEntity().content
-                        final writer = new StringWriter()
-                        int len=copyToWriter(new BufferedReader(new InputStreamReader(stream)),writer)
-                        stream.close()
-                        writer.flush()
-                        final string = writer.toString()
-                        def parseResult=remoteUrlParse(string, configRemoteUrl)
-
-                        if(parseResult.error){
-                            results = [error:parseResult.error]
-                        }else{
-                            if(parseResult.string){
-                                stats.contentSHA1=parseResult.string.encodeAsSHA1()
-                                if(stats.contentLength<0){
-                                    stats.contentLength= len
-                                }
-                            }else{
-                                stats.contentSHA1=""
-                            }
-                            results = [json:parseResult.jsonElement,stats:stats]
-                        }
-                    }else{
-                        results = [error:"Unexpected content type received: "+resultType,stats:stats]
-                    }
-                }else{
-                    stats.contentSHA1 = ""
-                    results = [error:"Server returned an error response: ${resultCode} ${reasonCode}",stats:stats]
-                }
-            }
-            return results
-        }else if (url.startsWith("file:")) {
-            stats.url=url
-            def File srfile = new File(new URI(url))
-            final writer = new StringWriter()
-            final stream= new FileInputStream(srfile)
-
-            stats.startTime = System.currentTimeMillis();
-            int len = copyToWriter(new BufferedReader(new InputStreamReader(stream)), writer)
-            stats.finishTime = System.currentTimeMillis()
-            stats.durationTime = stats.finishTime - stats.startTime
-            stream.close()
-            writer.flush()
-            final string = writer.toString()
-            def parseResult = remoteUrlParse(string, configRemoteUrl)
-            if (parseResult.error) {
-                return [error: parseResult.error, stats: stats]
-            }
-            if (parseResult.string) {
-                stats.contentSHA1 = parseResult.string.encodeAsSHA1()
-            }else{
-                stats.contentSHA1 = ""
-            }
-            stats.contentLength=srfile.length()
-            stats.lastModifiedDate=new Date(srfile.lastModified())
-            stats.lastModifiedDateTime=srfile.lastModified()
-            return [json:parseResult.jsonElement,stats:stats]
-        } else {
-            throw new Exception("Unsupported protocol: " + url)
-        }
+    static Object getRemoteJSON(HttpClientCreator clientCreator, String url, JobOptionConfigRemoteUrl configRemoteUrl, int timeout, int contimeout, int retry=5,boolean disableRemoteOptionJsonCheck=false, RemoteUrlPolicy policy=null){
+        return RemoteUrlFetcher.fetch(clientCreator, url, configRemoteUrl, timeout, retry, disableRemoteOptionJsonCheck, policy)
     }
 
 
     static Map<String, Object> remoteUrlParse(String payload, JobOptionConfigRemoteUrl jobOptionConfigRemoteUrl){
-
-        String jsonFilter = jobOptionConfigRemoteUrl?.getJsonFilter()
-        if(!jsonFilter){
-            return [jsonElement: grails.converters.JSON.parse(payload), string: payload]
-        }
-
-        def jpath = JsonPath.using(Configuration.defaultConfiguration())
-        try {
-            def jsonFilterResult = jpath.parse(payload).read(jobOptionConfigRemoteUrl.getJsonFilter())
-            return [jsonElement: jsonFilterResult, string: jsonFilterResult.toString()]
-
-        }catch (Exception e){
-            return [error: e.getMessage()]
-        }
-
+        return RemoteUrlFetcher.remoteUrlParse(payload, jobOptionConfigRemoteUrl)
     }
 
     static int copyToWriter(Reader read, Writer writer){

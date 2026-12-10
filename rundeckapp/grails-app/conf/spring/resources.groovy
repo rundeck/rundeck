@@ -971,7 +971,9 @@ beans={
         frameworkService = ref("frameworkService")
         userService = ref("userService")
     }
-    remoteJsonOptionRetriever(DefaultRemoteJsonOptionRetriever)
+    remoteJsonOptionRetriever(DefaultRemoteJsonOptionRetriever) {
+        configurationService = ref('configurationService')
+    }
     workflowExecutionItemFactory(WorkflowDataWorkflowExecutionItemFactory){
         featureService = ref('featureService')
     }
