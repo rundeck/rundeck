@@ -65,6 +65,7 @@ import org.rundeck.core.auth.access.NotFound
 import org.rundeck.core.auth.app.RundeckAccess
 import org.rundeck.core.auth.web.RdAuthorizeJob
 import org.rundeck.core.auth.web.WebDefaultParameterNamesMapper
+import org.rundeck.app.data.options.RemoteUrlPolicy
 import org.rundeck.util.HttpClientCreator
 import org.slf4j.Logger
 import org.springframework.web.multipart.MultipartFile
@@ -4510,6 +4511,52 @@ class ScheduledExecutionControllerSpec extends Specification implements Controll
         'http://web.server/geto'                                    |_
     }
 
+    def "getRemoteJSON rejects loopback and link-local destinations by default"() {
+        given:
+        def client = Mock(HttpClient)
+        def httpClientCreator = Mock(HttpClientCreator) {
+            createClient() >> client
+        }
+
+        when:
+        def result = ScheduledExecutionController.getRemoteJSON(httpClientCreator, url, null, 10, 0, 1, false)
+
+        then:
+        0 * client.execute(_)
+        result.error
+        !result.json
+
+        where:
+        url << ['http://127.0.0.1:4440/api/1/system/info', 'http://localhost/x', 'http://169.254.1.1/x/',
+                'http://10.1.2.3/x']
+    }
+
+    def "getRemoteJSON does not read file urls unless a base dir is configured"() {
+        given:
+        def tmp = File.createTempFile('remote-opts', '.json')
+        tmp.text = '[{"name":"a","value":"1"}]'
+        tmp.deleteOnExit()
+        def httpClientCreator = Mock(HttpClientCreator)
+
+        when:
+        def disabled = ScheduledExecutionController.getRemoteJSON(httpClientCreator, tmp.toURI().toString(), null, 10, 0, 1, false)
+        def enabled = ScheduledExecutionController.getRemoteJSON(
+                httpClientCreator, tmp.toURI().toString(), null, 10, 0, 1, false,
+                new RemoteUrlPolicy(fileBaseDir: tmp.parentFile.canonicalPath)
+        )
+        def outside = ScheduledExecutionController.getRemoteJSON(
+                httpClientCreator, tmp.toURI().toString(), null, 10, 0, 1, false,
+                new RemoteUrlPolicy(fileBaseDir: new File(tmp.parentFile, 'sub-' + System.nanoTime()).path)
+        )
+
+        then:
+        disabled.error
+        !disabled.json
+        enabled.json.size() == 1
+        outside.error
+        !outside.json
+    }
+
     def "test remote url basic auth"() {
         given:
         controller.apiService = Mock(ApiService)
@@ -4899,7 +4946,8 @@ class ScheduledExecutionControllerSpec extends Specification implements Controll
                 100,
                 100,
                 5,
-                false
+                false,
+                new RemoteUrlPolicy(fileBaseDir: optionFile.parentFile.canonicalPath)
         )
 
         then:
@@ -4938,7 +4986,8 @@ class ScheduledExecutionControllerSpec extends Specification implements Controll
                 100,
                 100,
                 5,
-                false
+                false,
+                new RemoteUrlPolicy(fileBaseDir: optionFile.parentFile.canonicalPath)
         )
 
         then:
@@ -4978,7 +5027,8 @@ class ScheduledExecutionControllerSpec extends Specification implements Controll
                 100,
                 100,
                 5,
-                false
+                false,
+                new RemoteUrlPolicy(fileBaseDir: optionFile.parentFile.canonicalPath)
         )
 
         then:

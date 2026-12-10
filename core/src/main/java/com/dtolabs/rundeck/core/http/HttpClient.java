@@ -29,6 +29,28 @@ public interface HttpClient<R> {
     HttpClient<R> addPayload(String contentType, String payload);
     void execute(RequestProcessor<R> processor) throws Exception;
 
+    /**
+     * Installs a resolver that decides which addresses the client may connect to. The addresses it
+     * returns are the ones used to open the connection, so the destination is validated at connect
+     * time and cannot change between validation and use. The default
+     * implementation fails closed: it cannot enforce a resolver, so it rejects one that has blocking
+     * enabled rather than silently ignoring it. Passing null or a non-blocking resolver is a no-op.
+     * Clients that can enforce the resolver override this method.
+     *
+     * @param resolver destination resolver, or null to use the system resolver
+     * @return this client
+     * @throws UnsupportedOperationException when the resolver has blocking enabled and this client
+     *                                       cannot enforce it
+     */
+    default HttpClient<R> setDestinationResolver(DestinationResolver resolver) {
+        if (resolver != null && resolver.isBlockingEnabled()) {
+            throw new UnsupportedOperationException(
+                getClass().getName() + " cannot enforce a blocking destination resolver"
+            );
+        }
+        return this;
+    }
+
     enum Method {
         GET,POST,PUT,DELETE,HEAD,OPTIONS
     }

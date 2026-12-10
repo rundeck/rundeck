@@ -211,4 +211,117 @@ class ApacheHttpClientSpec extends Specification {
         ProxySelector.setDefault(old)
     }
 
+
+    def "destination resolver blocks connection to internal address"() {
+        given:
+        def before = server.requestCount
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(server.url("test.txt").uri())
+        client.setDestinationResolver(new RemoteUrlGuard(true, []))
+
+        when:
+        client.execute { rsp -> rsp.getEntity().content.text }
+
+        then:
+        thrown(UnknownHostException)
+        server.requestCount == before
+    }
+
+    def "destination resolver allows allow listed address"() {
+        given:
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("allowed"))
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(server.url("test.txt").uri())
+        client.setDestinationResolver(RemoteUrlGuard.fromConfig(true, "127.0.0.0/8, localhost"))
+        String actual = null
+
+        when:
+        client.execute { rsp -> actual = rsp.getEntity().content.text }
+
+        then:
+        actual == "allowed"
+    }
+
+    def "proxied request to an unresolvable host is rejected when blocking is enabled"() {
+        given:
+        def old = ProxySelector.getDefault()
+        ProxySelector.setDefault(new RecordingProxySelector(
+                [new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 6553))]))
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(new URI("http://no-such-host.invalid/"))
+        client.setTimeout(200)
+        client.setDestinationResolver(new RemoteUrlGuard(true, []))
+
+        when:
+        client.execute { rsp -> }
+
+        then:
+        def e = thrown(DestinationNotAllowedException)
+        e.message == RemoteUrlGuard.HOST_NOT_ALLOWED
+
+        cleanup:
+        ProxySelector.setDefault(old)
+    }
+
+    def "proxied request to an internal literal is rejected when blocking is enabled"() {
+        given:
+        def old = ProxySelector.getDefault()
+        ProxySelector.setDefault(new RecordingProxySelector(
+                [new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 6553))]))
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(new URI("http://169.254.1.1/x"))
+        client.setTimeout(200)
+        client.setDestinationResolver(new RemoteUrlGuard(true, []))
+
+        when:
+        client.execute { rsp -> }
+
+        then:
+        thrown(DestinationNotAllowedException)
+
+        cleanup:
+        ProxySelector.setDefault(old)
+    }
+
+    def "proxied request with a permitted host proceeds to the proxy"() {
+        given:
+        def old = ProxySelector.getDefault()
+        ProxySelector.setDefault(new RecordingProxySelector(
+                [new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1))]))
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(new URI("http://8.8.8.8/"))
+        client.setTimeout(200)
+        client.setDestinationResolver(new RemoteUrlGuard(true, []))
+
+        when:
+        client.execute { rsp -> }
+
+        then: "the validation passed and only the unreachable proxy failed"
+        def e = thrown(IOException)
+        !(e instanceof DestinationNotAllowedException)
+
+        cleanup:
+        ProxySelector.setDefault(old)
+    }
+
+    def "proxied request is not validated when blocking is disabled"() {
+        given:
+        def old = ProxySelector.getDefault()
+        ProxySelector.setDefault(new RecordingProxySelector(
+                [new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 1))]))
+        ApacheHttpClient client = new ApacheHttpClient()
+        client.setUri(new URI("http://no-such-host.invalid/"))
+        client.setTimeout(200)
+        client.setDestinationResolver(new RemoteUrlGuard(false, []))
+
+        when:
+        client.execute { rsp -> }
+
+        then:
+        def e = thrown(IOException)
+        !(e instanceof DestinationNotAllowedException)
+
+        cleanup:
+        ProxySelector.setDefault(old)
+    }
 }

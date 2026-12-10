@@ -107,6 +107,34 @@ public class RundeckConfigBase {
         int remoteUrlTimeout;
         int remoteUrlConnectionTimeout;
         int remoteUrlRetry;
+        /**
+         * Destination policy for remote option URLs ({@code rundeck.jobs.options.remoteUrl.*}).
+         * A null field means the setting is unset and the built-in default applies.
+         */
+        RemoteUrlConfig remoteUrl;
+    }
+
+    /**
+     * Remote job option URL policy bound from {@code rundeck.jobs.options.remoteUrl.*}.
+     */
+    @Data
+    public static class RemoteUrlConfig {
+        /**
+         * When true (the default), hosts that resolve to internal addresses are rejected.
+         */
+        Boolean blockInternalAddresses;
+        /**
+         * Comma separated host names, IP literals or CIDR ranges exempt from the block.
+         */
+        String allowedHosts;
+        /**
+         * Directory that {@code file:} URLs must stay under; unset disables {@code file:} URLs.
+         */
+        String fileBaseDir;
+        /**
+         * Maximum accepted response size in bytes, a positive integer.
+         */
+        Integer maxResponseBytes;
     }
 
     @Data

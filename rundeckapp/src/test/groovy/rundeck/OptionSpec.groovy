@@ -300,4 +300,45 @@ class OptionSpec extends Specification implements DomainUnitTest<Option> {
         opt.configRemoteUrl.authenticationType == null
         opt.configRemoteUrl.tokenStoragePath == 'keys/token'
     }
+
+    @Unroll
+    def "isValidValuesUrl(#url) is #valid"() {
+        expect:
+        Option.isValidValuesUrl(url) == valid
+
+        where:
+        url                                   | valid
+        null                                  | true
+        ''                                    | true
+        'http://host/opts.json'               | true
+        'HTTPS://host/opts.json'              | true
+        'file:/var/lib/rundeck/opts.json'     | true
+        'notaurl'                             | false
+        'ftp://host/opts.json'                | false
+        'jar:http://host/x.jar!/y'            | false
+        'gopher://host/x'                     | false
+        'http://host/${option.name}.json'     | true
+        '${globals.url}/opts.json'            | true
+        'ftp://host/${job.name}'              | false
+        'jar:file:/x${option.name}'           | false
+    }
+
+    def "valuesUrl and valuesUrlLong reject disallowed schemes on validate"() {
+        given:
+        def opt = new Option(name: 'opt1', optionType: 'text', valuesUrl: valuesUrl, valuesUrlLong: valuesUrlLong)
+
+        when:
+        opt.validate(['valuesUrl', 'valuesUrlLong'])
+
+        then:
+        opt.errors.hasFieldErrors('valuesUrl') == badShort
+        opt.errors.hasFieldErrors('valuesUrlLong') == badLong
+
+        where:
+        valuesUrl           | valuesUrlLong       | badShort | badLong
+        'http://a/b'        | null                | false    | false
+        'ftp://a/b'         | null                | true     | false
+        null                | 'jar:http://a/b!/'  | false    | true
+        'file:/tmp/x.json'  | 'https://a/b'       | false    | false
+    }
 }
