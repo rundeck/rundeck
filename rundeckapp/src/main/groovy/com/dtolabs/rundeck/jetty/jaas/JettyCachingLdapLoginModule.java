@@ -976,7 +976,7 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
         // Security's JAAS bridge); Object.toString() on an array is identity-based and differs per
         // instance even for equal content, which made the cache key never match across requests.
         final String passwordString = password instanceof char[] ? new String((char[]) password) : password.toString();
-        final String cacheToken = PasswordCredential.md5Digest(normalizedUsername + ":" + passwordString);
+        final String cacheToken = userInfoCacheKey(normalizedUsername, passwordString);
         if (_cacheDuration > 0) { // only worry about caching if there is a cacheDuration set.
             CachedUserInfo cached = USERINFOCACHE.get(cacheToken);
             if (cached != null) {
@@ -1193,6 +1193,59 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
             debug("Unable to read user attributes for " + userDn + ": " + e.getMessage());
             return new BasicAttributes();
         }
+    }
+
+    /**
+     * Builds the {@link #USERINFOCACHE} key from the credentials and every setting that affects the
+     * looked-up user and roles, so stacked modules with different settings don't share entries.
+     *
+     * @param username normalized username
+     * @param password password as a string; only its digest is used
+     * @return md5 digest key
+     */
+    protected String userInfoCacheKey(String username, String password) {
+        List<String> parts = userInfoCacheKeySettings();
+        parts.add(cacheKeyPart(username));
+        parts.add(cacheKeyPart(password));
+        return PasswordCredential.md5Digest(String.join("\u0000", parts));
+    }
+
+    /**
+     * Settings that change the user or roles a login resolves. Subclasses with extra options that
+     * affect the result must add them here.
+     *
+     * @return mutable list of setting values
+     */
+    protected List<String> userInfoCacheKeySettings() {
+        return new ArrayList<>(Arrays.asList(
+                cacheKeyPart(getClass().getName()),
+                cacheKeyPart(_hostname), cacheKeyPart(_port), cacheKeyPart(_providerUrl),
+                cacheKeyPart(_contextFactory), cacheKeyPart(_authenticationMethod),
+                cacheKeyPart(_bindDn), cacheKeyPart(_bindPassword),
+                cacheKeyPart(_userBaseDn), cacheKeyPart(_userObjectClass),
+                cacheKeyPart(_userRdnAttribute), cacheKeyPart(_userIdAttribute),
+                cacheKeyPart(_forceBindingLoginNoAnonymousSearch),
+                cacheKeyPart(_forceBindingLoginUseRootContextForRoles),
+                cacheKeyPart(_roleBaseDn), cacheKeyPart(_roleNameAttribute),
+                cacheKeyPart(_roleMemberAttribute), cacheKeyPart(_roleUsernameMemberAttribute),
+                cacheKeyPart(_roleObjectClass), cacheKeyPart(_rolePrefix),
+                cacheKeyPart(_nestedGroups), cacheKeyPart(_allGroups),
+                cacheKeyPart(_supplementalRoles)));
+    }
+
+    /**
+     * Encodes one cache key value so that null and every string, including "null" or values
+     * containing the separator, map to distinct parts.
+     *
+     * @param value setting value, may be null
+     * @return "-" for null, otherwise the value's length, ':' and the value
+     */
+    protected static String cacheKeyPart(Object value) {
+        if (value == null) {
+            return "-";
+        }
+        String text = String.valueOf(value);
+        return text.length() + ":" + text;
     }
 
     @SuppressWarnings("unchecked")

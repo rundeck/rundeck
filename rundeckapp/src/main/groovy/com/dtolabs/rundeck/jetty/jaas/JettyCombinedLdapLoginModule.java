@@ -76,6 +76,16 @@ public class JettyCombinedLdapLoginModule extends JettyCachingLdapLoginModule {
     }
 
     /**
+     * Adds "ignoreRoles", which changes the resolved roles, to the user info cache key.
+     */
+    @Override
+    protected List<String> userInfoCacheKeySettings() {
+        List<String> parts = super.userInfoCacheKeySettings();
+        parts.add(cacheKeyPart(_ignoreRoles));
+        return parts;
+    }
+
+    /**
      * Override to perform behavior of "ignoreRoles" option
      *
      * @param dirContext context
