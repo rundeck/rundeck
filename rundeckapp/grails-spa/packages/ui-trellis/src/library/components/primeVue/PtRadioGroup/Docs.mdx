@@ -31,7 +31,10 @@ import PtRadioGroup from "@rundeck/ui-trellis/src/library/components/primeVue/Pt
 
 ## How to use
 
-{/* Add a note here about the relevant props to change appearance of component */}
+Pass `options` and a `legend` (the group's accessible name; use `hideLegend` to hide it visually).
+`size` picks the control size from the RDDS 1.0 spec: `default` is a 16px circle with 14px text,
+`medium` a 20px circle with 16px text. The control never shrinks and stays on the first line of a
+wrapping label. `disabled` disables the whole group; `optionDisabled` disables single options.
 
 <Description of={PtRadioGroupStories} />
 

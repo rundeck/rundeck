@@ -168,9 +168,12 @@ export default defineComponent({
 </script>
 
 <style scoped lang="scss">
+// Transparent so it sits on the modal's background; PrimeVue's default is
+// white, which showed as a white strip in dark mode.
 .group-breadcrumb {
   margin-bottom: 16px;
   padding: 0;
+  background: transparent;
 }
 
 .p-breadcrumb-list {
@@ -224,16 +227,27 @@ export default defineComponent({
   color: var(--colors-gray-600);
 }
 
+// Centre the number in its circle. 21px - 13px line height = 4px above and
+// below; an odd gap would put the number on a half pixel and make it look low.
 .p-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 21px;
   height: 21px;
+  padding: 0;
   font-size: 10.5px !important;
-  line-height: var(--line-height-sm);
+  line-height: 13px;
 }
 
 *[data-color-theme="dark"] {
   .breadcrumb-current {
     color: var(--white, #fff);
+  }
+
+  .breadcrumb-link,
+  .group-breadcrumb :deep(.p-breadcrumb-separator) {
+    color: var(--link-color);
   }
 
   .group-count,
