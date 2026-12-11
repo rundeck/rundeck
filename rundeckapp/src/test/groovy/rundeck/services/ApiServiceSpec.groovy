@@ -22,6 +22,7 @@ import com.dtolabs.rundeck.app.api.ApiVersions
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.authorization.Validation
 import grails.converters.JSON
+import groovy.json.JsonDelegate
 import grails.testing.gorm.DataTest
 import grails.testing.services.ServiceUnitTest
 import grails.testing.web.GrailsWebUnitTest
@@ -919,14 +920,18 @@ class ApiServiceSpec extends Specification implements ServiceUnitTest<ApiService
                 status: 'succeeded',
                 summary: 'echo'
         ]]
-        Map rendered = [:]
+        // renderSuccessJson builds through a groovy.json.JsonDelegate, so the rendering
+        // code calls builder methods on the delegate rather than assigning map keys to it:
+        // a bare Map would answer MissingMethodException. Assert on the delegate's content.
+        JsonDelegate delegate = new JsonDelegate()
 
         when:
         if (passVersion) {
-            service.renderExecutionsJson(execlist, [single: true], rendered, apiVersion)
+            service.renderExecutionsJson(execlist, [single: true], delegate, apiVersion)
         } else {
-            service.renderExecutionsJson(execlist, [single: true], rendered)
+            service.renderExecutionsJson(execlist, [single: true], delegate)
         }
+        Map rendered = delegate.content
 
         then:
         rendered.id == execution.id
@@ -1049,6 +1054,55 @@ class ApiServiceSpec extends Specification implements ServiceUnitTest<ApiService
 
         then:
         sw.toString() == '{"id":1,"href":"http://x/1","permalink":"http://p/1","status":"succeeded","project":"test","executionType":null,"user":"bob","date-started":{"unixtime":1000,"date":"1970-01-01T00:00:01Z"},"date-ended":{"unixtime":2000,"date":"1970-01-01T00:00:02Z"},"description":"sum1","argstring":null,"jobDeleted":false}'
+    }
+
+    /**
+     * RUN-5294, end to end: the version gate has to hold in the JSON that actually reaches the
+     * client, not only in the builder delegate. The two shape tests above send no api_version, so
+     * they always render at the current version and never exercise the gate through serialization.
+     */
+    @Unroll
+    def "respondExecutionsJson omits jobDeleted below v57 in the rendered JSON (version #apiVersion)"() {
+        given:
+        mockDomains(Execution, ScheduledExecution, Workflow, CommandExec)
+        def wf1 = new Workflow(commands: [new CommandExec(adhocRemoteString: 'echo hi')])
+        Execution e1 = new Execution(
+            project: 'test', user: 'bob',
+            dateStarted: new Date(1000), dateCompleted: new Date(2000),
+            status: 'succeeded', workflow: wf1, jobUuid: 'deleted-job-uuid'
+        )
+        e1.save(flush: true)
+        assert !e1.hasErrors() && e1.id != null
+        def execlist = [
+            [execution: e1, href: 'http://x/1', permalink: 'http://p/1', status: 'succeeded', summary: 'sum1'],
+        ]
+        def sw = new StringWriter()
+        def response = Mock(HttpServletResponse) {
+            getWriter() >> new PrintWriter(sw)
+        }
+        HttpServletRequest request = Stub(HttpServletRequest) {
+            getAttribute('api_version') >> apiVersion
+        }
+
+        when:
+        service.respondExecutionsJson(request, response, execlist, [max: 20, offset: 0, single: true])
+        String json = sw.toString()
+
+        then:
+        json.contains('"jobDeleted"') == includesJobDeleted
+        // the job really is deleted, so when the key is rendered at all it must be true
+        !includesJobDeleted || json.contains('"jobDeleted":true')
+        // the rest of the payload is unaffected by the gate
+        json.contains('"id":1')
+        json.contains('"status":"succeeded"')
+
+        where:
+        apiVersion                      | includesJobDeleted
+        ApiVersions.V40                 | false
+        ApiVersions.V56                 | false
+        ApiVersions.V57                 | true
+        ApiVersions.API_CURRENT_VERSION | true
+        null                            | true
     }
 
     def "renderSuccessJsonArray renders a raw JSON array from a list of maps"() {
