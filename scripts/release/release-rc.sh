@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# release-rc.sh - cuts an RC2+ pre-release tag.
+# release-rc.sh - cuts pre-release RC tags with labeled-PR backports.
 #
 # Owned by external release tooling per PR #10571 / RUN-4938 (setversion.sh explicitly
-# refuses rc2+ and points here) - this script still validates the <version>/<rc#>
+# refuses rc2+ and patch rc1, and points here) - this script still validates the <version>/<rc#>
 # inputs itself rather than trusting the caller's routing.
 #
 # Invoked by a single Rundeck job, one operator at a time - not designed or tested
@@ -11,7 +11,8 @@
 # handle_conflicts_and_exit) rather than guarding against races with a second run.
 #
 # Cherry-picks every merged PR labeled $RC_BACKPORT_LABEL, in merge order, onto the
-# previous RC tag, regardless of merge strategy (see classify_cherry_pick_target),
+# previous base ($PREV_TAG: prior RC for the same version, or the previous patch GA
+# vX.Y.(P-1) for patch rc1), regardless of merge strategy (see classify_cherry_pick_target),
 # and only tags the result if every one applied - a release tag must represent the
 # complete labeled set, never a partial one. Resuming a prior CONFLICT (see
 # resolve_base_and_resume/process_labeled_prs) re-verifies rather than re-picks.
@@ -33,8 +34,9 @@ function usage {
     echo "  release-rc.sh <version> <rc#> [--push] [--dry-run] [--debug]"
     echo ""
     echo "  <version>  MAJOR.MINOR.PATCH, e.g. 7.4.10"
-    echo "  <rc#>      rc2 or higher, e.g. rc2, rc3"
-    echo "             rc1/alpha#/GA are not handled here - use setversion.sh for those."
+    echo "  <rc#>      rc2+ for minor releases; rc1+ for patch releases (PATCH > 0)."
+    echo "             Patch rc1 cherry-picks onto the previous patch GA vMAJOR.MINOR.(PATCH-1)."
+    echo "             Minor rc1/alpha#/GA use setversion.sh, not this script."
     echo "             If rescue/<tag> already exists for this <version>/<rc#>, it's finished"
     echo "             (verified, then tagged) instead of starting the backport over."
     echo ""
@@ -97,7 +99,7 @@ function validate_and_resolve_version {
     # shellcheck source=./release-tag.sh
     source "$RELEASE_TAG_SH"  # provides create_and_push_tag() and a dry-run-aware git() wrapper
     # shellcheck source=./release-version.sh
-    source "$RELEASE_VERSION_SH"  # provides validate_version_format, parse_rc_number, version_tag_name
+    source "$RELEASE_VERSION_SH"  # provides validate_version_format, parse_rc_number, version_tag_name, version_patch_number, version_previous_ga_tag
 
     # Extends the git() wrapper's read-only list (it re-reads this on every call).
     # `fetch`/`checkout`/`cherry-pick` all run for real under --dry-run: they're
@@ -107,27 +109,40 @@ function validate_and_resolve_version {
 
     validate_version_format "$VNUM" || exit 3
 
-    # Only rc2+ is handled here - reject rc1/alpha#/GA even if the caller's routing
-    # logic misfires, rather than trusting it blindly.
     if ! NEW_RC_NUM="$(parse_rc_number "$VTAG")"; then
         echo "Error: '$VTAG' is not a valid RC tag type for release-rc.sh. Expected 'rc<N>'."
-        echo "GA/alpha#/rc1 are handled by setversion.sh, not release-rc.sh."
-        exit 3
-    fi
-
-    if [ "$NEW_RC_NUM" -lt 2 ]; then
-        echo "Error: release-rc.sh only handles rc2 and above. Use setversion.sh for rc1."
+        echo "GA/alpha# use setversion.sh. Minor-line rc1 also uses setversion.sh."
         exit 3
     fi
 
     VERSION="$VNUM"
+    PATCH_NUM="$(version_patch_number "$VERSION")"
+
+    if [ "$NEW_RC_NUM" -eq 1 ] && [ "$PATCH_NUM" -le 0 ]; then
+        echo "Error: release-rc.sh does not handle rc1 for minor releases (PATCH=0)."
+        echo "Use setversion.sh --tag $VERSION rc1 <commit> [--push]"
+        exit 3
+    fi
+
+    if [ "$NEW_RC_NUM" -lt 1 ]; then
+        echo "Error: invalid rc number."
+        exit 3
+    fi
+
     # Built from $NEW_RC_NUM (already normalized to base-10 by parse_rc_number), not
     # the raw $VTAG: "rc02" would otherwise pass validation as RC 2 but produce tag
     # "v$VERSION-rc02", which the next run's PREV_TAG ("v$VERSION-rc2", built the
     # same normalized way) would never find - silently breaking the lineage.
     NEW_TAG="$(version_tag_name "$VERSION" "rc$NEW_RC_NUM")"
-    PREV_RC_NUM=$((NEW_RC_NUM - 1))
-    PREV_TAG="$(version_tag_name "$VERSION" "rc$PREV_RC_NUM")"
+    if [ "$NEW_RC_NUM" -eq 1 ]; then
+        # Patch rc1: backport onto the previous patch GA (v6.4.0 for 6.4.1, v6.4.1 for
+        # 6.4.2), never vX.Y.0 directly - otherwise fixes shipped in earlier patches
+        # (labeled only for their own version) would silently drop out.
+        PREV_TAG="$(version_previous_ga_tag "$VERSION")"
+    else
+        PREV_RC_NUM=$((NEW_RC_NUM - 1))
+        PREV_TAG="$(version_tag_name "$VERSION" "rc$PREV_RC_NUM")"
+    fi
 
     # Scoped to this exact version, not a single global label - so two release lines
     # in flight at once (e.g. 6.2.0-rc2 and 6.1.1, or 6.2.0-rc2 and 6.2.1-rc1) can't
@@ -146,7 +161,11 @@ function validate_and_resolve_version {
     readonly RC_BACKPORT_APPLIED_LABEL
 
     echo "New RC tag:      $NEW_TAG"
-    echo "Previous RC tag: $PREV_TAG"
+    if [ "$NEW_RC_NUM" -eq 1 ] && [ "$PATCH_NUM" -gt 0 ]; then
+        echo "Cherry-pick base: $PREV_TAG (previous patch GA)"
+    else
+        echo "Previous RC tag: $PREV_TAG"
+    fi
     echo "PR label:        $RC_BACKPORT_LABEL"
     echo "Applied label:   $RC_BACKPORT_APPLIED_LABEL"
 }
@@ -176,9 +195,11 @@ function resolve_base_and_resume {
         exit 5
     fi
 
-    # The previous RC tag is the cherry-pick base.
     if ! git rev-parse --verify "refs/tags/$PREV_TAG^{commit}" >/dev/null 2>&1; then
-        echo "Error: previous RC tag '$PREV_TAG' not found. Cannot determine base commit."
+        echo "Error: cherry-pick base tag '$PREV_TAG' not found. Cannot determine base commit."
+        if [ "$NEW_RC_NUM" -eq 1 ]; then
+            echo "Patch rc1 builds on the previous patch's GA - release $PREV_TAG first."
+        fi
         exit 4
     fi
     PREV_COMMIT="$(git rev-parse "refs/tags/$PREV_TAG^{commit}")"
