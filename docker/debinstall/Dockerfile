@@ -14,8 +14,7 @@ RUN apt-get -y update && \
 
 ## Install OpenJDK 21 (Grails 8 requirement)
 ## NOTE: unbuildable until the base image moves off ubuntu:16.04, whose repositories carry no JDK
-## newer than 8 (verified with apt-cache policy). The previously declared openjdk-17 was not
-## available there either.
+## newer than 8 (verified with apt-cache policy).
 RUN apt-get update && \
   apt-get install -y openjdk-21-jdk-headless
 
