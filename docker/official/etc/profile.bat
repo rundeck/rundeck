@@ -1,8 +1,8 @@
 
 set RDECK_BASE=/home/rundeck
 
-REM Grails 7: Java 17 required
-set JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+REM Java 21 required
+set JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 :: Unsetting JRE_HOME to ensure there is no conflict with JAVA_HOME
 (set JRE_HOME=)

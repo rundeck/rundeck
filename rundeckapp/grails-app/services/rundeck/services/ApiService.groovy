@@ -23,7 +23,10 @@ import com.dtolabs.rundeck.core.authorization.Validation
 import grails.compiler.GrailsCompileStatic
 import grails.converters.JSON
 import grails.gorm.transactions.Transactional
-import grails.web.JSONBuilder
+import com.dtolabs.rundeck.app.api.FormattedDate
+import groovy.json.JsonBuilder
+import groovy.json.JsonDelegate
+import groovy.json.JsonGenerator
 import groovy.transform.CompileStatic
 import groovy.xml.MarkupBuilder
 import org.rundeck.app.authorization.AppAuthContextEvaluator
@@ -424,6 +427,20 @@ class ApiService implements WebUtilService{
         }
     }
     /**
+     * Generator used for every JSON response built here.
+     *
+     * groovy.json.JsonBuilder does not consult the Grails converter configuration, so the Date
+     * marshaller registered by ApiMarshallerRegistrar (added for RUN-4550) does not apply to it.
+     * Without this generator it falls back to Groovy's own JSON_DATE_FORMAT,
+     * "yyyy-MM-dd'T'HH:mm:ssZ", whose unquoted Z renders a numeric offset ("+0000") instead of
+     * the literal "Z" the API has always published.
+     */
+    static final JsonGenerator API_JSON_GENERATOR = new JsonGenerator.Options()
+            .dateFormat(FormattedDate.DEFAULT_DATE_FORMAT, Locale.US)
+            .timezone("GMT")
+            .build()
+
+    /**
      * Render JSON to the response, using a builder with the closure
      * @param response
      * @param recall
@@ -431,9 +448,40 @@ class ApiService implements WebUtilService{
     def renderSuccessJson(HttpServletResponse response,Closure recall){
         response.contentType=JSON_CONTENT_TYPE
         response.characterEncoding='UTF-8'
-        JSONBuilder builder = new JSONBuilder();
-        JSON json = builder.build(recall);
-        json.render(response);
+        // Mirrors grails.web.JSONBuilder#buildRoot: if the closure doesn't call any
+        // builder methods (e.g. it just returns a bean directly), fall back to
+        // rendering the closure's own return value instead of an empty object.
+        Closure cloned = (Closure) recall.clone()
+        JsonDelegate jsonDelegate = new JsonDelegate()
+        cloned.delegate = jsonDelegate
+        cloned.resolveStrategy = Closure.DELEGATE_FIRST
+        def returnValue = cloned.call()
+        def content = jsonDelegate.content ?: returnValue
+        JsonBuilder builder = new JsonBuilder(content, API_JSON_GENERATOR)
+        def writer = response.writer
+        writer << builder.toString()
+        writer.flush()
+        writer.close()
+    }
+
+    /**
+     * Render a JSON array (not an object) to the response, given a pre-built list.
+     * grails.web.JSONBuilder allowed switching its root to an array mid-closure via a bare
+     * `element(...)` call; groovy.json.JsonBuilder's closure-based builder always produces an
+     * object (via JsonDelegate), so a raw top-level array has to be rendered from an already-built
+     * List instead.
+     * @param response
+     * @param list
+     */
+    def renderSuccessJsonArray(HttpServletResponse response, List list){
+        response.contentType=JSON_CONTENT_TYPE
+        response.characterEncoding='UTF-8'
+        JsonBuilder builder = new JsonBuilder(API_JSON_GENERATOR)
+        builder(list)
+        def writer = response.writer
+        writer << builder.toString()
+        writer.flush()
+        writer.close()
     }
 
     /**
@@ -667,7 +715,7 @@ class ApiService implements WebUtilService{
     public def respondExecutionsJson(HttpServletRequest request,HttpServletResponse response,execlist,paging=[:]) {
         int apiVersion = getRequestApiVersion(request) ?: ApiVersions.API_CURRENT_VERSION
         renderSuccessJson(response){
-            renderExecutionsJson(execlist, paging, delegate, apiVersion)
+            this.renderExecutionsJson(execlist, paging, delegate, apiVersion)
         }
     }
     /**
@@ -847,11 +895,11 @@ class ApiService implements WebUtilService{
             }
 
         if(!isSingle) {
-            delegate.'paging' = execAttrs
-            delegate.'executions' = execarr
+            delegate.paging(execAttrs)
+            delegate.executions(execarr)
         }else{
             execarr[0].each{k,v->
-                delegate[k]=v
+                delegate."$k"(v)
             }
         }
     }
@@ -1026,6 +1074,15 @@ class ApiService implements WebUtilService{
 
         if (defformat) {
             return defformat
+        }
+        // Never hand back a format the caller did not allow. A dotted key path such as
+        // /project/X/config/test.property makes Grails read 'property' as the URL extension, so
+        // request.format is that extension rather than the request's content type. Returning it
+        // left the caller's switch(respFormat) matching no case at all: the action rendered
+        // nothing and the dispatcher answered 500 "Could not resolve view with name '<action>'".
+        // Call sites that pass a defformat never reach this branch.
+        if (allowed && requestFormat) {
+            return allowed.first()
         }
         return requestFormat ?: 'json'
     }
