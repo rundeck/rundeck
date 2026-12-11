@@ -11,9 +11,9 @@ function usage {
     echo "  setversion.sh <version> [GA|rc#|alpha#]                                              - Update version in version.properties"
     echo "  setversion.sh --bump-minor                                                           - Bump minor version number"
     echo "  setversion.sh --tag <version> GA [--push] [--dry-run] [--debug]                     - Re-tag the highest existing v<version>-rcN tag as GA (no commit argument)"
-    echo "  setversion.sh --tag <version> rc1 <commit> [--push] [--dry-run] [--debug]           - Tag rc1 at an explicit commit (no release branch exists yet)"
+    echo "  setversion.sh --tag <version> rc1 <commit> [--push] [--dry-run] [--debug]           - Tag minor rc1 (X.Y.0) at an explicit commit"
     echo "  setversion.sh --tag <version> alpha# <commit> [--push] [--dry-run] [--debug]         - Tag other pre-releases at an explicit commit"
-    echo "  (rc2+ is NOT handled by setversion.sh - use scripts/release/release-rc.sh <version> <rc#> instead)"
+    echo "  (rc2+ and patch rc1 are NOT handled by setversion.sh - use scripts/release/release-rc.sh <version> <rc#> instead)"
     echo "  setversion.sh --create-release-branch <version> [<commit>] [--push] [--dry-run] [--debug]     - Create release branch for patch releases (branches from GA tag or specified commit)"
     echo ""
     echo "Flags:"
@@ -83,6 +83,12 @@ if [ "$1" == "--tag" ]; then
         exit 13
     fi
 
+    if RC_NUM="$(parse_rc_number "$VTAG")" && [ "$RC_NUM" -eq 1 ] && [ "$(version_patch_number "$VNUM")" -gt 0 ]; then
+        echo "Error: patch-release rc1 is not created by setversion.sh."
+        echo "Use scripts/release/release-rc.sh $VNUM rc1 instead (cherry-picks onto minor-line GA)."
+        exit 13
+    fi
+
     # Resolve the tag name and target commit for the release type; the actual tag
     # creation/push is delegated to create_and_push_tag (release-tag.sh).
     if [ "$VTAG" == "GA" ]; then
@@ -106,7 +112,11 @@ if [ "$1" == "--tag" ]; then
 
         if [ -z "$HIGHEST_RC" ]; then
             echo "Error: No RC tag found matching v$VNUM-rcN. GA is cut by re-tagging the highest RC."
-            echo "Tag rc1 first with: setversion.sh --tag $VNUM rc1 <commit>"
+            if [ "$(version_patch_number "$VNUM")" -gt 0 ]; then
+                echo "Tag rc1 first with: scripts/release/release-rc.sh $VNUM rc1 [--push]"
+            else
+                echo "Tag rc1 first with: setversion.sh --tag $VNUM rc1 <commit>"
+            fi
             exit 12
         fi
 

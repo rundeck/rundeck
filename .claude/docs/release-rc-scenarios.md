@@ -10,7 +10,8 @@ Invoked by a single Rundeck job, run by one operator at a time - not designed fo
 
 | `releaseType` | Script | Commit input |
 |---|---|---|
-| `alpha1`, `alpha2`, `rc1` | `setversion.sh --tag <version> <type> <commit>` | **Required** - no release branch exists yet to resolve one from |
+| `alpha1`, `alpha2`, `rc1` (minor `X.Y.0`) | `setversion.sh --tag <version> <type> <commit>` | **Required** - no prior RC tag for that version yet |
+| `rc1` (patch `X.Y.P`, `P > 0`) | `release-rc.sh <version> rc1` | **Forbidden** - base is minor-line GA `vX.Y.0`, then labeled PRs are cherry-picked |
 | `GA` | `setversion.sh --tag <version> GA` | **Forbidden** - re-tags the highest existing RC for the version |
 | `rc2`, `rc3`, ... | `release-rc.sh <version> <rc#>` | **Forbidden** - resolved automatically (previous RC tag, or an existing `rescue/<tag>` branch) |
 
@@ -18,7 +19,7 @@ The Rundeck job fails fast on a mismatched `releaseType`/commit combination, bef
 
 ## The label system
 
-- **`rc-backport-<version>`** (e.g. `rc-backport-6.2.0`) - applied by a human to a merged PR to mark it for backport into that version's RC line. Scoped to the full version (not just major.minor, and not tied to a specific rc number) - one label covers every RC of that version, from rc2 through however many are cut.
+- **`rc-backport-<version>`** (e.g. `rc-backport-6.2.0`, `rc-backport-6.4.1`) - applied by a human to a merged PR to mark it for backport into that version's RC line. Scoped to the full version (not just major.minor, and not tied to a specific rc number). For **minor** releases, automated cherry-pick runs from **rc2** onward (rc1 is an explicit commit via `setversion.sh`). For **patch** releases (`PATCH > 0`), automation includes **rc1**, which cherry-picks onto **`vMAJOR.MINOR.0`** (minor-line GA), then rc2+ continues from the prior patch RC tag as usual.
 - **`rc-backport-<version>-applied`** - applied by the script once a PR is confirmed part of a tagged (or about-to-be-tagged) RC. Authoritative "already applied" signal, checked before the cherry-pick trailer. **If you ever manually cherry-pick a labeled PR into the RC lineage yourself, push the branch or tag it lives on FIRST, then add this label** (never before pushing - see Scenario 4 for why) - the next run doesn't know a PR is in unless the label or trailer says so, and will otherwise try to re-apply it. The script itself only ever adds this label **after `--push` and after the tag genuinely exists** - never speculatively - since a local-only tag can vanish with the checkout while the label would remain, durable and visible to everyone, on GitHub.
 - Not to be confused with the pre-existing, unrelated **`backport-completed`** label (paired with `auto-backport`/`backport-to-release/X.Y.x`), which belongs to a different system entirely: backporting merged PRs to maintenance branches post-GA.
 
@@ -115,16 +116,17 @@ release-rc.sh 6.2.0 rc3 --push
 - The 2 new ones get cherry-picked fresh.
 - Result: `rc3` = `rc2` + the 2 new PRs, correctly, with no re-application and no omissions.
 
-## Scenario 7: `alpha#`/`rc1` (needs a commit) and `GA` (must not have one)
+## Scenario 7: `alpha#` / minor `rc1` (needs a commit), patch `rc1`, and `GA`
 
 ```
-setversion.sh --tag 6.2.0 rc1 <commit> --push   # commit required
-setversion.sh --tag 6.2.0 GA --push             # no commit - re-tags the highest existing RC
+setversion.sh --tag 6.2.0 rc1 <commit> --push   # minor rc1 - commit required
+release-rc.sh 6.4.1 rc1 --push                  # patch rc1 - base v6.4.0 GA, labeled PRs cherry-picked
+setversion.sh --tag 6.2.0 GA --push             # GA - no commit, re-tags the highest existing RC
 ```
 
 The Rundeck job's `Commit SHA` option enforces this before running anything:
-- Given for `GA` or `rc2`+ -> job fails fast, error names which type forbids it.
-- Missing for `rc1`/`alpha1`/`alpha2` -> job fails fast, error names which type requires it.
+- Given for `GA`, `rc2`+, or **patch** `rc1` -> job fails fast, error names which type forbids it.
+- Missing for **minor** `rc1` / `alpha1` / `alpha2` -> job fails fast, error names which type requires it.
 - Accepts either a bare SHA or a full GitHub commit URL (the URL prefix is stripped automatically).
 
 ## Reference: exit codes (`release-rc.sh`)
@@ -134,7 +136,7 @@ Only the codes the script actually assigns via an explicit `exit N`. A few other
 | Code | Meaning |
 |---|---|
 | 2 | Usage error: missing `<version>`/`<rc#>`, or an unexpected extra positional argument |
-| 3 | Bad `<version>` format; `<rc#>` doesn't match `rc<N>`; or `<rc#>` is below `rc2` |
+| 3 | Bad `<version>` format; `<rc#>` doesn't match `rc<N>`; or minor-line `rc1` (use `setversion.sh`) |
 | 4 | Previous RC tag not found |
 | 5 | `<version>-<rc#>` tag already exists |
 | 6 | `release-tag.sh` not found next to this script |

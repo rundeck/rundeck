@@ -45,3 +45,19 @@ function parse_rc_number {
 function version_tag_name {
     echo "v$1-$2"
 }
+
+# version_patch_number <version>
+# Echoes the PATCH component of MAJOR.MINOR.PATCH as a base-10 integer (0 for 6.4.0).
+function version_patch_number {
+    local _major _minor patch
+    IFS='.' read -r _major _minor patch <<< "$1"
+    echo "$((10#${patch:-0}))"
+}
+
+# version_minor_ga_tag <version>
+# Echoes the minor-line GA tag vMAJOR.MINOR.0 (e.g. 6.4.1 -> v6.4.0).
+function version_minor_ga_tag {
+    local major minor _patch
+    IFS='.' read -r major minor _patch <<< "$1"
+    echo "v${major}.${minor}.0"
+}

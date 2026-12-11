@@ -62,8 +62,9 @@ echo "base" > file1.txt
 echo "base2" > file2.txt
 git add -A && git commit -q -m initial
 git tag v1.0.0-rc1
+git tag v1.0.0 "$(git rev-parse v1.0.0-rc1^{commit})"
 git push -q origin main
-git push -q origin v1.0.0-rc1
+git push -q origin v1.0.0-rc1 v1.0.0
 
 # PR A: squash merge, single commit, modifies file1.txt line 1
 git checkout -q --detach v1.0.0-rc1
@@ -158,6 +159,16 @@ RC_SCRIPT="$RELEASE_DIR/release-rc.sh"
 RUN_RC="/opt/homebrew/bin/bash"
 if ! command -v "$RUN_RC" >/dev/null 2>&1; then RUN_RC="bash"; fi
 
+echo "=== release-rc.sh: patch rc1 cherry-picks onto minor-line GA ==="
+cd "$REPO"
+write_pr_data "101:$PRA_SHA:2024-01-01T00:00:00Z:rc-backport-1.0.1"
+rm -f "$STUB_DATA/labeled.log"
+OUT="$("$RUN_RC" "$RC_SCRIPT" 1.0.1 rc1 --push 2>&1)"; EXIT=$?
+assert_exit "patch rc1 tags successfully" 0 "$EXIT"
+assert_contains "patch rc1 names minor-line GA base" "$OUT" "Cherry-pick base: v1.0.0 (minor-line GA)"
+if [ "$(git show v1.0.1-rc1:file1.txt 2>/dev/null)" = "line1-changed-by-A" ]; then ok "patch rc1 tag contains labeled PR"; else fail "patch rc1 tag missing labeled PR"; fi
+if git -C "$ORIGIN" tag -l | grep -qx v1.0.1-rc1; then ok "patch rc1 tag pushed to origin"; else fail "patch rc1 tag not on origin"; fi
+
 echo "=== release-rc.sh: happy path (squash + merge-commit + rebase-merge) ==="
 cd "$REPO"
 write_pr_data "101:$PRA_SHA:2024-01-01T00:00:00Z:rc-backport-1.0.0" \
@@ -221,7 +232,7 @@ if git tag -l | grep -qx v1.0.0-rc4; then fail "dry-run created a real tag"; els
 
 echo "=== release-rc.sh: usage/validation errors ==="
 assert_exit "missing args -> usage" 2 "$("$RUN_RC" "$RC_SCRIPT" 1.0.0 >/dev/null 2>&1; echo $?)"
-assert_exit "rc1 rejected" 3 "$("$RUN_RC" "$RC_SCRIPT" 1.0.0 rc1 >/dev/null 2>&1; echo $?)"
+assert_exit "minor rc1 rejected" 3 "$("$RUN_RC" "$RC_SCRIPT" 1.0.0 rc1 >/dev/null 2>&1; echo $?)"
 echo "[]" > "$STUB_DATA/pr_list.json"; echo "" > "$STUB_DATA/pr_numbers.json"
 git checkout -q --detach v1.0.0-rc1
 assert_exit "no labeled PRs -> refuses" 8 "$("$RUN_RC" "$RC_SCRIPT" 1.0.0 rc4 >/dev/null 2>&1; echo $?)"
@@ -243,8 +254,11 @@ OUT="$("$RUN_RC" scripts/release/setversion.sh --tag 1.0.0 rc2 abc1234 2>&1)"; E
 assert_exit "rc2+ rejected by setversion.sh" 13 "$EXIT"
 OUT="$("$RUN_RC" scripts/release/setversion.sh --tag 1.0.0 RBA abcdef1 2345678 2>&1)"; EXIT=$?
 assert_contains "RBA is not a recognized tag type here" "$OUT" "Invalid tag format 'RBA'"
-OUT="$("$RUN_RC" scripts/release/setversion.sh --tag 1.0.1 rc1 "$(git rev-parse HEAD)" --dry-run 2>&1)"; EXIT=$?
-assert_exit "rc1 with explicit commit succeeds (dry-run)" 0 "$EXIT"
+OUT="$("$RUN_RC" scripts/release/setversion.sh --tag 1.0.0 rc1 "$(git rev-parse HEAD)" --dry-run 2>&1)"; EXIT=$?
+assert_exit "minor rc1 with explicit commit succeeds (dry-run)" 0 "$EXIT"
+OUT="$("$RUN_RC" scripts/release/setversion.sh --tag 1.0.1 rc1 "$(git rev-parse HEAD)" 2>&1)"; EXIT=$?
+assert_exit "patch rc1 rejected by setversion.sh" 13 "$EXIT"
+assert_contains "patch rc1 error points at release-rc.sh" "$OUT" "release-rc.sh"
 
 echo ""
 echo "=== $PASS passed, $FAIL failed ==="
