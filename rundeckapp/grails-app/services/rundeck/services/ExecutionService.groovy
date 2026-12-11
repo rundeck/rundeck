@@ -16,6 +16,7 @@
 
 package rundeck.services
 
+import grails.async.Promises
 import com.dtolabs.rundeck.core.jobs.ExecutionLifecycleStatus
 import com.dtolabs.rundeck.core.jobs.JobReferenceItem
 import com.dtolabs.rundeck.core.jobs.SubWorkflowExecutionItem
@@ -510,12 +511,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             case 'json':
             default:
                 return apiService.renderSuccessJson(response) {
-                    requestCount = total
-                    allsuccessful = result.successTotal == total
-                    successCount = result.successTotal
-                    failedCount = result.failures ? result.failures.size() : 0
+                    requestCount(total)
+                    allsuccessful(result.successTotal == total)
+                    successCount(result.successTotal)
+                    failedCount(result.failures ? result.failures.size() : 0)
                     if (result.failures) {
-                        failures = result.failures.collect { [message: it.message, id: it.id] }
+                        failures(result.failures.collect { [message: it.message, id: it.id] })
                     }
                 }
                 break
@@ -2039,6 +2040,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
             ScheduledExecution se,
@@ -2079,6 +2082,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
         AuthorizingExecution execution,
@@ -2100,7 +2105,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param user username
      * @param killAsUser as username
      * @return AbortResult
+     * Runs without a transaction even when a caller has one: it can wait up to 30s for a cluster
+     * peer to answer, and sleeps between retries, so no connection is held idle meanwhile. Each
+     * retry of the abortedby update then gets a transaction of its own, which a retry after a
+     * concurrency failure needs.
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     def abortExecutionDirect(
             ScheduledExecution se,
             Execution e,
@@ -2219,7 +2229,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             result.reason = 'Job is not running'
         }
         if (result.abortstate == ABORT_FAILED && forceIncomplete) {
-            cleanupExecution(e, cleanupStatus)
+            Execution.withTransaction {
+                cleanupExecution(e, cleanupStatus)
+            }
             result.abortstate = ABORT_ABORTED
             result.jobstate = EXECUTION_ABORTED
             result.reason = 'Marked as ' + cleanupStatus
@@ -5526,7 +5538,19 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @throws StepException
      */
     @Override
-    @NotTransactional
+    // Suspends the class-level transaction for as long as the referenced job runs.
+    //
+    // @NotTransactional does not do this: it only keeps the method from starting a transaction of
+    // its own, so the method ran inside the caller's, and a thread dump during a job reference shows
+    // GrailsTransactionTemplate beneath it for the whole child execution.
+    // A job reference to a 12-minute job therefore held one transaction, idle, for 12 minutes; the
+    // connection does not survive that where the database or a proxy reaps idle sessions, and the
+    // execution failed at the end with "Could not commit Hibernate transaction" -- after the
+    // referenced job had already succeeded.
+    //
+    // NOT_SUPPORTED is what executeWorkflowStep already uses for the same reason, and it suspends
+    // correctly, which is why job references as a plain step were unaffected.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     NodeStepResult executeNodeStep(StepExecutionContext executionContext, NodeStepExecutionItem executionItem,
                                    INodeEntry node) throws NodeStepException {
         if (!(executionItem instanceof JobExecutionItem)) {
@@ -5672,11 +5696,17 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                 workflowData(scheduledExecution.getWorkflowData())
             }
             contextBuilder.authContext(authContext)
-            notificationService.triggerJobNotification(
-                    "failure", scheduledExecution,
-                    [execution: missed,
-                     context  : contextBuilder.build()]
-            )
+            Map content = [execution: missed, context: contextBuilder.build()]
+            String jobUuid = scheduledExecution.uuid
+            // The misfire checker runs this inside one transaction for every misfired trigger, and the
+            // send can wait on SMTP and HTTP with retries. Deliver once that transaction has committed,
+            // so the missed execution is visible to the notification, and on another thread, so no
+            // database connection is held while it waits.
+            ScheduledExecutionService.afterCommit {
+                Promises.task {
+                    notificationService.asyncTriggerJobNotification('failure', jobUuid, content)
+                }
+            }
         }
     }
 

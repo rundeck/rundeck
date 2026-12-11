@@ -47,6 +47,23 @@ import static org.springframework.http.HttpStatus.NOT_FOUND
 
 @Controller
 class PluginController extends ControllerBase {
+    /**
+     * The file uploaded under the given part name, or null when there is none.
+     *
+     * params first: on Grails 8 the request a controller holds is Spring Security's wrapper and
+     * DispatcherServlet adds the multipart request around it afterwards, so an instanceof check on
+     * the request is false for a real upload. The request is still consulted as a fallback, because
+     * controller unit tests drive a mock request that genuinely is one and does not fill params.
+     *
+     * See .claude/rules/grails-multipart.md.
+     */
+    private MultipartFile uploadedFile(String name) {
+        if (params[name] instanceof MultipartFile) {
+            return (MultipartFile) params[name]
+        }
+        request instanceof MultipartHttpServletRequest ? ((MultipartHttpServletRequest) request).getFile(name) : null
+    }
+
     private static final String RELATIVE_PLUGIN_UPLOAD_DIR = "var/tmp/pluginUpload"
     private static final SimpleDateFormat PLUGIN_DATE_FMT = new SimpleDateFormat("EEE MMM dd hh:mm:ss Z yyyy")
     static def allowedMethods = [
@@ -60,7 +77,33 @@ class PluginController extends ControllerBase {
     AuthorizedServicesProvider rundeckAuthorizedServicesProvider
     def messageSource
 
+    /**
+     * Fill URL mapping variables into the request object from {@code params} when it did not
+     * receive them. A command object can be bound from the servlet parameter map, which lacks URL
+     * mapping variables such as {@code $service}, {@code $name} and {@code $path}; {@code params}
+     * still holds them. Only String values are taken, and the object is re-validated so a stale
+     * error does not survive.
+     * @param resourceReq the bound command object
+     */
+    private void bindUrlVariablesFromParams(PluginResourceReq resourceReq) {
+        if (resourceReq == null) {
+            return
+        }
+        boolean filled = false
+        for (String name : ['service', 'name', 'path']) {
+            if (!resourceReq[name] && params[name] instanceof String) {
+                resourceReq[name] = (String) params[name]
+                filled = true
+            }
+        }
+        if (filled) {
+            resourceReq.clearErrors()
+            resourceReq.validate()
+        }
+    }
+
     def pluginIcon(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (resourceReq.hasErrors()) {
             request.errors = resourceReq.errors
             response.status = 400
@@ -100,6 +143,7 @@ class PluginController extends ControllerBase {
     }
 
     def pluginFile(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (!resourceReq.path) {
             resourceReq.errors.rejectValue('path', 'blank')
         }
@@ -121,6 +165,7 @@ class PluginController extends ControllerBase {
     }
 
     def pluginMessages(PluginResourceReq resourceReq) {
+        bindUrlVariablesFromParams(resourceReq)
         if (!resourceReq.path) {
             resourceReq.errors.rejectValue('path', 'blank')
         }
@@ -549,17 +594,29 @@ Since: v49''',
             descMap
         }
         def singularMessage = message(code: "framework.service.${service}.label", default: service)?.toString()
+        //Grails 8: every message must be resolved before the render closure. Inside it the delegate
+        //is a StreamingJsonDelegate, which intercepts a bare message(..) call as a JSON key - it
+        //emits a duplicate root "message" key and writes null for the value.
+        def indexedMessage = message(
+                code: "framework.service.${service}.label.indexed",
+                default: singularMessage + ' {0}'
+        )?.toString()
+        def pluralMessage = message(
+                code: "framework.service.${service}.label.plural",
+                default: singularMessage
+        )?.toString()
+        def addButtonMessage = message(
+                code: "framework.service.${service}.add.title",
+                default: 'Add ' + singularMessage
+        )?.toString()
         render(contentType: 'application/json') {
             delegate.service service
             delegate.descriptions data
-            labels(
+            delegate.labels(
                 singular: singularMessage,
-                indexed: message(
-                    code: "framework.service.${service}.label.indexed",
-                    default: singularMessage + ' {0}'
-                ),
-                plural: message(code: "framework.service.${service}.label.plural", default: singularMessage),
-                addButton: message(code: "framework.service.${service}.add.title", default: 'Add ' + singularMessage),
+                indexed: indexedMessage,
+                plural: pluralMessage,
+                addButton: addButtonMessage,
                 )
         }
     }
@@ -610,11 +667,11 @@ Since: v49''',
             renderErrorCodeAsJson("request.error.unauthorized.title")
             return
         }
-        if(!(request instanceof MultipartHttpServletRequest && request.getFile('pluginFile'))){
+        if(!uploadedFile('pluginFile')){
             renderErrorCodeAsJson("plugin.error.missing.upload.file")
             return
         }
-        def file = request.getFile('pluginFile')
+        MultipartFile file = uploadedFile('pluginFile')
         ensureUploadLocation()
         File tmpFile
         try {

@@ -44,6 +44,8 @@ class ContainerRoleSourceSpec extends Specification {
         "admin" | [new SimpleGrantedAuthority("admin")]                                     | ["admin"]
         "admin" | [new SimpleGrantedAuthority("admin,user")]                                | ["admin", "user"]
         "admin" | null                                                                      | []
+        "admin" | [new SimpleGrantedAuthority("FACTOR_PASSWORD"), new SimpleGrantedAuthority("admin")] | ["admin"]
+        "noroles" | [new SimpleGrantedAuthority("FACTOR_PASSWORD")]                         | []
 
     }
 }

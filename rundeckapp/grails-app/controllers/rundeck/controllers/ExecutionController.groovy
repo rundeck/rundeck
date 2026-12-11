@@ -488,9 +488,18 @@ class ExecutionController extends ControllerBase{
     def ajaxExecNodeState(ExecutionViewParams viewparams) {
         if (viewparams.hasErrors()) {
             response.status = HttpServletResponse.SC_BAD_REQUEST
+            //Grails 8: resolve the message before the render closure, and set the keys through the
+            //delegate. Inside the closure the delegate is a StreamingJsonDelegate: a bare property
+            //assignment throws MissingPropertyException, and the taglib transform rewrites
+            //g.message(..) into CompiledTagInvocation.invoke(delegate, ..), which has no matching
+            //overload.
+            def invalidRequestMessage = g.message(
+                    code: 'api.error.invalid.request',
+                    args: [error: viewparams.errors.toString()]
+            )
             render(contentType: 'application/json') {
-                error = 'invalid'
-                errorMessage = g.message(code: 'api.error.invalid.request', args: [error: viewparams.errors.toString()])
+                delegate.error 'invalid'
+                delegate.errorMessage invalidRequestMessage
             }
             return
         }

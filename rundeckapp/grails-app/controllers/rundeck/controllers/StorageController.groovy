@@ -263,9 +263,28 @@ class StorageController extends ControllerBase{
     }
 
     /**
+     * Fill {@code resourcePath} from {@code params} when the command object did not receive it.
+     * A command object can be bound from the servlet parameter map, which lacks URL mapping
+     * variables such as {@code $resourcePath}; {@code params} still holds them. Re-validates so a
+     * stale error does not survive.
+     * @param storageParams the bound command object
+     */
+    private void bindResourcePathFromParams(StorageParams storageParams) {
+        if (storageParams == null || storageParams.resourcePath) {
+            return
+        }
+        if (params.resourcePath instanceof String) {
+            storageParams.resourcePath = (String) params.resourcePath
+            storageParams.clearErrors()
+            storageParams.validate()
+        }
+    }
+
+    /**
      * non-api action wrapper for apiKeys method
      */
     public def keyStorageAccess(StorageParams storageParams){
+        bindResourcePathFromParams(storageParams)
         if (!storageParams.resourcePath ) {
             storageParams.resourcePath = "/keys${storageParams.relativePath ? ('/' + storageParams.relativePath) : ''}"
         }
@@ -275,6 +294,7 @@ class StorageController extends ControllerBase{
      * non-api action wrapper for apiKeys method
      */
     public def keyStorageDownload(StorageParams storageParams){
+        bindResourcePathFromParams(storageParams)
 
         Boolean downloadenabled = configurationService.getBoolean("gui.keystorage.downloadenabled", false)
         if(!downloadenabled){
@@ -445,6 +465,7 @@ class StorageController extends ControllerBase{
         if(!apiService.requireApi(request,response)){
             return
         }
+        bindResourcePathFromParams(storageParams)
         storageParams.resourcePath = "/keys/${storageParams.resourcePath?:''}"
         storageParams.validate()
         switch (request.method) {
@@ -583,6 +604,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
         if (!apiService.requireApi(request, response)) {
             return
         }
+        bindResourcePathFromParams(storageParams)
         return postResource(storageParams)
     }
 
@@ -667,6 +689,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
         if (!apiService.requireApi(request, response)) {
             return
         }
+        bindResourcePathFromParams(storageParams)
         return deleteResource(storageParams)
     }
 
@@ -810,6 +833,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
         if (!apiService.requireApi(request, response)) {
             return
         }
+        bindResourcePathFromParams(storageParams)
         return putResource(storageParams)
     }
 
@@ -967,6 +991,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
         if (!apiService.requireApi(request, response)) {
             return
         }
+        bindResourcePathFromParams(storageParams)
         return getResource(storageParams)
     }
 
