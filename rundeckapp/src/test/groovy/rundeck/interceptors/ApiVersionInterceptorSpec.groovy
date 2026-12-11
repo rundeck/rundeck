@@ -101,4 +101,70 @@ class ApiVersionInterceptorSpec extends Specification implements InterceptorUnit
         session.api_access_allowed == false
 
     }
+
+    /**
+     * An unauthenticated non-GET request to /api/** must NOT latch
+     * api_access_allowed to true (prevents a cross-site POST from priming the
+     * session before login).
+     */
+    void "Unauthenticated api request does not enable api access"() {
+        given:
+
+        ApiMarshallerRegistrar apiMarshallerRegistrar = new ApiMarshallerRegistrar()
+        apiMarshallerRegistrar.registerApiMarshallers()
+        when:
+        //no request.remoteUser: the request is unauthenticated
+        request.method = "POST"
+        params.api_version = ApiVersions.API_CURRENT_VERSION.toString()
+        interceptor.before()
+
+        then:
+        session.api_access_allowed != true
+
+    }
+
+    /**
+     * A request that already carries an authenticated principal (form/container
+     * auth sets request.remoteUser) still enables api_access_allowed when no
+     * latch exists yet.
+     */
+    void "Request with authenticated remoteUser still enables api access"() {
+        given:
+
+        ApiMarshallerRegistrar apiMarshallerRegistrar = new ApiMarshallerRegistrar()
+        apiMarshallerRegistrar.registerApiMarshallers()
+        when:
+        request.remoteUser = "LoggedIn"
+        request.method = "POST"
+        params.api_version = ApiVersions.API_CURRENT_VERSION.toString()
+        interceptor.before()
+
+        then:
+        session.api_access_allowed == true
+
+    }
+
+    /**
+     * A token API client is authenticated later by SetUserInterceptor (which sets
+     * request.authenticatedUser, not remoteUser), so here request.remoteUser is
+     * null. It must still pass through as a versioned API request without needing
+     * the session latch to be set.
+     */
+    void "Token api request without remoteUser is allowed through"() {
+        given:
+
+        ApiMarshallerRegistrar apiMarshallerRegistrar = new ApiMarshallerRegistrar()
+        apiMarshallerRegistrar.registerApiMarshallers()
+        when:
+        //no request.remoteUser: token auth has not run yet at this interceptor
+        request.method = "POST"
+        params.api_version = ApiVersions.API_CURRENT_VERSION.toString()
+        boolean allowed = interceptor.before()
+
+        then:
+        allowed
+        request.api_version != null
+        session.api_access_allowed != true
+
+    }
 }

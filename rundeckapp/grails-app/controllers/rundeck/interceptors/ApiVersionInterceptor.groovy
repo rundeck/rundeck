@@ -98,7 +98,9 @@ class ApiVersionInterceptor {
                     log.debug("Api access request disallowed for ${request.forwardURI}")
                     response.sendError(HttpServletResponse.SC_NOT_FOUND)
                     return false
-                } else if (null == session.api_access_allowed) {
+                } else if (request.remoteUser && null == session.api_access_allowed) {
+                    //only latch api access for an authenticated session; an
+                    //unauthenticated request must never open the gate
                     session.api_access_allowed = true
                 }
             }
