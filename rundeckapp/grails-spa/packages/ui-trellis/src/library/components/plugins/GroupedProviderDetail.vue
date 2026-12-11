@@ -168,9 +168,12 @@ export default defineComponent({
 </script>
 
 <style scoped lang="scss">
+// Transparent so it sits on the modal's background; PrimeVue's default is
+// white, which showed as a white strip in dark mode.
 .group-breadcrumb {
   margin-bottom: 16px;
   padding: 0;
+  background: transparent;
 }
 
 .p-breadcrumb-list {
@@ -240,6 +243,11 @@ export default defineComponent({
 *[data-color-theme="dark"] {
   .breadcrumb-current {
     color: var(--white, #fff);
+  }
+
+  .breadcrumb-link,
+  .group-breadcrumb :deep(.p-breadcrumb-separator) {
+    color: var(--link-color);
   }
 
   .group-count,
