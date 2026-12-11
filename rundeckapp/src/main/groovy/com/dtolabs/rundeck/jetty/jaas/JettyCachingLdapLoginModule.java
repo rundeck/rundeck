@@ -488,7 +488,11 @@ public class JettyCachingLdapLoginModule extends AbstractLoginModule {
 
         List<SearchResult> results;
         if(rolePagination){
-            results = getPaginatedRoles(dirContext, userDn, username);
+            // Paged role search uses _rootContext unless anonymous search is disabled.
+            DirContext pagingSource = (_forceBindingLoginNoAnonymousSearch || _rootContext == null)
+                    ? dirContext
+                    : _rootContext;
+            results = getPaginatedRoles(pagingSource, userDn, username);
         }else{
             results = getNonPaginatedRoles(dirContext, userDn, username);
         }
