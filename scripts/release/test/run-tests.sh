@@ -159,15 +159,27 @@ RC_SCRIPT="$RELEASE_DIR/release-rc.sh"
 RUN_RC="/opt/homebrew/bin/bash"
 if ! command -v "$RUN_RC" >/dev/null 2>&1; then RUN_RC="bash"; fi
 
-echo "=== release-rc.sh: patch rc1 cherry-picks onto minor-line GA ==="
+echo "=== release-rc.sh: patch rc1 cherry-picks onto previous patch GA ==="
 cd "$REPO"
 write_pr_data "101:$PRA_SHA:2024-01-01T00:00:00Z:rc-backport-1.0.1"
 rm -f "$STUB_DATA/labeled.log"
 OUT="$("$RUN_RC" "$RC_SCRIPT" 1.0.1 rc1 --push 2>&1)"; EXIT=$?
 assert_exit "patch rc1 tags successfully" 0 "$EXIT"
-assert_contains "patch rc1 names minor-line GA base" "$OUT" "Cherry-pick base: v1.0.0 (minor-line GA)"
+assert_contains "patch rc1 names previous patch GA base" "$OUT" "Cherry-pick base: v1.0.0 (previous patch GA)"
 if [ "$(git show v1.0.1-rc1:file1.txt 2>/dev/null)" = "line1-changed-by-A" ]; then ok "patch rc1 tag contains labeled PR"; else fail "patch rc1 tag missing labeled PR"; fi
 if git -C "$ORIGIN" tag -l | grep -qx v1.0.1-rc1; then ok "patch rc1 tag pushed to origin"; else fail "patch rc1 tag not on origin"; fi
+
+echo "=== release-rc.sh: second patch rc1 inherits earlier patch fixes ==="
+write_pr_data "102:$PRB_SHA:2024-01-02T00:00:00Z:rc-backport-1.0.2"
+OUT="$("$RUN_RC" "$RC_SCRIPT" 1.0.2 rc1 2>&1)"; EXIT=$?
+assert_exit "1.0.2 rc1 fails without v1.0.1 GA" 4 "$EXIT"
+assert_contains "missing previous patch GA is explained" "$OUT" "release v1.0.1 first"
+git tag v1.0.1 "$(git rev-parse v1.0.1-rc1^{commit})"
+OUT="$("$RUN_RC" "$RC_SCRIPT" 1.0.2 rc1 2>&1)"; EXIT=$?
+assert_exit "1.0.2 rc1 tags successfully" 0 "$EXIT"
+assert_contains "1.0.2 rc1 bases on v1.0.1" "$OUT" "Cherry-pick base: v1.0.1 (previous patch GA)"
+if [ "$(git show v1.0.2-rc1:file1.txt 2>/dev/null)" = "line1-changed-by-A" ]; then ok "1.0.2 rc1 keeps fix shipped in 1.0.1"; else fail "1.0.2 rc1 dropped fix shipped in 1.0.1"; fi
+if git show v1.0.2-rc1:file2.txt 2>/dev/null | grep -qx feature-b; then ok "1.0.2 rc1 contains its own labeled PR"; else fail "1.0.2 rc1 missing its own labeled PR"; fi
 
 echo "=== release-rc.sh: happy path (squash + merge-commit + rebase-merge) ==="
 cd "$REPO"

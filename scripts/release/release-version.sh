@@ -54,10 +54,12 @@ function version_patch_number {
     echo "$((10#${patch:-0}))"
 }
 
-# version_minor_ga_tag <version>
-# Echoes the minor-line GA tag vMAJOR.MINOR.0 (e.g. 6.4.1 -> v6.4.0).
-function version_minor_ga_tag {
-    local major minor _patch
-    IFS='.' read -r major minor _patch <<< "$1"
-    echo "v${major}.${minor}.0"
+# version_previous_ga_tag <version>
+# Echoes the GA tag of the preceding patch in the same minor line, vMAJOR.MINOR.(PATCH-1)
+# (e.g. 6.4.1 -> v6.4.0, 6.4.2 -> v6.4.1), so each patch line inherits every fix
+# shipped in earlier patches. Only meaningful for PATCH > 0.
+function version_previous_ga_tag {
+    local major minor patch
+    IFS='.' read -r major minor patch <<< "$1"
+    echo "v${major}.${minor}.$((10#${patch} - 1))"
 }

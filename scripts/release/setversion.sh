@@ -85,7 +85,7 @@ if [ "$1" == "--tag" ]; then
 
     if RC_NUM="$(parse_rc_number "$VTAG")" && [ "$RC_NUM" -eq 1 ] && [ "$(version_patch_number "$VNUM")" -gt 0 ]; then
         echo "Error: patch-release rc1 is not created by setversion.sh."
-        echo "Use scripts/release/release-rc.sh $VNUM rc1 instead (cherry-picks onto minor-line GA)."
+        echo "Use scripts/release/release-rc.sh $VNUM rc1 instead (cherry-picks onto the previous patch GA)."
         exit 13
     fi
 

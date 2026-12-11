@@ -11,8 +11,8 @@
 # handle_conflicts_and_exit) rather than guarding against races with a second run.
 #
 # Cherry-picks every merged PR labeled $RC_BACKPORT_LABEL, in merge order, onto the
-# previous base ($PREV_TAG: prior RC for the same version, or minor-line GA for patch
-# rc1), regardless of merge strategy (see classify_cherry_pick_target),
+# previous base ($PREV_TAG: prior RC for the same version, or the previous patch GA
+# vX.Y.(P-1) for patch rc1), regardless of merge strategy (see classify_cherry_pick_target),
 # and only tags the result if every one applied - a release tag must represent the
 # complete labeled set, never a partial one. Resuming a prior CONFLICT (see
 # resolve_base_and_resume/process_labeled_prs) re-verifies rather than re-picks.
@@ -35,7 +35,7 @@ function usage {
     echo ""
     echo "  <version>  MAJOR.MINOR.PATCH, e.g. 7.4.10"
     echo "  <rc#>      rc2+ for minor releases; rc1+ for patch releases (PATCH > 0)."
-    echo "             Patch rc1 cherry-picks onto vMAJOR.MINOR.0 (minor-line GA)."
+    echo "             Patch rc1 cherry-picks onto the previous patch GA vMAJOR.MINOR.(PATCH-1)."
     echo "             Minor rc1/alpha#/GA use setversion.sh, not this script."
     echo "             If rescue/<tag> already exists for this <version>/<rc#>, it's finished"
     echo "             (verified, then tagged) instead of starting the backport over."
@@ -99,7 +99,7 @@ function validate_and_resolve_version {
     # shellcheck source=./release-tag.sh
     source "$RELEASE_TAG_SH"  # provides create_and_push_tag() and a dry-run-aware git() wrapper
     # shellcheck source=./release-version.sh
-    source "$RELEASE_VERSION_SH"  # provides validate_version_format, parse_rc_number, version_tag_name, version_patch_number, version_minor_ga_tag
+    source "$RELEASE_VERSION_SH"  # provides validate_version_format, parse_rc_number, version_tag_name, version_patch_number, version_previous_ga_tag
 
     # Extends the git() wrapper's read-only list (it re-reads this on every call).
     # `fetch`/`checkout`/`cherry-pick` all run for real under --dry-run: they're
@@ -135,8 +135,10 @@ function validate_and_resolve_version {
     # same normalized way) would never find - silently breaking the lineage.
     NEW_TAG="$(version_tag_name "$VERSION" "rc$NEW_RC_NUM")"
     if [ "$NEW_RC_NUM" -eq 1 ]; then
-        # Patch rc1: backport onto the shipped minor GA (v6.4.0 for a 6.4.1 patch line).
-        PREV_TAG="$(version_minor_ga_tag "$VERSION")"
+        # Patch rc1: backport onto the previous patch GA (v6.4.0 for 6.4.1, v6.4.1 for
+        # 6.4.2), never vX.Y.0 directly - otherwise fixes shipped in earlier patches
+        # (labeled only for their own version) would silently drop out.
+        PREV_TAG="$(version_previous_ga_tag "$VERSION")"
     else
         PREV_RC_NUM=$((NEW_RC_NUM - 1))
         PREV_TAG="$(version_tag_name "$VERSION" "rc$PREV_RC_NUM")"
@@ -160,7 +162,7 @@ function validate_and_resolve_version {
 
     echo "New RC tag:      $NEW_TAG"
     if [ "$NEW_RC_NUM" -eq 1 ] && [ "$PATCH_NUM" -gt 0 ]; then
-        echo "Cherry-pick base: $PREV_TAG (minor-line GA)"
+        echo "Cherry-pick base: $PREV_TAG (previous patch GA)"
     else
         echo "Previous RC tag: $PREV_TAG"
     fi
@@ -195,6 +197,9 @@ function resolve_base_and_resume {
 
     if ! git rev-parse --verify "refs/tags/$PREV_TAG^{commit}" >/dev/null 2>&1; then
         echo "Error: cherry-pick base tag '$PREV_TAG' not found. Cannot determine base commit."
+        if [ "$NEW_RC_NUM" -eq 1 ]; then
+            echo "Patch rc1 builds on the previous patch's GA - release $PREV_TAG first."
+        fi
         exit 4
     fi
     PREV_COMMIT="$(git rev-parse "refs/tags/$PREV_TAG^{commit}")"

@@ -11,7 +11,7 @@ Invoked by a single Rundeck job, run by one operator at a time - not designed fo
 | `releaseType` | Script | Commit input |
 |---|---|---|
 | `alpha1`, `alpha2`, `rc1` (minor `X.Y.0`) | `setversion.sh --tag <version> <type> <commit>` | **Required** - no prior RC tag for that version yet |
-| `rc1` (patch `X.Y.P`, `P > 0`) | `release-rc.sh <version> rc1` | **Forbidden** - base is minor-line GA `vX.Y.0`, then labeled PRs are cherry-picked |
+| `rc1` (patch `X.Y.P`, `P > 0`) | `release-rc.sh <version> rc1` | **Forbidden** - base is the previous patch GA `vX.Y.(P-1)` (e.g. `v6.4.0` for 6.4.1, `v6.4.1` for 6.4.2), then labeled PRs are cherry-picked |
 | `GA` | `setversion.sh --tag <version> GA` | **Forbidden** - re-tags the highest existing RC for the version |
 | `rc2`, `rc3`, ... | `release-rc.sh <version> <rc#>` | **Forbidden** - resolved automatically (previous RC tag, or an existing `rescue/<tag>` branch) |
 
@@ -19,7 +19,7 @@ The Rundeck job fails fast on a mismatched `releaseType`/commit combination, bef
 
 ## The label system
 
-- **`rc-backport-<version>`** (e.g. `rc-backport-6.2.0`, `rc-backport-6.4.1`) - applied by a human to a merged PR to mark it for backport into that version's RC line. Scoped to the full version (not just major.minor, and not tied to a specific rc number). For **minor** releases, automated cherry-pick runs from **rc2** onward (rc1 is an explicit commit via `setversion.sh`). For **patch** releases (`PATCH > 0`), automation includes **rc1**, which cherry-picks onto **`vMAJOR.MINOR.0`** (minor-line GA), then rc2+ continues from the prior patch RC tag as usual.
+- **`rc-backport-<version>`** (e.g. `rc-backport-6.2.0`, `rc-backport-6.4.1`) - applied by a human to a merged PR to mark it for backport into that version's RC line. Scoped to the full version (not just major.minor, and not tied to a specific rc number). For **minor** releases, automated cherry-pick runs from **rc2** onward (rc1 is an explicit commit via `setversion.sh`). For **patch** releases (`PATCH > 0`), automation includes **rc1**, which cherry-picks onto the **previous patch GA `vMAJOR.MINOR.(PATCH-1)`** - so fixes from earlier patches carry forward without relabeling, and that GA must exist first (exit 4 otherwise) - then rc2+ continues from the prior patch RC tag as usual.
 - **`rc-backport-<version>-applied`** - applied by the script once a PR is confirmed part of a tagged (or about-to-be-tagged) RC. Authoritative "already applied" signal, checked before the cherry-pick trailer. **If you ever manually cherry-pick a labeled PR into the RC lineage yourself, push the branch or tag it lives on FIRST, then add this label** (never before pushing - see Scenario 4 for why) - the next run doesn't know a PR is in unless the label or trailer says so, and will otherwise try to re-apply it. The script itself only ever adds this label **after `--push` and after the tag genuinely exists** - never speculatively - since a local-only tag can vanish with the checkout while the label would remain, durable and visible to everyone, on GitHub.
 - Not to be confused with the pre-existing, unrelated **`backport-completed`** label (paired with `auto-backport`/`backport-to-release/X.Y.x`), which belongs to a different system entirely: backporting merged PRs to maintenance branches post-GA.
 
@@ -120,7 +120,7 @@ release-rc.sh 6.2.0 rc3 --push
 
 ```
 setversion.sh --tag 6.2.0 rc1 <commit> --push   # minor rc1 - commit required
-release-rc.sh 6.4.1 rc1 --push                  # patch rc1 - base v6.4.0 GA, labeled PRs cherry-picked
+release-rc.sh 6.4.1 rc1 --push                  # patch rc1 - base v6.4.0 GA (6.4.2 rc1 would use v6.4.1)
 setversion.sh --tag 6.2.0 GA --push             # GA - no commit, re-tags the highest existing RC
 ```
 
