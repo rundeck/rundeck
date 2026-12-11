@@ -858,11 +858,11 @@ filters:
       branches: {ignore: /.*/}
       tags: {only: '/^v.*/'}
 
-  # GA-only tags: matches v1.2.3 but NOT v1.2.3-rc1, v1.2.3-alpha1, etc. (RUN-4570)
+  # GA and alpha tags: matches v1.2.3 and v1.2.3-alpha1 but NOT v1.2.3-rc1 (RUN-4570)
   ga-tags: &filter-ga-tags
     filters:
       branches: {ignore: /.*/}
-      tags: {only: '/^v\d+\.\d+\.\d+$/'}
+      tags: {only: '/^v\d+\.\d+\.\d+(-alpha\d+)?$/'}
 
 workflows:
 
