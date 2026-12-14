@@ -18,8 +18,10 @@ import * as PtToastStories from "./PtToast.stories";
 
 ## Import
 
-You normally don't import the component: every page using the base layout already has one
-`PtToast` (mounted by the `central` bundle). Show a toast from anywhere, including Pro widgets:
+There is nothing to set up. Don't import or place `PtToast`: every page using the base layout
+already has one, mounted by the `central` bundle. Call `showToast()` from any component on those
+pages, including Pro widgets. Pages without the base layout (login, error pages) have no toast
+area, so `showToast()` does nothing there.
 
 ```ts
 import { showToast } from "@rundeck/ui-trellis/src/library/components/primeVue/PtToast/showToast";
