@@ -1,7 +1,36 @@
 .p-message {
   border-width: 0 0 0 6px;
   border-style: solid;
+  border-radius: 0;
   color: var(--colors-gray-800);
+
+  .p-message-content {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .p-message-icon {
+    flex: 0 0 auto;
+    width: 21px;
+    height: 21px;
+    font-size: 21px;
+    line-height: 21px;
+  }
+
+  .p-message-close-button {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+
+    .p-message-close-icon {
+      width: 14px;
+      height: 14px;
+    }
+  }
 
   /*
      * PrimeVue's own runtime-injected `.p-message` rule sets an
@@ -26,7 +55,7 @@
   }
 
   .p-message-icon,
-  .p-message-close {
+  .p-message-close-button {
     color: var(--colors-gray-800);
   }
 
@@ -46,7 +75,7 @@
     border-color: var(--colors-green-600);
     color: var(--colors-gray-800);
 
-    .p-message-close:focus-visible {
+    .p-message-close-button:focus-visible {
       box-shadow: 0 0 0 0.2rem var(--colors-green-600);
     }
   }
@@ -56,7 +85,7 @@
     border-color: var(--colors-blue-600-original);
     color: var(--colors-gray-800);
 
-    .p-message-close:focus-visible {
+    .p-message-close-button:focus-visible {
       box-shadow: 0 0 0 0.2rem var(--colors-blue-600-original);
     }
   }
@@ -66,18 +95,18 @@
     border-color: var(--colors-orange-600);
     color: var(--colors-gray-800);
 
-    .p-message-close:focus-visible {
+    .p-message-close-button:focus-visible {
       box-shadow: 0 0 0 0.2rem var(--colors-orange-600);
     }
   }
 
   &.p-message-error {
-    background: var(--colors-red-100);
-    border-color: var(--colors-red-600);
+    background: var(--colors-red-100-original);
+    border-color: var(--colors-red-600-original);
     color: var(--colors-gray-800);
 
-    .p-message-close:focus-visible {
-      box-shadow: 0 0 0 0.2rem var(--colors-red-600);
+    .p-message-close-button:focus-visible {
+      box-shadow: 0 0 0 0.2rem var(--colors-red-600-original);
     }
   }
 }
