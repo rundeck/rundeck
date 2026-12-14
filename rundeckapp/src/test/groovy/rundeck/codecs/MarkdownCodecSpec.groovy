@@ -249,8 +249,18 @@ class MarkdownCodecSpec extends Specification {
 
         then:
         rendered.contains('one<br />two')
-        rendered.contains('&lt;br onclick=alert(1)&gt;')
+        rendered.contains('&lt;br onclick&#61;alert(1)&gt;')
         !(rendered =~ /(?i)<br[^>]*onclick/).find()
+    }
+
+    def "br inside a quoted attribute value is not treated as a line break"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\nx <br title="<br>"> y')
+
+        then:
+        // only the leading bare br is a break; the whole attributed tag, including the quoted <br>, is escaped
+        rendered.count('<br />') == 1
+        rendered.contains('&lt;br title&#61;&#34;&lt;br&gt;&#34;&gt;')
     }
 
     @Unroll

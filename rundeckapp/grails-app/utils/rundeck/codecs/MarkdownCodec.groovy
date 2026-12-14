@@ -71,6 +71,13 @@ class MarkdownCodec {
     @groovy.transform.CompileStatic
     static class HtmlCommentStrippingRenderer implements NodeRenderer {
         private static final java.util.regex.Pattern BARE_BR = ~/(?i)<br\s*\/?>/
+        /**
+         * Tokenizes a complete HTML tag, respecting quoted attribute values, so a "&lt;br&gt;" inside
+         * {@code <br title="<br>">} is never mistaken for a tag of its own. Group 1 is set only when the
+         * whole tag is a bare br; any other complete tag matches without it and stays escaped text.
+         */
+        private static final java.util.regex.Pattern TAG_TOKEN =
+                ~/(?i)(<br\s*\/?>)|<[a-z\/!?][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>/
         private final CoreHtmlNodeRenderer coreRenderer
         private final HtmlNodeRendererContext context
 
@@ -107,7 +114,7 @@ class MarkdownCodec {
                 return
             }
 
-            if (node instanceof HtmlBlock && BARE_BR.matcher(literal).find()) {
+            if (node instanceof HtmlBlock && containsBareBr(literal)) {
                 // "<br/>\ntext<br/>more" without a blank line is one HTML block (CommonMark type 7).
                 renderBlockWithLineBreaks(literal.trim())
                 return
@@ -126,16 +133,29 @@ class MarkdownCodec {
         private void renderBlockWithLineBreaks(String text) {
             context.writer.line()
             context.writer.tag('p')
-            java.util.regex.Matcher matcher = BARE_BR.matcher(text)
+            java.util.regex.Matcher matcher = TAG_TOKEN.matcher(text)
             int last = 0
             while (matcher.find()) {
-                context.writer.text(text.substring(last, matcher.start()))
-                context.writer.raw('<br />')
-                last = matcher.end()
+                if (matcher.group(1) != null) {
+                    context.writer.text(text.substring(last, matcher.start()))
+                    context.writer.raw('<br />')
+                    last = matcher.end()
+                }
             }
             context.writer.text(text.substring(last))
             context.writer.tag('/p')
             context.writer.line()
+        }
+
+        /** Returns {@code true} when the text holds at least one complete, attribute-free br tag. */
+        private static boolean containsBareBr(String text) {
+            java.util.regex.Matcher matcher = TAG_TOKEN.matcher(text)
+            while (matcher.find()) {
+                if (matcher.group(1) != null) {
+                    return true
+                }
+            }
+            return false
         }
 
         /**
