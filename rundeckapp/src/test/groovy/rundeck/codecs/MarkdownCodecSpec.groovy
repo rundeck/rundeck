@@ -263,6 +263,20 @@ class MarkdownCodecSpec extends Specification {
         rendered.contains('&lt;br title&#61;&#34;&lt;br&gt;&#34;&gt;')
     }
 
+    def "a tag with thousands of quoted attributes does not overflow the stack"() {
+        given:
+        String longTag = '<div ' + ('a="1" ' * 20000) + '>'
+
+        when:
+        String rendered = MarkdownCodec.decodeStr("<br/>\nx ${longTag} y")
+
+        then:
+        noExceptionThrown()
+        rendered.count('<br />') == 1
+        rendered.contains('&lt;div')
+        !rendered.contains('<div')
+    }
+
     @Unroll
     def "br variant #literal with attributes or extras is still escaped"() {
         when:

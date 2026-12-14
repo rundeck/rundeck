@@ -71,13 +71,6 @@ class MarkdownCodec {
     @groovy.transform.CompileStatic
     static class HtmlCommentStrippingRenderer implements NodeRenderer {
         private static final java.util.regex.Pattern BARE_BR = ~/(?i)<br\s*\/?>/
-        /**
-         * Tokenizes a complete HTML tag, respecting quoted attribute values, so a "&lt;br&gt;" inside
-         * {@code <br title="<br>">} is never mistaken for a tag of its own. Group 1 is set only when the
-         * whole tag is a bare br; any other complete tag matches without it and stays escaped text.
-         */
-        private static final java.util.regex.Pattern TAG_TOKEN =
-                ~/(?i)(<br\s*\/?>)|<[a-z\/!?][^>"']*(?:(?:"[^"]*"|'[^']*')[^>"']*)*>/
         private final CoreHtmlNodeRenderer coreRenderer
         private final HtmlNodeRendererContext context
 
@@ -133,29 +126,73 @@ class MarkdownCodec {
         private void renderBlockWithLineBreaks(String text) {
             context.writer.line()
             context.writer.tag('p')
-            java.util.regex.Matcher matcher = TAG_TOKEN.matcher(text)
             int last = 0
-            while (matcher.find()) {
-                if (matcher.group(1) != null) {
-                    context.writer.text(text.substring(last, matcher.start()))
-                    context.writer.raw('<br />')
-                    last = matcher.end()
-                }
+            for (int[] range : bareBrRanges(text)) {
+                context.writer.text(text.substring(last, range[0]))
+                context.writer.raw('<br />')
+                last = range[1]
             }
             context.writer.text(text.substring(last))
             context.writer.tag('/p')
             context.writer.line()
         }
 
-        /** Returns {@code true} when the text holds at least one complete, attribute-free br tag. */
-        private static boolean containsBareBr(String text) {
-            java.util.regex.Matcher matcher = TAG_TOKEN.matcher(text)
-            while (matcher.find()) {
-                if (matcher.group(1) != null) {
-                    return true
+        /**
+         * Finds the bare br tags ({@code <br>}, {@code <br/>}, {@code <br />}) in the text that are not
+         * part of another tag. A complete tag is skipped as a unit with its quoted attribute values, so a
+         * {@code <br>} inside {@code <br title="<br>">} is never reported. This is a linear character scan
+         * rather than a regex, so a tag with thousands of attributes cannot overflow the stack.
+         * ponytail: an unterminated tag rescans to the end, quadratic only on pathological input.
+         *
+         * @return start (inclusive) and end (exclusive) offsets of each bare br tag, in order
+         */
+        static List<int[]> bareBrRanges(String text) {
+            List<int[]> ranges = []
+            int length = text.length()
+            int i = 0
+            while (i < length) {
+                if (text.charAt(i) != ('<' as char)) {
+                    i++
+                    continue
+                }
+                java.util.regex.Matcher br = BARE_BR.matcher(text).region(i, length)
+                if (br.lookingAt()) {
+                    ranges << ([i, br.end()] as int[])
+                    i = br.end()
+                    continue
+                }
+                int end = tagEnd(text, i)
+                i = end > i ? end : i + 1
+            }
+            return ranges
+        }
+
+        /** Returns the offset just past the tag starting at {@code start}, or {@code start} if it is not a complete tag. */
+        private static int tagEnd(String text, int start) {
+            int length = text.length()
+            int i = start + 1
+            if (i >= length || !(Character.isLetter(text.charAt(i)) || '/!?'.indexOf((int) text.charAt(i)) >= 0)) {
+                return start
+            }
+            char quote = 0
+            for (; i < length; i++) {
+                char c = text.charAt(i)
+                if (quote != (char) 0) {
+                    if (c == quote) {
+                        quote = 0
+                    }
+                } else if (c == ('"' as char) || c == ("'" as char)) {
+                    quote = c
+                } else if (c == ('>' as char)) {
+                    return i + 1
                 }
             }
-            return false
+            return start
+        }
+
+        /** Returns {@code true} when the text holds at least one bare br tag outside any other tag. */
+        private static boolean containsBareBr(String text) {
+            return !bareBrRanges(text).isEmpty()
         }
 
         /**
