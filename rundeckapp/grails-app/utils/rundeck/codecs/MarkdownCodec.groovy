@@ -172,34 +172,62 @@ class MarkdownCodec {
                     }
                     break
                 }
-                i = end > i ? end : i + 1
+                if (end <= ABANDONED_BASE) {
+                    // not a real tag (comparison text such as "a<b then"): resume at the br it ran into
+                    i = ABANDONED_BASE - end
+                } else {
+                    i = end > i ? end : i + 1
+                }
             }
             return ranges
         }
 
         private static final int UNTERMINATED = -1
+        /** tagEnd returns {@code ABANDONED_BASE - p} when the scan ran into a bare br at offset p. */
+        private static final int ABANDONED_BASE = -2
 
         /**
-         * Returns the offset just past the tag starting at {@code start}, {@code start} if the character
-         * after {@code <} cannot begin a tag, or {@link #UNTERMINATED} if no closing {@code >} is found.
+         * Returns the offset just past the tag starting at {@code start}; {@code start} if what follows
+         * {@code <} cannot begin a tag; {@link #UNTERMINATED} if no closing {@code >} is found; or
+         * {@code ABANDONED_BASE - p} if a bare br tag at offset {@code p} appears inside it, in which case
+         * it was comparison text, not a tag. Like an HTML parser, a quote opens a value only right after
+         * {@code =}, so an apostrophe in text such as {@code don't} does not swallow what follows.
          */
         private static int tagEnd(String text, int start) {
             int length = text.length()
             int i = start + 1
-            if (i >= length || !(Character.isLetter(text.charAt(i)) || '/!?'.indexOf((int) text.charAt(i)) >= 0)) {
+            if (i >= length) {
+                return start
+            }
+            char first = text.charAt(i)
+            if (Character.isLetter(first)) {
+                while (i < length && (Character.isLetterOrDigit(text.charAt(i)) || text.charAt(i) == ('-' as char))) {
+                    i++
+                }
+                // a tag name ends at whitespace, '/' or '>'; "a<b," is text
+                if (i >= length || !(Character.isWhitespace(text.charAt(i)) || '/>'.indexOf((int) text.charAt(i)) >= 0)) {
+                    return start
+                }
+            } else if ('/!?'.indexOf((int) first) < 0) {
                 return start
             }
             char quote = 0
+            char prev = 0
             for (; i < length; i++) {
                 char c = text.charAt(i)
                 if (quote != (char) 0) {
                     if (c == quote) {
                         quote = 0
                     }
-                } else if (c == ('"' as char) || c == ("'" as char)) {
+                } else if ((c == ('"' as char) || c == ("'" as char)) && prev == ('=' as char)) {
                     quote = c
                 } else if (c == ('>' as char)) {
                     return i + 1
+                } else if (c == ('<' as char) && BARE_BR.matcher(text).region(i, length).lookingAt()) {
+                    return ABANDONED_BASE - i
+                }
+                if (!Character.isWhitespace(c)) {
+                    prev = c
                 }
             }
             return UNTERMINATED

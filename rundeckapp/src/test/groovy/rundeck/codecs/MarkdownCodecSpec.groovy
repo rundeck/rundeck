@@ -278,6 +278,22 @@ class MarkdownCodecSpec extends Specification {
         !rendered.contains('<div')
     }
 
+    @Unroll
+    def "comparison text before a br does not swallow it: #input"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr(input)
+
+        then:
+        rendered.count('<br />') == 2
+        !rendered.contains('&lt;br')
+
+        where:
+        input << ['<br/>\nif a<b then <br> else b>a',
+                  '<br/>\nx<y don\'t <br> it\'s >',
+                  '<br/>\n1 <a 2 > 0 and <br> done',
+                  '<br/>\na<b, c<br>d']
+    }
+
     @Timeout(20)
     def "many unterminated tags render in linear time"() {
         when:
