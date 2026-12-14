@@ -62,6 +62,10 @@ class ContainerPrincipalRoleSource implements AuthorizationRoleSource {
             }
         } else if(principal instanceof AbstractAuthenticationToken) {
             principal.authorities.each {
+                // FACTOR_* authorities (Spring Security 7) describe how the user logged in, not a role
+                if (ContainerRoleSource.isFactorAuthority(it.authority)) {
+                    return
+                }
                 roles.addAll((it.authority).split(" *${Pattern.quote(delimiter)} *")
                         .collect{it.trim()} as List<String>)
             }
