@@ -7,6 +7,8 @@ import PtModal from "./PtModal/PtModal.vue";
 import PtRadioGroup from "./PtRadioGroup/PtRadioGroup.vue";
 import PtSelect from "./PtSelect/PtSelect.vue";
 import PtSelectButton from "./PtSelectButton/PtSelectButton.vue";
+import PtToast from "./PtToast/PtToast.vue";
+import { showToast, TOAST_EVENT } from "./PtToast/showToast";
 
 export {
   PtAutoComplete,
@@ -18,4 +20,7 @@ export {
   PtRadioGroup,
   PtSelect,
   PtSelectButton,
+  PtToast,
+  showToast,
+  TOAST_EVENT,
 };
