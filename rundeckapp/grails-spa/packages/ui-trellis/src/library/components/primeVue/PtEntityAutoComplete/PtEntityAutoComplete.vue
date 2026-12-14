@@ -645,6 +645,13 @@ export default defineComponent({
     z-index: 1;
     top: 50%;
     left: var(--sizes-4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    font-size: 14px;
+    line-height: 14px;
     color: var(--colors-gray-600);
     transform: translateY(-50%);
     pointer-events: none;
