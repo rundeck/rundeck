@@ -9,6 +9,7 @@ import org.rundeck.util.gui.pages.jobs.JobCreatePage
 import org.rundeck.util.gui.pages.jobs.JobListPage
 import org.rundeck.util.gui.pages.jobs.JobShowPage
 import org.rundeck.util.gui.pages.login.LoginPage
+import org.rundeck.util.gui.pages.project.ProjectAclCreatePage
 
 /**
  * A Quartz trigger runs a scheduled job as the user saved on the job, without
@@ -49,13 +50,14 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
     @ExcludePro
     def "scheduled job saved by a user without run access warns on the job page"() {
         given: "a user who may author jobs but not run them schedules one"
+            String jobName = 'job scheduled by a user who cannot run it'
             def login = page LoginPage
             login.go()
             login.login(RESTRICTED_USER, USER_PASSWORD)
             waitForPageLoadComplete()
 
             def jobCreatePage = go JobCreatePage, PROJECT_NAME
-            jobCreatePage.fillBasicJob 'job scheduled by a user who cannot run it'
+            jobCreatePage.fillBasicJob jobName
             jobCreatePage.enableDailySchedule()
             jobCreatePage.clickCreateJob()
             jobCreatePage.waitForUrlToContain('/job/show')
@@ -98,12 +100,18 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
             adminView.executionAclFixLink.isDisplayed()
 
         when: "the remediation link is followed"
-            adminView.executionAclFixLink.click()
+            adminView.openExecutionAclFixLink()
 
         then: "it opens the project ACL editor, pre-filled with the granting policy"
-            adminView.waitForUrlToContain('/admin/acls/create')
+            def aclCreatePage = page(ProjectAclCreatePage, PROJECT_NAME, [nextUi: false])
+            aclCreatePage.validatePage()
+            aclCreatePage.editorText.contains("Allow ${RESTRICTED_USER} to run job")
+            aclCreatePage.editorText.contains('allow:')
+            aclCreatePage.editorText.contains('- run')
+            aclCreatePage.editorText.contains("urn: user:${RESTRICTED_USER}")
 
         cleanup:
+            deleteProjectJobs()
             def topMenuPage = page TopMenuPage
             topMenuPage.logOut()
             waitForPageLoadComplete()
@@ -137,5 +145,17 @@ class ScheduledJobExecutionAclWarningSpec extends SeleniumBase {
             def topMenuPage = page TopMenuPage
             topMenuPage.logOut()
             waitForPageLoadComplete()
+    }
+
+    /**
+     * Deletes every job in the spec's project through the API. Listing the project rather than
+     * tracking a uuid also removes a job whose iteration failed before its uuid was read.
+     */
+    private void deleteProjectJobs() {
+        def jobs = get("/project/${PROJECT_NAME}/jobs", List)
+        jobs.each { job ->
+            def response = doDelete("/job/${(job as Map).id}")
+            assert response.successful : "could not delete job ${(job as Map).id}: ${response.code()}"
+        }
     }
 }
