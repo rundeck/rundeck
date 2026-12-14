@@ -294,6 +294,24 @@ class MarkdownCodecSpec extends Specification {
                   '<br/>\na<b, c<br>d']
     }
 
+    def "a br inside an HTML comment in a mixed block stays text"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\n<!-- <br> -->\ntext')
+
+        then:
+        rendered.count('<br />') == 1
+        rendered.contains('&lt;!-- &lt;br&gt; --&gt;')
+    }
+
+    def "quotes inside an HTML comment do not swallow a real br"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\n<!-- title=" -->\none<br>two\n<!-- " -->')
+
+        then:
+        rendered.count('<br />') == 2
+        rendered.contains('one<br />two')
+    }
+
     @Timeout(20)
     def "many unterminated tags render in linear time"() {
         when:

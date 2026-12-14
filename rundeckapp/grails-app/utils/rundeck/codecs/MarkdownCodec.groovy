@@ -164,7 +164,14 @@ class MarkdownCodec {
                     i = br.end()
                     continue
                 }
-                int end = tagEnd(text, i)
+                int end
+                if (text.startsWith('<!--', i)) {
+                    // a comment is skipped whole: its contents are neither attributes nor markup
+                    int close = text.indexOf('-->', i + 2)
+                    end = close < 0 ? UNTERMINATED : close + 3
+                } else {
+                    end = tagEnd(text, i)
+                }
                 if (end == UNTERMINATED) {
                     java.util.regex.Matcher rest = BARE_BR.matcher(text).region(i + 1, length)
                     while (rest.find()) {
