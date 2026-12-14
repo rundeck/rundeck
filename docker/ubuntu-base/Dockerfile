@@ -19,12 +19,8 @@ FROM ubuntu:22.04@sha256:076e7bf82319619f28dd0aa9c02ab34b055ad37100395b4f49a2ffb
 
 ARG TARGETARCH
 
-# openjdk-17-jre-headless is the historical default CI still passes. That value
-# installs pinned Azul Zulu 17.70.201 (OpenJDK 17.0.21.1) instead of Ubuntu's
-# OpenJDK 17.0.21.0.3, which is affected by CVE-2026-114938. Zulu 17.0.21.1
-# also ships IANA tzdata 2026e, so the Canadian zone overlay is no longer built.
-# Any other value is an Ubuntu apt package name (the JDK 25 CI image).
-ARG JRE_VERSION=openjdk-17-jre-headless
+# Ubuntu apt package name of the runtime. Rundeck requires Java 21.
+ARG JRE_VERSION=openjdk-21-jre-headless
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
@@ -50,21 +46,11 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Install the runtime. See JRE_VERSION above for why the default is Zulu.
+# Install the runtime.
 RUN set -eux; \
     if [ -z "$JRE_VERSION" ]; then echo "Error: JRE_VERSION is not set"; exit 1; fi; \
-    if [ "$JRE_VERSION" = "openjdk-17-jre-headless" ]; then \
-        mkdir -p /usr/share/keyrings; \
-        curl -sSfL https://repos.azul.com/azul-repo.key | gpg --batch --dearmor -o /usr/share/keyrings/azul.gpg; \
-        echo "deb [signed-by=/usr/share/keyrings/azul.gpg] https://repos.azul.com/zulu/deb stable main" > /etc/apt/sources.list.d/zulu.list; \
-        apt-get update; \
-        DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install \
-            zulu17-jre-headless=17.0.21.1-1; \
-        apt-mark hold zulu17-jre-headless zulu17-ca-jre-headless; \
-    else \
-        apt-get update; \
-        DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install "$JRE_VERSION"; \
-    fi; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install "$JRE_VERSION"; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*
 
