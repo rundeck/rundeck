@@ -205,6 +205,61 @@ class MarkdownCodecSpec extends Specification {
         rendered.contains('more')
     }
 
+    def "br inside a table cell renders as a line break"() {
+        given:
+        String md = '| A | B |\n|---|---|\n| one<br/>two | x<br />y<BR>z |'
+
+        when:
+        String rendered = MarkdownCodec.decodeStr(md)
+
+        then:
+        rendered.contains('one<br />two')
+        rendered.contains('x<br />y<br />z')
+        !rendered.contains('&lt;br')
+    }
+
+    def "br outside a table renders as a line break"() {
+        when:
+        String inline = MarkdownCodec.decodeStr('line one<br>line two')
+        String block = MarkdownCodec.decodeStr('para\n\n<br/>\n\nnext')
+
+        then:
+        inline.contains('line one<br />line two')
+        block.contains('<br />')
+        !inline.contains('&lt;br')
+        !block.contains('&lt;br')
+    }
+
+    @Unroll
+    def "br variant #literal with attributes or extras is still escaped"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr("a ${literal} b")
+
+        then:
+        rendered.contains('&lt;br')
+        !(rendered =~ /(?i)<br[^>]*(onclick|style)/).find()
+
+        where:
+        literal << ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>']
+    }
+
+    @Unroll
+    def "isBareLineBreak returns #expected for #literal"() {
+        expect:
+        MarkdownCodec.HtmlCommentStrippingRenderer.isBareLineBreak(literal) == expected
+
+        where:
+        literal            | expected
+        '<br>'             | true
+        '<br/>'            | true
+        '<br />'           | true
+        ' <BR/> '          | true
+        '<br class=x>'     | false
+        '<br/><br/>'       | false
+        '<brx>'            | false
+        null               | false
+    }
+
     @Unroll
     def "isCommentOnly returns #expected for literal #literal"() {
         expect:

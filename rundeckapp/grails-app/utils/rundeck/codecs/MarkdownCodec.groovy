@@ -62,16 +62,20 @@ class MarkdownCodec {
      * <p>
      * Security invariant: for any {@link HtmlBlock} or {@link HtmlInline} node, this renderer
      * either (a) emits nothing at all, when the node's literal consists solely of one or more
-     * complete HTML comments plus whitespace, or (b) delegates entirely to
+     * complete HTML comments plus whitespace, or (b) emits a fixed,
+     * attribute-free {@code <br />} when the literal is exactly a bare line break tag, or (c) delegates entirely to
      * {@link CoreHtmlNodeRenderer}, which escapes the literal because
      * {@link HtmlNodeRendererContext#shouldEscapeHtml()} is {@code true} (RUN-4543). There is no
-     * third branch that could emit raw, unescaped HTML.
+     * other branch that could emit raw, unescaped HTML.
      */
     @groovy.transform.CompileStatic
     static class HtmlCommentStrippingRenderer implements NodeRenderer {
+        private static final java.util.regex.Pattern BARE_BR = ~/(?i)<br\s*\/?>/
         private final CoreHtmlNodeRenderer coreRenderer
+        private final HtmlNodeRendererContext context
 
         HtmlCommentStrippingRenderer(HtmlNodeRendererContext context) {
+            this.context = context
             this.coreRenderer = new CoreHtmlNodeRenderer(context)
         }
 
@@ -97,9 +101,25 @@ class MarkdownCodec {
                 return
             }
 
+            if (isBareLineBreak(literal)) {
+                // Emit a fixed, attribute-free <br /> -- never the literal itself.
+                context.writer.raw('<br />')
+                return
+            }
+
             // Delegate to the core renderer so the literal is escaped exactly as it
             // would be without this customization (escapeHtml(true) stays authoritative).
             coreRenderer.render(node)
+        }
+
+        /**
+         * Returns {@code true} only when the trimmed literal is exactly a bare line break tag:
+         * {@code <br>}, {@code <br/>} or {@code <br />} (case-insensitive), with no attributes.
+         * Used so authors can break lines inside markdown table cells, where real newlines are
+         * impossible. Anything else, e.g. {@code <br onclick=x>}, still falls back to escaping.
+         */
+        static boolean isBareLineBreak(String literal) {
+            return literal != null && BARE_BR.matcher(literal.trim()).matches()
         }
 
         /**
