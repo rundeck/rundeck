@@ -243,6 +243,16 @@ class MarkdownCodecSpec extends Specification {
         !rendered.contains('&lt;br')
     }
 
+    def "bare br tags mid-line inside a multi-line block render as line breaks"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\none<br/>two <br onclick=alert(1)> three')
+
+        then:
+        rendered.contains('one<br />two')
+        rendered.contains('&lt;br onclick=alert(1)&gt;')
+        !(rendered =~ /(?i)<br[^>]*onclick/).find()
+    }
+
     @Unroll
     def "br variant #literal with attributes or extras is still escaped"() {
         when:

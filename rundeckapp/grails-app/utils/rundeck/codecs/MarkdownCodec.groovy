@@ -107,9 +107,9 @@ class MarkdownCodec {
                 return
             }
 
-            if (node instanceof HtmlBlock && literal.readLines().any { String l -> isBareLineBreak(l) }) {
-                // "<br/>\ntext" without a blank line is one HTML block (CommonMark type 7).
-                renderBlockWithLineBreaks(literal)
+            if (node instanceof HtmlBlock && BARE_BR.matcher(literal).find()) {
+                // "<br/>\ntext<br/>more" without a blank line is one HTML block (CommonMark type 7).
+                renderBlockWithLineBreaks(literal.trim())
                 return
             }
 
@@ -119,33 +119,23 @@ class MarkdownCodec {
         }
 
         /**
-         * Renders a multi-line HTML block that contains bare br lines: each bare br line becomes a
-         * fixed {@code <br />}; every other run of lines is escaped as text inside a paragraph,
-         * exactly as {@link CoreHtmlNodeRenderer} would escape it.
+         * Renders a multi-line HTML block that contains bare br tags as one paragraph: each bare br
+         * tag anywhere in the text becomes a fixed {@code <br />}; every other character, including
+         * attributed or unknown tags, is escaped as text exactly as {@link CoreHtmlNodeRenderer} would.
          */
-        private void renderBlockWithLineBreaks(String literal) {
-            List<String> pending = []
-            for (String line : literal.readLines()) {
-                if (isBareLineBreak(line)) {
-                    flushEscapedParagraph(pending)
-                    context.writer.raw('<br />')
-                } else {
-                    pending << line
-                }
+        private void renderBlockWithLineBreaks(String text) {
+            context.writer.line()
+            context.writer.tag('p')
+            java.util.regex.Matcher matcher = BARE_BR.matcher(text)
+            int last = 0
+            while (matcher.find()) {
+                context.writer.text(text.substring(last, matcher.start()))
+                context.writer.raw('<br />')
+                last = matcher.end()
             }
-            flushEscapedParagraph(pending)
-        }
-
-        private void flushEscapedParagraph(List<String> pending) {
-            String text = pending.join('\n')
-            pending.clear()
-            if (text.trim()) {
-                context.writer.line()
-                context.writer.tag('p')
-                context.writer.text(text)
-                context.writer.tag('/p')
-                context.writer.line()
-            }
+            context.writer.text(text.substring(last))
+            context.writer.tag('/p')
+            context.writer.line()
         }
 
         /**
