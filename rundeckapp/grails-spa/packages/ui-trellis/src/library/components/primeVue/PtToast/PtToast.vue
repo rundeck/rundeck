@@ -127,15 +127,19 @@ export default defineComponent({
 
 <!-- eslint-disable-next-line vue/enforce-style-attribute -- PrimeVue teleports the toast to <body>, outside scoped styles -->
 <style lang="scss">
-// The toast is PrimeVue's Toast in unstyled mode: PrimeVue only queues and
-// times the messages, every toast looks exactly like the Rundeck Message.
-// So the only styles here are placement, stacking and the Message fixes below.
 .pt-toast {
   position: fixed;
   display: flex;
   flex-direction: column;
   gap: 8px;
   max-width: calc(100vw - 40px);
+
+  > div {
+    display: flex;
+    flex-direction: column;
+    align-items: inherit;
+    gap: 8px;
+  }
 
   &--top-right {
     top: 20px;
@@ -185,30 +189,29 @@ export default defineComponent({
   .pt-toast__message {
     min-width: 320px;
     max-width: 640px;
-
-    .p-message {
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
-    }
   }
 
-  // Every row in the Message is centred on one line: icon, text, close.
+  .pt-toast__message--compact .p-message-icon {
+    width: 14px;
+    height: 14px;
+    font-size: 14px;
+    line-height: 14px;
+  }
+
   .p-message-content,
   .p-message-text {
     display: flex;
     align-items: center;
   }
 
-  // Message sizes its text in rem, which the app's 10px root font shrinks.
   .p-message-text {
-    gap: 8px;
+    gap: 7px;
     font-size: 14px;
     line-height: 21px;
   }
 
-  // Padding from the QA frames (rounded): the error Message is the full size,
-  // success the compact one-liner. Message's own padding is in rem, too small here.
   .pt-toast__message .p-message-content {
-    padding: 18px 24px;
+    padding: 18px 24px 18px 18px;
   }
 
   .pt-toast__message--compact .p-message-content {
