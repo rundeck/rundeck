@@ -230,6 +230,19 @@ class MarkdownCodecSpec extends Specification {
         !block.contains('&lt;br')
     }
 
+    def "br at the start of a paragraph without a blank line renders as a line break"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\ntext <img src=x onerror=alert(1)>\n<br>\nmore')
+
+        then:
+        rendered.contains('<br />')
+        rendered.contains('text')
+        rendered.contains('more')
+        !rendered.contains('<img')
+        rendered.contains('&lt;img')
+        !rendered.contains('&lt;br')
+    }
+
     @Unroll
     def "br variant #literal with attributes or extras is still escaped"() {
         when:

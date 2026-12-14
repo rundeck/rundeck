@@ -107,9 +107,45 @@ class MarkdownCodec {
                 return
             }
 
+            if (node instanceof HtmlBlock && literal.readLines().any { String l -> isBareLineBreak(l) }) {
+                // "<br/>\ntext" without a blank line is one HTML block (CommonMark type 7).
+                renderBlockWithLineBreaks(literal)
+                return
+            }
+
             // Delegate to the core renderer so the literal is escaped exactly as it
             // would be without this customization (escapeHtml(true) stays authoritative).
             coreRenderer.render(node)
+        }
+
+        /**
+         * Renders a multi-line HTML block that contains bare br lines: each bare br line becomes a
+         * fixed {@code <br />}; every other run of lines is escaped as text inside a paragraph,
+         * exactly as {@link CoreHtmlNodeRenderer} would escape it.
+         */
+        private void renderBlockWithLineBreaks(String literal) {
+            List<String> pending = []
+            for (String line : literal.readLines()) {
+                if (isBareLineBreak(line)) {
+                    flushEscapedParagraph(pending)
+                    context.writer.raw('<br />')
+                } else {
+                    pending << line
+                }
+            }
+            flushEscapedParagraph(pending)
+        }
+
+        private void flushEscapedParagraph(List<String> pending) {
+            String text = pending.join('\n')
+            pending.clear()
+            if (text.trim()) {
+                context.writer.line()
+                context.writer.tag('p')
+                context.writer.text(text)
+                context.writer.tag('/p')
+                context.writer.line()
+            }
         }
 
         /**
