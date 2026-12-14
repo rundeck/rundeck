@@ -18,6 +18,7 @@ package rundeck.codecs
 
 import org.rundeck.util.HtmlTableToMarkdownConverter
 import spock.lang.Specification
+import spock.lang.Timeout
 import spock.lang.Unroll
 
 /**
@@ -275,6 +276,18 @@ class MarkdownCodecSpec extends Specification {
         rendered.count('<br />') == 1
         rendered.contains('&lt;div')
         !rendered.contains('<div')
+    }
+
+    @Timeout(20)
+    def "many unterminated tags render in linear time"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr('<br/>\n' + ('<a ' * 100000) + '" <br>')
+
+        then:
+        rendered.count('<br />') == 2
+        // not '<a': that also matches the <article> wrapper
+        !rendered.contains('<a ')
+        rendered.contains('&lt;a ')
     }
 
     @Unroll

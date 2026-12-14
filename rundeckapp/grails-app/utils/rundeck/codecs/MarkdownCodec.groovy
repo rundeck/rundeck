@@ -141,8 +141,11 @@ class MarkdownCodec {
          * Finds the bare br tags ({@code <br>}, {@code <br/>}, {@code <br />}) in the text that are not
          * part of another tag. A complete tag is skipped as a unit with its quoted attribute values, so a
          * {@code <br>} inside {@code <br title="<br>">} is never reported. This is a linear character scan
-         * rather than a regex, so a tag with thousands of attributes cannot overflow the stack.
-         * ponytail: an unterminated tag rescans to the end, quadratic only on pathological input.
+         * rather than a regex, so a tag with thousands of attributes cannot overflow the stack, and it
+         * never rescans: once a tag turns out to be unterminated the rest of the text is searched for bare
+         * br tags in a single pass, so the total work is linear.
+         * ponytail: inside such an unterminated tag a quoted {@code <br>} is no longer protected; the output
+         * is still the fixed {@code <br />}, never the input, so this is cosmetic, not a safety issue.
          *
          * @return start (inclusive) and end (exclusive) offsets of each bare br tag, in order
          */
@@ -162,12 +165,24 @@ class MarkdownCodec {
                     continue
                 }
                 int end = tagEnd(text, i)
+                if (end == UNTERMINATED) {
+                    java.util.regex.Matcher rest = BARE_BR.matcher(text).region(i + 1, length)
+                    while (rest.find()) {
+                        ranges << ([rest.start(), rest.end()] as int[])
+                    }
+                    break
+                }
                 i = end > i ? end : i + 1
             }
             return ranges
         }
 
-        /** Returns the offset just past the tag starting at {@code start}, or {@code start} if it is not a complete tag. */
+        private static final int UNTERMINATED = -1
+
+        /**
+         * Returns the offset just past the tag starting at {@code start}, {@code start} if the character
+         * after {@code <} cannot begin a tag, or {@link #UNTERMINATED} if no closing {@code >} is found.
+         */
         private static int tagEnd(String text, int start) {
             int length = text.length()
             int i = start + 1
@@ -187,7 +202,7 @@ class MarkdownCodec {
                     return i + 1
                 }
             }
-            return start
+            return UNTERMINATED
         }
 
         /** Returns {@code true} when the text holds at least one bare br tag outside any other tag. */
