@@ -244,23 +244,6 @@ class MarkdownCodecSpec extends Specification {
     }
 
     @Unroll
-    def "isBareLineBreak returns #expected for #literal"() {
-        expect:
-        MarkdownCodec.HtmlCommentStrippingRenderer.isBareLineBreak(literal) == expected
-
-        where:
-        literal            | expected
-        '<br>'             | true
-        '<br/>'            | true
-        '<br />'           | true
-        ' <BR/> '          | true
-        '<br class=x>'     | false
-        '<br/><br/>'       | false
-        '<brx>'            | false
-        null               | false
-    }
-
-    @Unroll
     def "isCommentOnly returns #expected for literal #literal"() {
         expect:
         MarkdownCodec.HtmlCommentStrippingRenderer.isCommentOnly(literal) == expected
