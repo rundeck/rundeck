@@ -31,6 +31,7 @@
       :readonly="readonly"
       :maxlength="maxlength"
       :autocomplete="autocomplete"
+      :required="required"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabelledby"
       @focus="onFocus"
@@ -55,6 +56,8 @@
         :maxlength="maxlength"
         :autocomplete="autocomplete"
         :type="type"
+        :min="min"
+        :required="required"
         :aria-label="ariaLabel"
         :aria-labelledby="ariaLabelledby"
         @focus="onFocus"
@@ -78,6 +81,8 @@
       :maxlength="maxlength"
       :autocomplete="autocomplete"
       :type="type"
+      :min="min"
+      :required="required"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabelledby"
       @focus="onFocus"
@@ -171,6 +176,16 @@ export default defineComponent({
     maxlength: {
       type: Number,
       default: undefined,
+    },
+    /** Lowest value accepted when `type` is "number". */
+    min: {
+      type: [Number, String] as PropType<number | string | undefined>,
+      default: undefined,
+    },
+    /** Marks the field as required for the browser and assistive technology. */
+    required: {
+      type: Boolean,
+      default: false,
     },
     autocomplete: {
       type: String,
