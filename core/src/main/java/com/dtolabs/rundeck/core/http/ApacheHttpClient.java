@@ -23,18 +23,33 @@ import org.apache.http.client.AuthCache;
 import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.*;
 import org.apache.http.client.protocol.HttpClientContext;
+import org.apache.http.config.Registry;
+import org.apache.http.config.RegistryBuilder;
+import org.apache.http.conn.DnsResolver;
+import org.apache.http.conn.socket.ConnectionSocketFactory;
+import org.apache.http.conn.socket.PlainConnectionSocketFactory;
+import org.apache.http.conn.ssl.SSLConnectionSocketFactory;
 import org.apache.http.entity.ContentType;
 import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.auth.BasicScheme;
 import org.apache.http.impl.client.*;
+import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
 import org.apache.http.impl.conn.SystemDefaultRoutePlanner;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class ApacheHttpClient implements HttpClient<HttpResponse> {
+    private static final Logger LOG = LoggerFactory.getLogger(ApacheHttpClient.class);
 
     HttpClientBuilder clientBuilder =
             HttpClients.custom()
@@ -47,6 +62,7 @@ public class ApacheHttpClient implements HttpClient<HttpResponse> {
     HttpRequestBase request = null;
     URI                uri;
     Map<String,String> headers = new HashMap<>();
+    DestinationResolver destinationResolver = null;
 
     @Override
     public HttpClient<HttpResponse> setUri(final URI uri) {
@@ -58,6 +74,21 @@ public class ApacheHttpClient implements HttpClient<HttpResponse> {
     @Override
     public HttpClient<HttpResponse> setFollowRedirects(final boolean redirects) {
         rqConfigBuilder.setRedirectsEnabled(redirects);
+        return this;
+    }
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The resolver is applied to direct connections. When a proxy is selected for the request the
+     * target host is resolved by the proxy, so the resolver cannot be enforced at connect time. If the
+     * resolver has blocking enabled the client then fails closed: the target host is resolved locally
+     * and validated before the request is sent, and the request is rejected with a
+     * {@link DestinationNotAllowedException} when the host is not permitted or cannot be resolved.
+     */
+    @Override
+    public HttpClient<HttpResponse> setDestinationResolver(final DestinationResolver resolver) {
+        this.destinationResolver = resolver;
         return this;
     }
 
@@ -117,10 +148,69 @@ public class ApacheHttpClient implements HttpClient<HttpResponse> {
     public void execute(RequestProcessor<HttpResponse> processor) throws Exception {
         if(uri == null) throw new IllegalStateException("The URI must be set before executing the request");
 
+        if (destinationResolver != null) {
+            if (isDirect(uri)) {
+                clientBuilder.setConnectionManager(validatingConnectionManager(destinationResolver));
+            } else if (destinationResolver.isBlockingEnabled()) {
+                assertProxiedDestinationAllowed(destinationResolver, uri);
+            }
+        }
         try (CloseableHttpClient client = clientBuilder.setDefaultRequestConfig(rqConfigBuilder.build()).build()) {
             headers.forEach((n, v) -> request.addHeader(n, v));
             HttpResponse rsp = clientContext != null ? client.execute(request, clientContext) : client.execute(request);
             processor.accept(rsp);
         }
+    }
+
+    /**
+     * Validates the target of a request that is sent through a proxy. The proxy resolves the host, so the
+     * only protection available is to resolve it here first; a host that cannot be resolved locally
+     * cannot be validated and is rejected.
+     */
+    private static void assertProxiedDestinationAllowed(final DestinationResolver resolver, final URI target)
+            throws IOException
+    {
+        String host = target.getHost();
+        LOG.warn("Request to {} uses a proxy: the destination is validated by local DNS resolution only", host);
+        if (host == null || host.isEmpty()) {
+            throw new DestinationNotAllowedException(RemoteUrlGuard.HOST_NOT_ALLOWED);
+        }
+        try {
+            resolver.resolve(host);
+        } catch (UnknownHostException e) {
+            LOG.warn("Rejected host {}: it cannot be resolved locally for validation", host);
+            throw new DestinationNotAllowedException(RemoteUrlGuard.HOST_NOT_ALLOWED);
+        }
+    }
+
+    private static boolean isDirect(final URI target) {
+        ProxySelector selector = ProxySelector.getDefault();
+        if (selector == null) {
+            return true;
+        }
+        List<Proxy> proxies = selector.select(target);
+        return proxies == null || proxies.isEmpty() || proxies.get(0).type() == Proxy.Type.DIRECT;
+    }
+
+    private static PoolingHttpClientConnectionManager validatingConnectionManager(
+            final DestinationResolver resolver
+    )
+    {
+        DnsResolver dnsResolver = host -> {
+            try {
+                return resolver.resolve(host);
+            } catch (UnknownHostException e) {
+                throw e;
+            } catch (IOException e) {
+                UnknownHostException blocked = new UnknownHostException(e.getMessage());
+                blocked.initCause(e);
+                throw blocked;
+            }
+        };
+        Registry<ConnectionSocketFactory> registry = RegistryBuilder.<ConnectionSocketFactory>create()
+                .register("http", PlainConnectionSocketFactory.getSocketFactory())
+                .register("https", SSLConnectionSocketFactory.getSystemSocketFactory())
+                .build();
+        return new PoolingHttpClientConnectionManager(registry, null, null, dnsResolver, -1, TimeUnit.MILLISECONDS);
     }
 }
