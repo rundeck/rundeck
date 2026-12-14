@@ -282,11 +282,13 @@ export default defineComponent({
 .p-inputicon {
   position: absolute;
   top: 50%;
-  transform: translateY(-25%);
+  margin-top: 0;
+  transform: translateY(-50%);
   color: var(--colors-gray-500);
-  width: var(--sizes-6);
-  height: var(--sizes-6);
+  width: 14px;
+  height: 14px;
   font-size: 14px;
+  line-height: 14px;
   z-index: 1;
   display: flex;
   align-items: center;
