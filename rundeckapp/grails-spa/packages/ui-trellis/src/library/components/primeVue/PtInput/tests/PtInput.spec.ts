@@ -293,4 +293,23 @@ describe("PtInput", () => {
       );
     });
   });
+  describe("number limits and required", () => {
+    it("passes min and required to the input so the browser enforces them", async () => {
+      const wrapper = await createWrapper({
+        type: "number",
+        min: 1,
+        required: true,
+      });
+      const input = wrapper.find('[data-testid="pt-input-field"]');
+      expect(input.attributes("min")).toBe("1");
+      expect(input.attributes("required")).toBeDefined();
+    });
+
+    it("leaves the input optional by default", async () => {
+      const wrapper = await createWrapper();
+      const input = wrapper.find('[data-testid="pt-input-field"]');
+      expect(input.attributes("required")).toBeUndefined();
+      expect(input.attributes("min")).toBeUndefined();
+    });
+  });
 });
