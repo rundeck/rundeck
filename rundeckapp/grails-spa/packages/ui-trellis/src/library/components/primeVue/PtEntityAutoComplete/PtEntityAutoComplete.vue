@@ -44,6 +44,7 @@
         :empty-selection-message="multipleSelectionAnnouncement"
         :pt="inputPassThrough"
         :scroll-height="scrollHeight"
+        :overlay-class="overlayClass"
         @update:model-value="onValueUpdate"
         @complete="onComplete"
         @option-select="onOptionSelect"
@@ -206,6 +207,11 @@ export default defineComponent({
     scrollHeight: {
       type: String,
       default: "14rem",
+    },
+    /** Extra class for the suggestions overlay, which renders outside the component. */
+    overlayClass: {
+      type: String,
+      default: undefined,
     },
     /** Minimum characters before suggestions load; 0 also opens on focus. */
     minChars: {

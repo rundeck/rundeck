@@ -299,6 +299,16 @@ describe("PtEntityAutoComplete", () => {
       );
     });
 
+    it("forwards overlayClass to PrimeVue AutoComplete", async () => {
+      const wrapper = await createMultipleWrapper([], {
+        overlayClass: "my-overlay",
+      });
+
+      expect(wrapper.findComponent(AutoComplete).props("overlayClass")).toBe(
+        "my-overlay",
+      );
+    });
+
     it("renders the empty slot when supplied and a search returns no matches, and hides it below minChars", async () => {
       jest.useFakeTimers();
       const search = jest
