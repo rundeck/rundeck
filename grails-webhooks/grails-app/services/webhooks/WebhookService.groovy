@@ -215,6 +215,12 @@ class WebhookService {
                 } catch (Exception e) {
                     return [err: "Failed to update Auth Token roles: "+e.message]
                 }
+            } else if(!hookData.importData) {
+                Map retainedTokenError = authorizeRetainedWebhookToken(authContext, hook)
+                if(retainedTokenError) {
+                    return retainedTokenError
+                }
+                validateNulls(hook, saveWebhookRequest)
             }
         } else {
             String checkUser = hookData.user ?: authContext.username
@@ -296,6 +302,37 @@ class WebhookService {
             }
             return [err: saveWebhookResponse.errors]
         }
+    }
+
+    /**
+     * Authorizes an update that keeps the webhook's current auth token.
+     * <p>
+     * {@code saveHook} calls {@code updateAuthRoles} only when the request includes roles.
+     * Omitting roles skipped that check and stored the new plugin config on the original token.
+     * This uses the token's current owner and roles, and rejects the save when the caller
+     * is not allowed to administer them.
+     *
+     * @param authContext caller performing the update
+     * @param hook existing webhook
+     * @return error map when the update must be rejected, or {@code null} when it may continue
+     */
+    Map authorizeRetainedWebhookToken(UserAndRolesAuthContext authContext, RdWebhook hook) {
+        if(!hook?.authToken) {
+            return null
+        }
+        AuthenticationToken token = rundeckAuthTokenManagerService.getTokenWithType(
+                hook.authToken,
+                AuthTokenType.WEBHOOK
+        )
+        if(!token) {
+            return [err: "Failed to update Auth Token roles: Webhook auth token was not found"]
+        }
+        def check = apiService.checkTokenAuthorization(authContext, token.ownerName, token.authRolesSet)
+        if(!check?.authorized) {
+            String message = check?.message ?: "Unauthorized: modify token roles"
+            return [err: "Failed to update Auth Token roles: " + message]
+        }
+        return null
     }
 
     boolean importIsAllowed(String token, Map hookData) {

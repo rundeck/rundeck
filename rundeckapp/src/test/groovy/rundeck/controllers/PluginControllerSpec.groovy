@@ -40,6 +40,7 @@ import rundeck.services.PluginService
 import rundeck.services.UiPluginService
 import rundeck.services.FrameworkService
 import spock.lang.Specification
+import com.dtolabs.rundeck.app.support.PluginResourceReq
 import spock.lang.Unroll
 
 import jakarta.servlet.http.HttpServletResponse
@@ -820,6 +821,32 @@ class PluginControllerSpec extends Specification implements ControllerUnitTest<P
         then:
         1 * controller.featureService.featurePresent(_) >> true
         response.text == '{"err":"Plugin Security Enabled"}'
+    }
+
+    @Unroll
+    def "#action reads service, name and path from params when the command object lacks them"() {
+        given:
+        controller.uiPluginService = Mock(UiPluginService)
+        params.service = 'UI'
+        params.name = 'a-plugin'
+        params.path = 'js/a.js'
+        def req = new PluginResourceReq()
+
+        when:
+        controller."$action"(req)
+
+        then:
+        response.status == 404
+        (0..1) * controller.uiPluginService.openResourceForPlugin('UI', 'a-plugin', 'js/a.js') >> null
+        (0..1) * controller.uiPluginService.getMessagesFor('UI', 'a-plugin', 'js/a.js', _) >> null
+        req.service == 'UI'
+        req.name == 'a-plugin'
+        req.path == 'js/a.js'
+        !req.hasErrors()
+
+        where:
+        action       | _
+        'pluginFile' | _
     }
 
     def "plugin detail for ui plugin"() {
