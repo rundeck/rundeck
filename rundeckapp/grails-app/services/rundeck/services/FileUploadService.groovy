@@ -14,6 +14,8 @@ import org.rundeck.util.SHAInputStream
 import org.rundeck.util.SHAOutputStream
 import org.rundeck.util.Sizes
 import org.rundeck.util.ThresholdInputStream
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.validation.Errors
 import rundeck.Execution
 import rundeck.JobFileRecord
@@ -288,13 +290,26 @@ class FileUploadService {
 
 
     def deleteRecord(JobFileRecord record) {
-        def plugin = getPlugin()
         def reference = record.storageReference
-        if (plugin.hasFile(reference)) {
-            plugin.transitionState(reference, FileUploadPlugin.ExternalState.Deleted)
-        }
-        removeLocalFile(reference)
         record.delete()
+        Closure physicalDelete = {
+            def plugin = getPlugin()
+            if (plugin.hasFile(reference)) {
+                plugin.transitionState(reference, FileUploadPlugin.ExternalState.Deleted)
+            }
+            removeLocalFile(reference)
+        }
+        // defer physical deletion until commit so a rolled-back cleanup keeps usable uploads
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                void afterCommit() {
+                    physicalDelete.call()
+                }
+            })
+        } else {
+            physicalDelete.call()
+        }
     }
 
     def deleteRecordsForExecution(Execution e) {
