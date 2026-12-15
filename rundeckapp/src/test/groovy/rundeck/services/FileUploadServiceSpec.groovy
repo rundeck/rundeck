@@ -27,6 +27,7 @@ import rundeck.Workflow
 import rundeck.events.RdExecutionCompleteEvent
 import rundeck.services.events.ExecutionCompleteEvent
 import rundeck.services.feature.FeatureService
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.Specification
 import spock.lang.Unroll
 
@@ -37,6 +38,45 @@ import spock.lang.Unroll
 class FileUploadServiceSpec extends Specification implements ServiceUnitTest<FileUploadService>, DataTest {
 
     def setupSpec() { mockDomains JobFileRecord, Execution, ScheduledExecution, Workflow, Option, CommandExec }
+
+    def "deleteRecord defers physical upload deletion until commit"() {
+        given:
+        def file = File.createTempFile('upload-delete', '.tmp')
+        service.localFileMap['ref1'] = file
+        def plugin = Mock(FileUploadPlugin)
+        service.metaClass.getPlugin = { -> plugin }
+        def record = Mock(JobFileRecord) { getStorageReference() >> 'ref1' }
+        TransactionSynchronizationManager.initSynchronization()
+
+        when:
+        service.deleteRecord(record)
+
+        then:
+        1 * record.delete()
+        0 * plugin._
+        file.exists()
+
+        when:
+        if (rollback) {
+            TransactionSynchronizationManager.clearSynchronization()
+        } else {
+            TransactionSynchronizationManager.synchronizations.each { it.afterCommit() }
+        }
+
+        then:
+        (rollback ? 0 : 1) * plugin.hasFile('ref1') >> true
+        (rollback ? 0 : 1) * plugin.transitionState('ref1', FileUploadPlugin.ExternalState.Deleted)
+        file.exists() == rollback
+
+        cleanup:
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization()
+        }
+        file.delete()
+
+        where:
+        rollback << [false, true]
+    }
 
     void "create record"() {
         given:
