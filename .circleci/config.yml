@@ -319,7 +319,21 @@ jobs:
       - run-build-step:
           step-name: Build And Push Docker Images
           command: |
-            rundeck_docker_build << parameters.jreVersion >>
+            # The cached remote Docker volume can hold an image whose overlay2
+            # snapshot is gone; BuildKit then fails on the FROM layer even with --no-cache.
+            # Keep the cache normally; on failure, clear it and retry once.
+            # The build runs in a subshell outside any if/|| so errexit still
+            # applies inside rundeck_docker_build and a failed step is not masked.
+            set +e
+            (set -e; rundeck_docker_build << parameters.jreVersion >>)
+            rc=$?
+            set -e
+            if [ $rc -ne 0 ]; then
+              echo "Docker build failed; pruning BuildKit cache and retrying once"
+              docker builder prune -af || true
+              docker image ls -q ubuntu | xargs -r docker image rm -f || true
+              rundeck_docker_build << parameters.jreVersion >>
+            fi
             rundeck_docker_push << parameters.jreVersion >>
       - when:
           condition: << parameters.jre21Publish >>
