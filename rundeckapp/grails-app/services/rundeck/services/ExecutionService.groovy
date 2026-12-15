@@ -16,6 +16,7 @@
 
 package rundeck.services
 
+import grails.async.Promises
 import com.dtolabs.rundeck.core.jobs.ExecutionLifecycleStatus
 import com.dtolabs.rundeck.core.jobs.JobReferenceItem
 import com.dtolabs.rundeck.core.jobs.SubWorkflowExecutionItem
@@ -37,6 +38,7 @@ import com.dtolabs.rundeck.core.authorization.AuthContext
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.common.*
 import com.dtolabs.rundeck.core.config.Features
+import com.dtolabs.rundeck.core.data.DataContext
 import com.dtolabs.rundeck.core.data.SharedDataContextUtils
 import com.dtolabs.rundeck.core.dispatcher.ContextView
 import com.dtolabs.rundeck.core.dispatcher.DataContextUtils
@@ -511,12 +513,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             case 'json':
             default:
                 return apiService.renderSuccessJson(response) {
-                    requestCount = total
-                    allsuccessful = result.successTotal == total
-                    successCount = result.successTotal
-                    failedCount = result.failures ? result.failures.size() : 0
+                    requestCount(total)
+                    allsuccessful(result.successTotal == total)
+                    successCount(result.successTotal)
+                    failedCount(result.failures ? result.failures.size() : 0)
                     if (result.failures) {
-                        failures = result.failures.collect { [message: it.message, id: it.id] }
+                        failures(result.failures.collect { [message: it.message, id: it.id] })
                     }
                 }
                 break
@@ -1359,7 +1361,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                 Map<String, String> args = OptionsParserUtil.parseOptsFromString(execution.argString)
                 ignoreDefaultValuesForSecureOptions(scheduledExecution, extraParams, extraParamsExposed)
                 loadSecureOptionStorageDefaults(scheduledExecution, extraParamsExposed, extraParams, authContext, true,
-                        args, jobcontext, secureOptionNodeDeferred)
+                        args, jobcontext, secureOptionNodeDeferred, { String msg -> loghandler.logWarn(msg) })
             }
             String inputCharset=frameworkService.getDefaultInputCharsetForProject(execution.project)
 
@@ -1612,6 +1614,17 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                 )
             }
             return false;
+        } catch (Exception e) {
+            // Storage plugins (e.g. CyberArk) may throw unchecked errors such as NPE
+            log.error("Error checking key storage path ${storagePath}", e)
+            if (failIfMissing) {
+                throw new ExecutionServiceException(
+                        "Could not read password, storage path ${storagePath}: Key Storage plugin error " +
+                        "(${e.class.simpleName}): ${e.message ?: 'no message'}",
+                        e
+                )
+            }
+            return false
         }
     }
 
@@ -1633,6 +1646,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param secureOptsExposed exposed secure option values
      * @param secureOpts private secure option values
      * @param authContext auth context
+     * @param jobLogWarning optional callback that receives a message for each option whose default value could not
+     *                      be loaded from key storage and was not required to fail the execution, so that it can
+     *                      be written to the job log
      */
     void loadSecureOptionStorageDefaults(
             ScheduledExecution scheduledExecution,
@@ -1642,7 +1658,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             boolean failIfMissingRequired=false,
             Map<String, String> args = null,
             Map<String, String> job = null,
-            Map secureOptionNodeDeferred = null
+            Map secureOptionNodeDeferred = null,
+            Closure jobLogWarning = null
     )
     {
         def found = scheduledExecution.options?.findAll {
@@ -1674,11 +1691,19 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                         password = defStoragePath //to be resolved later
                         exists=true
                     }else {
-                        if(keystore.hasPassword(defStoragePath)){
-                            password = keystore.readPassword(defStoragePath)
-                            exists=true
-                        }else{
-                            failMessage = "path not found"
+                        try {
+                            if(keystore.hasPassword(defStoragePath)){
+                                password = keystore.readPassword(defStoragePath)
+                                exists=true
+                            }else{
+                                failMessage = "path not found"
+                            }
+                        } catch (StorageException e) {
+                            throw e
+                        } catch (Exception e) {
+                            // Storage plugins (e.g. CyberArk) may throw unchecked errors such as NPE
+                            failMessage = "Key Storage plugin error (${e.class.simpleName}): ${e.message ?: 'no message'}"
+                            log.error("Error reading key storage path ${defStoragePath} for option '${it.name}'", e)
                         }
                     }
                     if(exists){
@@ -1705,10 +1730,10 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                                         "path: ${defStoragePath}: ${failMessage}"
                         )
                     } else {
-                        log.warn(
-                                "Option '${it.name}' default value could not be loaded from key storage " +
-                                        "path: ${defStoragePath}: ${failMessage}"
-                        )
+                        String warning = "Option '${it.name}' default value could not be loaded from key storage " +
+                                "path: ${defStoragePath}: ${failMessage}"
+                        log.warn(warning)
+                        jobLogWarning?.call(warning)
                     }
                 }
             }
@@ -2017,6 +2042,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
             ScheduledExecution se,
@@ -2057,6 +2084,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param killAsUser as username
      * @return AbortResult
      */
+    // No transaction: it only authorizes, and abortExecutionDirect must not run inside one.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @CompileStatic
     def abortExecution(
         AuthorizingExecution execution,
@@ -2078,7 +2107,12 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @param user username
      * @param killAsUser as username
      * @return AbortResult
+     * Runs without a transaction even when a caller has one: it can wait up to 30s for a cluster
+     * peer to answer, and sleeps between retries, so no connection is held idle meanwhile. Each
+     * retry of the abortedby update then gets a transaction of its own, which a retry after a
+     * concurrency failure needs.
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     def abortExecutionDirect(
             ScheduledExecution se,
             Execution e,
@@ -2197,7 +2231,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             result.reason = 'Job is not running'
         }
         if (result.abortstate == ABORT_FAILED && forceIncomplete) {
-            cleanupExecution(e, cleanupStatus)
+            Execution.withTransaction {
+                cleanupExecution(e, cleanupStatus)
+            }
             result.abortstate = ABORT_ABORTED
             result.jobstate = EXECUTION_ABORTED
             result.reason = 'Marked as ' + cleanupStatus
@@ -4268,7 +4304,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         jobcontext['user.name'] = jobcontext.username
 
         def secureOptionNodeDeferred = [:]
-        loadSecureOptionStorageDefaults(se, evalSecOpts, evalSecAuthOpts, executionContext.authContext,false,plainOpts,jobcontext, secureOptionNodeDeferred)
+        loadSecureOptionStorageDefaults(se, evalSecOpts, evalSecAuthOpts, executionContext.authContext,false,plainOpts,jobcontext, secureOptionNodeDeferred,
+                { String msg -> executionContext.getExecutionListener()?.log(com.dtolabs.rundeck.core.Constants.WARN_LEVEL, msg) })
 
         //validate the option values
         if(dovalidate){
@@ -4693,7 +4730,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * Execute a subworkflow from the Step (only for Workflow Steps)
      * @param executionContext the execution context
      * @param runnerExecutionItem the runner execution item containing the subworkflow
-     * @return StepExecutionResult
+     * @return StepExecutionResult with nested workflow output copied to the parent context
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     private def runSubworkflowExecutionItem(
@@ -4737,6 +4774,8 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                 return executionUtilService.runRefJobWithTimer(thread, startTime, false, 0)
             }
 
+            copySubworkflowOutput(executionContext, wresult.result)
+
             // Process result after the workflow completes
             if (!wresult.result || !wresult.result.success || wresult.interrupt) {
                 String errors = ""
@@ -4758,6 +4797,25 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             executionContext.getExecutionListener().log(0, msg)
             log.error(msg, e)
             throw new StepException(msg,StepFailureReason.Unknown)
+        }
+    }
+
+    /**
+     * Copies output produced by a nested workflow into the parent step output context.
+     *
+     * @param executionContext parent step execution context
+     * @param workflowResult nested workflow result
+     */
+    private static void copySubworkflowOutput(
+            StepExecutionContext executionContext,
+            Object workflowResult
+    ) {
+        if (!(workflowResult instanceof WorkflowExecutionResult) || !executionContext.outputContext) {
+            return
+        }
+        DataContext aggregateData = workflowResult.sharedContext?.getData(ContextView.global())
+        aggregateData?.getData()?.each { String group, Map<String, String> values ->
+            executionContext.outputContext.addOutput(group, values)
         }
     }
 
@@ -5484,7 +5542,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         def totalCount = result?.size()
         Long maxDuration = timeSpentWithoutRunningExecs?.max()
         Long minDuration = timeSpentWithoutRunningExecs?.min()
-        double avgDuration = totalCount != 0 ? (timeSpentWithoutRunningExecs?.sum() / totalCount) : 0
+        double avgDuration = totalCount != 0 ? ((timeSpentWithoutRunningExecs?.sum() ?: 0) / totalCount) : 0
 
         // Calculate success rate
         def successRate = totalCount != 0 ? (succeededCount / totalCount * 100).round(1) : 0
@@ -5515,7 +5573,19 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
      * @throws StepException
      */
     @Override
-    @NotTransactional
+    // Suspends the class-level transaction for as long as the referenced job runs.
+    //
+    // @NotTransactional does not do this: it only keeps the method from starting a transaction of
+    // its own, so the method ran inside the caller's, and a thread dump during a job reference shows
+    // GrailsTransactionTemplate beneath it for the whole child execution.
+    // A job reference to a 12-minute job therefore held one transaction, idle, for 12 minutes; the
+    // connection does not survive that where the database or a proxy reaps idle sessions, and the
+    // execution failed at the end with "Could not commit Hibernate transaction" -- after the
+    // referenced job had already succeeded.
+    //
+    // NOT_SUPPORTED is what executeWorkflowStep already uses for the same reason, and it suspends
+    // correctly, which is why job references as a plain step were unaffected.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     NodeStepResult executeNodeStep(StepExecutionContext executionContext, NodeStepExecutionItem executionItem,
                                    INodeEntry node) throws NodeStepException {
         if (!(executionItem instanceof JobExecutionItem)) {
@@ -5661,11 +5731,17 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                 workflowData(scheduledExecution.getWorkflowData())
             }
             contextBuilder.authContext(authContext)
-            notificationService.triggerJobNotification(
-                    "failure", scheduledExecution,
-                    [execution: missed,
-                     context  : contextBuilder.build()]
-            )
+            Map content = [execution: missed, context: contextBuilder.build()]
+            String jobUuid = scheduledExecution.uuid
+            // The misfire checker runs this inside one transaction for every misfired trigger, and the
+            // send can wait on SMTP and HTTP with retries. Deliver once that transaction has committed,
+            // so the missed execution is visible to the notification, and on another thread, so no
+            // database connection is held while it waits.
+            ScheduledExecutionService.afterCommit {
+                Promises.task {
+                    notificationService.asyncTriggerJobNotification('failure', jobUuid, content)
+                }
+            }
         }
     }
 

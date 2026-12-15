@@ -1199,6 +1199,44 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         assert !sec.chainModel
     }
 
+    def "api run command reads project from params when the command object lacks it"() {
+        given:
+        controller.apiService = Mock(ApiService)
+        controller.frameworkService = Mock(FrameworkService)
+        params.project = 'urlProject'
+        def cmd = new ApiRunAdhocRequest(exec: 'blah')
+
+        when:
+        controller.apiRunCommandv14(cmd)
+
+        then:
+        1 * controller.apiService.requireApi(*_) >> true
+        0 * controller.apiService.renderErrorFormat(_, { it.code == 'api.error.invalid.request' })
+        1 * controller.frameworkService.existsFrameworkProject('urlProject') >> false
+        1 * controller.apiService.requireExists(_, false, ['project', 'urlProject']) >> false
+        cmd.project == 'urlProject'
+        !cmd.hasErrors()
+    }
+
+    def "run adhoc inline api reads project from params when the command object lacks it"() {
+        given:
+        controller.apiService = Mock(ApiService)
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        params.project = 'urlProject'
+        def cmd = new ApiRunAdhocRequest(exec: 'blah')
+
+        when:
+        controller.runAdhocInlineApi(cmd)
+
+        then:
+        1 * controller.apiService.requireApi(*_) >> true
+        1 * controller.rundeckAuthContextProcessor.getAuthContextForSubjectAndProject(_, 'urlProject') >> {
+            throw new IllegalStateException('stop here')
+        }
+        thrown(IllegalStateException)
+        cmd.project == 'urlProject'
+    }
+
     public void testApiBulkJobDeleteRequest_validation() {
         when:
             def cmd = new ApiBulkJobDeleteRequest()
