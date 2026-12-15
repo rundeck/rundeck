@@ -45,6 +45,9 @@ import LogEntryFlex from "./logEntryFlex.vue";
 import { EventBus } from "../../utilities/vueEventBus";
 import { LogBuilder } from "./logBuilder";
 
+/** Non-reactive pin bookkeeping stored on the component instance. */
+type PinState = { _pinToken?: number; _pinFrame?: number };
+
 export default defineComponent({
   name: "LogNodeChunk",
   components: {
@@ -114,6 +117,8 @@ export default defineComponent({
   data() {
     return {
       emitResize: true as boolean,
+      scrollListenerAdded: false,
+      prevScrollTop: undefined as number | undefined,
     };
   },
   watch: {
@@ -179,12 +184,13 @@ export default defineComponent({
   },
   beforeUnmount() {
     this.stopPinning();
-    const scrollerEl = (this.$refs.scroller as any)?.$el as
-      HTMLElement | undefined;
+    const scrollerEl = (
+      this.$refs.scroller as { $el?: HTMLElement } | undefined
+    )?.$el;
     if (scrollerEl) {
       scrollerEl.removeEventListener("scroll", this.onScrollerScroll);
     }
-    (this as any)._scrollListenerAdded = false;
+    this.scrollListenerAdded = false;
   },
   methods: {
     entryTitle(newEntry: ExecutionOutputEntry) {
@@ -220,7 +226,7 @@ export default defineComponent({
       const lastStep = newEntry.renderedStep[newEntry.renderedStep.length - 1];
       return lastStep ? lastStep.type : "";
     },
-    buildEntry(entry, index) {
+    buildEntry(entry: ExecutionOutputEntry, index: number) {
       const newEntry: ExecutionOutputEntry = {
         executionOutput: entry.executionOutput,
         meta: entry.meta,
@@ -239,12 +245,13 @@ export default defineComponent({
       return newEntry;
     },
     _tryAttachScrollListener() {
-      if ((this as any)._scrollListenerAdded) return;
-      const scrollerEl = (this.$refs.scroller as any)?.$el as
-        HTMLElement | undefined;
+      if (this.scrollListenerAdded) return;
+      const scrollerEl = (
+        this.$refs.scroller as { $el?: HTMLElement } | undefined
+      )?.$el;
       if (scrollerEl) {
         scrollerEl.addEventListener("scroll", this.onScrollerScroll);
-        (this as any)._scrollListenerAdded = true;
+        this.scrollListenerAdded = true;
       }
     },
     onSelectLine(index: number) {
@@ -252,9 +259,9 @@ export default defineComponent({
     },
     onScrollerScroll(ev: Event) {
       const el = ev.target as HTMLElement;
-      const prevScrollTop = (this as any)._prevScrollTop as number | undefined;
+      const prevScrollTop = this.prevScrollTop;
       const currentScrollTop = el.scrollTop;
-      (this as any)._prevScrollTop = currentScrollTop;
+      this.prevScrollTop = currentScrollTop;
 
       if (prevScrollTop === undefined) return;
 
@@ -284,7 +291,11 @@ export default defineComponent({
     _isLastEntryMeasured(): boolean {
       const entries = this.entryOutputs;
       if (entries.length === 0) return true;
-      const scroller = this.$refs.scroller as any;
+      const scroller = this.$refs.scroller as
+        | {
+            getItemSize?: (entry: ExecutionOutputEntry) => number | undefined;
+          }
+        | undefined;
       const lastEntry = entries[entries.length - 1];
       return !!scroller?.getItemSize?.(lastEntry);
     },
@@ -301,8 +312,8 @@ export default defineComponent({
         return;
       }
       this.cancelPinFrame();
-      const token = ((this as any)._pinToken || 0) + 1;
-      (this as any)._pinToken = token;
+      const token = ((this as unknown as PinState)._pinToken || 0) + 1;
+      (this as unknown as PinState)._pinToken = token;
       this.$nextTick(() => {
         this.pinAfterLayout(token);
       });
@@ -312,16 +323,17 @@ export default defineComponent({
      * and leave scrollTop alone.
      */
     stopPinning() {
-      (this as any)._pinToken = ((this as any)._pinToken || 0) + 1;
+      (this as unknown as PinState)._pinToken =
+        ((this as unknown as PinState)._pinToken || 0) + 1;
       this.cancelPinFrame();
     },
     cancelPinFrame() {
-      const frame = (this as any)._pinFrame as number | undefined;
+      const frame = (this as unknown as PinState)._pinFrame;
       if (!frame) {
         return;
       }
       cancelAnimationFrame(frame);
-      (this as any)._pinFrame = 0;
+      (this as unknown as PinState)._pinFrame = 0;
     },
     pinAfterLayout(token: number) {
       if (!this.isPinCurrent(token)) {
@@ -334,7 +346,7 @@ export default defineComponent({
           return;
         }
         this.scrollToTail();
-        (this as any)._pinFrame = requestAnimationFrame(() => {
+        (this as unknown as PinState)._pinFrame = requestAnimationFrame(() => {
           if (!this.isPinCurrent(token)) {
             return;
           }
@@ -342,27 +354,29 @@ export default defineComponent({
           if (this._tailMeasured()) {
             return;
           }
-          (this as any)._pinFrame = requestAnimationFrame(step);
+          (this as unknown as PinState)._pinFrame = requestAnimationFrame(step);
         });
       };
-      (this as any)._pinFrame = requestAnimationFrame(step);
+      (this as unknown as PinState)._pinFrame = requestAnimationFrame(step);
     },
     isPinCurrent(token: number) {
-      return !!this.follow && (this as any)._pinToken === token;
+      return !!this.follow && (this as unknown as PinState)._pinToken === token;
     },
     /**
      * True once DynamicScroller has a real size for every visible row.
      * Until then scrollHeight is only the min-item-size estimate.
      */
     _tailMeasured(): boolean {
-      const scroller = this.$refs.scroller as any;
+      const scroller = this.$refs.scroller as
+        { $_undefinedSizes?: number } | undefined;
       if (!scroller || typeof scroller.$_undefinedSizes !== "number") {
         return this._isLastEntryMeasured();
       }
       return scroller.$_undefinedSizes === 0;
     },
     scrollToTail() {
-      const el = (this.$refs.scroller as any)?.$el as HTMLElement | undefined;
+      const el = (this.$refs.scroller as { $el?: HTMLElement } | undefined)
+        ?.$el;
       if (!el) {
         return;
       }

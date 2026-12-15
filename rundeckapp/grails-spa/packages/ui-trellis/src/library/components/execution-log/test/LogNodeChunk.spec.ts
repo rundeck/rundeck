@@ -108,11 +108,13 @@ describe("LogNodeChunk.vue", () => {
   const installFrameMock = () => {
     pendingFrames.clear();
     nextFrameId = 0;
-    jest.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      nextFrameId += 1;
-      pendingFrames.set(nextFrameId, cb);
-      return nextFrameId;
-    });
+    jest
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb: FrameRequestCallback) => {
+        nextFrameId += 1;
+        pendingFrames.set(nextFrameId, cb);
+        return nextFrameId;
+      });
     jest
       .spyOn(window, "cancelAnimationFrame")
       .mockImplementation((id: number) => {
@@ -124,8 +126,7 @@ describe("LogNodeChunk.vue", () => {
     let steps = 0;
     while (pendingFrames.size > 0 && steps < max) {
       const next = pendingFrames.entries().next().value as
-        | [number, FrameRequestCallback]
-        | undefined;
+        [number, FrameRequestCallback] | undefined;
       if (!next) {
         break;
       }
