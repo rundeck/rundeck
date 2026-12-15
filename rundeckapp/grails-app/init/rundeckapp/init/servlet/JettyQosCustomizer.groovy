@@ -10,7 +10,7 @@ import org.eclipse.jetty.server.Response
 import org.eclipse.jetty.server.Server
 import org.eclipse.jetty.server.handler.QoSHandler
 import org.eclipse.jetty.util.Callback
-import org.springframework.boot.web.embedded.jetty.JettyServerCustomizer
+import org.springframework.boot.jetty.JettyServerCustomizer
 
 import java.time.Duration
 import java.util.function.Predicate
