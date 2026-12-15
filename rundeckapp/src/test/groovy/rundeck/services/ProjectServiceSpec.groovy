@@ -886,6 +886,25 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
         1 * service.eventBus.notify('projectWasDeleted', ['good'])
     }
 
+    def "bootstrap recovery schedules a retry when disabled project enumeration fails"() {
+        given:
+        def projectManager = Mock(ProjectManager) {
+            1 * listDisabledFrameworkProjectNames() >> { throw new IllegalStateException('database unavailable') }
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getFrameworkProjectMgr() >> projectManager
+            }
+        }
+        service.taskService = Mock(TaskService)
+
+        when:
+        service.resumeDisabledProjectsFromBootstrap()
+
+        then:
+        1 * service.taskService.schedule(30L, 'project-delete-recovery', TimeUnit.SECONDS, _ as Closure)
+    }
+
     def "import project archive only nodes without config"() {
         setup:
 

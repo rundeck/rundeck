@@ -2142,6 +2142,7 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
                 }
             } catch (Throwable t) {
                 log.error("Failed to reconcile disabled project deletions: ${t.message}", t)
+                scheduleProjectDeleteRecoveryRetry()
             }
         }
     }

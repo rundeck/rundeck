@@ -102,11 +102,11 @@ public interface ProjectManager {
      *
      * @param projectName name of the project
      * @param projectId expected persistent project identifier
-     * @return true when the expected project was removed
+     * @return true when the expected project was removed; the default implementation cannot verify
+     *     identity, so it removes nothing and returns false
      */
     default boolean removeFrameworkProject(String projectName, long projectId) {
-        removeFrameworkProject(projectName);
-        return true;
+        return false;
     }
 
     /**
