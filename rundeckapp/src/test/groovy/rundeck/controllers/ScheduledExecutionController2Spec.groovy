@@ -1211,6 +1211,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         def cmd = new ApiRunAdhocRequest(exec: 'blah')
 
         when:
+        request.method = 'POST'
         controller.apiRunCommandv14(cmd)
 
         then:
@@ -1230,6 +1231,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         def cmd = new ApiRunAdhocRequest(exec: 'blah')
 
         when:
+        request.method = 'POST'
         controller.runAdhocInlineApi(cmd)
 
         then:
