@@ -16,12 +16,7 @@ module.exports = {
       },
     },
     {
-      files: [
-        "**/*.spec.ts",
-        "**/*.spec.js",
-        "**/tests/**",
-        "**/__tests__/**",
-      ],
+      files: ["**/*.spec.ts", "**/*.spec.js", "**/tests/**", "**/__tests__/**"],
       rules: {
         "@typescript-eslint/no-explicit-any": "off",
         complexity: "off",
