@@ -947,17 +947,18 @@ describe("PluginConfig", () => {
     });
 
     it("does not treat a null dynamic value as a label map", async () => {
-      const wrapper = await createWrapper();
+      const wrapper = await createWrapper({
+        props: {
+          mode: "edit",
+          pluginConfig: {
+            props: [{ name: "urgency", type: "FreeSelect", options: {} }],
+            dynamicProps: { urgency: null },
+          },
+        },
+      });
 
-      expect(() =>
-        (wrapper.vm as any).loadPluginData({
-          props: [{ name: "urgency", type: "FreeSelect", options: {} }],
-          dynamicProps: { urgency: null },
-        }),
-      ).not.toThrow();
-      await wrapper.vm.$nextTick();
-
-      const prop = (wrapper.vm as any).props[0];
+      const prop = wrapper.findComponent(PluginPropEdit).props("prop");
+      expect(prop.name).toBe("urgency");
       expect(prop.allowed).toBeUndefined();
       expect(prop.selectLabels).toBeUndefined();
     });
