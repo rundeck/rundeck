@@ -115,8 +115,8 @@ class JettyServletContainerCustomizer implements WebServerFactoryCustomizer<Jett
     static void installQuietErrorHandler(WebAppContext context) {
         QuietJettyErrorHandler quiet = new QuietJettyErrorHandler()
         def current = context.getErrorHandler()
-        if (current instanceof org.eclipse.jetty.ee10.servlet.ErrorPageErrorHandler) {
-            def pages = ((org.eclipse.jetty.ee10.servlet.ErrorPageErrorHandler) current).getErrorPages()
+        if (current instanceof org.eclipse.jetty.ee11.servlet.ErrorPageErrorHandler) {
+            def pages = ((org.eclipse.jetty.ee11.servlet.ErrorPageErrorHandler) current).getErrorPages()
             if (pages != null) {
                 quiet.setErrorPages(pages)
             }

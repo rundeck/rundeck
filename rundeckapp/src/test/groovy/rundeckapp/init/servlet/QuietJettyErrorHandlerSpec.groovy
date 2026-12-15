@@ -1,10 +1,11 @@
 package rundeckapp.init.servlet
 
 import groovy.json.JsonSlurper
-import jakarta.servlet.http.HttpServletRequest
-import org.eclipse.jetty.ee10.servlet.ErrorPageErrorHandler
-import org.eclipse.jetty.ee10.webapp.WebAppContext
+import org.eclipse.jetty.ee11.servlet.ErrorPageErrorHandler
+import org.eclipse.jetty.ee11.webapp.WebAppContext
 import org.eclipse.jetty.http.HttpFields
+import org.eclipse.jetty.http.HttpURI
+import org.eclipse.jetty.server.Request
 import org.eclipse.jetty.util.BufferUtil
 import spock.lang.Specification
 
@@ -14,13 +15,10 @@ class QuietJettyErrorHandlerSpec extends Specification {
         given:
         QuietJettyErrorHandler handler = new QuietJettyErrorHandler()
         StringWriter writer = new StringWriter()
-        HttpServletRequest request = Stub(HttpServletRequest) {
-            getAttribute(_) >> new IllegalStateException("max length exceeded: 26214400\n\tat org.eclipse.jetty.server.Request")
-            getRequestURI() >> "/menu/acls/save"
-        }
+        Throwable cause = new IllegalStateException("max length exceeded: 26214400\n\tat org.eclipse.jetty.server.Request")
 
         when:
-        handler.writeErrorPageMessage(request, writer, 500, "bad multipart", "/menu/acls/save")
+        handler.writeErrorHtmlMessage(null, writer, 500, "bad multipart", cause, "/menu/acls/save")
         String body = writer.toString()
 
         then:
@@ -32,7 +30,8 @@ class QuietJettyErrorHandlerSpec extends Specification {
         !body.contains("IllegalStateException")
         !body.contains("CAUSED BY")
         !handler.showStacks
-        !handler.showServlet
+        !handler.showCauses
+        !handler.showOrigin
     }
 
     def "plain error page uses the http status and omits the reason and exception"() {
@@ -41,13 +40,13 @@ class QuietJettyErrorHandlerSpec extends Specification {
         StringWriter writer = new StringWriter()
         PrintWriter printer = new PrintWriter(writer)
         String reason = "SQL syntax error at /var/lib/rundeck/secret"
-        HttpServletRequest request = Stub(HttpServletRequest) {
-            getAttribute(_) >> new IllegalStateException("max length exceeded: 26214400")
-            getRequestURI() >> "/api/45/job/run"
+        Throwable cause = new IllegalStateException("max length exceeded: 26214400")
+        Request request = Stub(Request) {
+            getHttpURI() >> HttpURI.from("/api/45/job/run")
         }
 
         when:
-        handler.writeErrorPlain(request, printer, 500, reason)
+        handler.writeErrorPlain(request, printer, 500, reason, cause)
         printer.flush()
         String body = writer.toString()
 
@@ -67,13 +66,13 @@ class QuietJettyErrorHandlerSpec extends Specification {
         StringWriter writer = new StringWriter()
         PrintWriter printer = new PrintWriter(writer)
         String reason = "SQL syntax error at /var/lib/rundeck/secret"
-        HttpServletRequest request = Stub(HttpServletRequest) {
-            getAttribute(_) >> new IllegalStateException("max length exceeded: 26214400")
-            getRequestURI() >> "/api/45/job/run"
+        Throwable cause = new IllegalStateException("max length exceeded: 26214400")
+        Request request = Stub(Request) {
+            getHttpURI() >> HttpURI.from("/api/45/job/run")
         }
 
         when:
-        handler.writeErrorJson(request, printer, 500, reason)
+        handler.writeErrorJson(request, printer, 500, reason, cause)
         printer.flush()
         String body = writer.toString()
         def parsed = new JsonSlurper().parseText(body)

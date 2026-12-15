@@ -16,14 +16,14 @@
 package rundeckapp.init.servlet
 
 import groovy.transform.CompileStatic
-import jakarta.servlet.http.HttpServletRequest
-import org.eclipse.jetty.ee10.servlet.ErrorPageErrorHandler
-import org.eclipse.jetty.ee10.webapp.AbstractConfiguration
-import org.eclipse.jetty.ee10.webapp.WebAppContext
+import org.eclipse.jetty.ee11.servlet.ErrorPageErrorHandler
+import org.eclipse.jetty.ee11.webapp.AbstractConfiguration
+import org.eclipse.jetty.ee11.webapp.WebAppContext
 import org.eclipse.jetty.http.HttpFields
 import org.eclipse.jetty.http.HttpHeader
 import org.eclipse.jetty.http.HttpStatus
 import org.eclipse.jetty.http.MimeTypes
+import org.eclipse.jetty.server.Request
 import org.eclipse.jetty.util.BufferUtil
 
 import java.nio.ByteBuffer
@@ -37,12 +37,16 @@ class QuietJettyErrorHandler extends ErrorPageErrorHandler {
 
     QuietJettyErrorHandler() {
         setShowStacks(false)
-        setShowServlet(false)
+        setShowCauses(false)
+        setShowOrigin(false)
         setShowMessageInTitle(false)
     }
 
+    /**
+     * Writes status, URI, and the standard reason phrase. The supplied message and cause are omitted.
+     */
     @Override
-    protected void writeErrorPageMessage(HttpServletRequest request, Writer writer, int code, String message, String uri)
+    protected void writeErrorHtmlMessage(Request request, Writer writer, int code, String message, Throwable cause, String uri)
             throws IOException {
         String status = Integer.toString(code)
         writer.write("<h2>HTTP ERROR ")
@@ -55,23 +59,29 @@ class QuietJettyErrorHandler extends ErrorPageErrorHandler {
     }
 
     @Override
-    protected void writeErrorPageStacks(HttpServletRequest request, Writer writer) throws IOException {
+    protected void writeErrorHtmlStacks(Request request, Writer writer) throws IOException {
     }
 
+    /**
+     * Writes the status phrase and request URI. The supplied message and cause are omitted.
+     */
     @Override
-    protected void writeErrorPlain(HttpServletRequest request, PrintWriter writer, int code, String message) {
+    protected void writeErrorPlain(Request request, PrintWriter writer, int code, String message, Throwable cause) {
         writer.write("HTTP ERROR ")
         writer.write(Integer.toString(code))
         writer.write(' ')
         writer.write(HttpStatus.getMessage(code))
         writer.write("\n")
         writer.write("URI: ")
-        writer.write(request.getRequestURI() ?: "")
+        writer.write(request?.getHttpURI()?.toString() ?: "")
         writer.write("\n")
     }
 
+    /**
+     * Writes status and the standard reason phrase. The supplied message and cause are omitted.
+     */
     @Override
-    protected void writeErrorJson(HttpServletRequest request, PrintWriter writer, int code, String message) {
+    protected void writeErrorJson(Request request, PrintWriter writer, int code, String message, Throwable cause) {
         writer.write("{\n")
         writer.write("\"status\": \"")
         writer.write(Integer.toString(code))
