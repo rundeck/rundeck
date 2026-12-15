@@ -613,7 +613,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "delete project with deferral disables project"() {
         given:
-        new Project(name: 'myproject').save(failOnError: true)
+        new Project(name: 'myproject').save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -642,7 +642,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "delete project deferral switch config override"() {
         given:
-        new Project(name: 'myproject').save(failOnError: true)
+        new Project(name: 'myproject').save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -682,7 +682,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "deferred deletion does not schedule cleanup without ownership"() {
         given:
-        def storedProject = new Project(name: 'myproject').save(failOnError: true)
+        def storedProject = new Project(name: 'myproject').save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -717,7 +717,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "deferred deletion does not start cleanup without finalization fence"() {
         given:
-        def storedProject = new Project(name: 'myproject').save(failOnError: true)
+        def storedProject = new Project(name: 'myproject').save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -752,11 +752,11 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "owned deletion does not touch a replacement project row"() {
         given:
-        def original = new Project(name: 'myproject').save(failOnError: true)
+        def original = new Project(name: 'myproject').save(flush: true, failOnError: true)
         Long originalId = original.id
         original.name = 'oldproject'
         original.save(flush: true, failOnError: true)
-        new Project(name: 'myproject').save(failOnError: true)
+        new Project(name: 'myproject').save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -782,7 +782,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
         def storedProject = new Project(
             name: 'myproject',
             state: RdProject.State.DISABLED
-        ).save(failOnError: true)
+        ).save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -810,7 +810,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "disabled recovery does not capture an enabled replacement"() {
         given:
-        new Project(name: 'myproject', state: RdProject.State.ENABLED).save(failOnError: true)
+        new Project(name: 'myproject', state: RdProject.State.ENABLED).save(flush: true, failOnError: true)
         def project = Mock(IRundeckProject) {
             getName() >> 'myproject'
         }
@@ -834,11 +834,11 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
 
     def "bootstrap recovery continues after one project fails and removes the winner"() {
         given:
-        new Project(name: 'bad', state: RdProject.State.DISABLED).save(failOnError: true)
+        new Project(name: 'bad', state: RdProject.State.DISABLED).save(flush: true, failOnError: true)
         def storedGood = new Project(
             name: 'good',
             state: RdProject.State.DISABLED
-        ).save(failOnError: true)
+        ).save(flush: true, failOnError: true)
         def good = Mock(IRundeckProject) {
             getName() >> 'good'
         }
