@@ -75,6 +75,7 @@ import rundeck.services.asyncimport.AsyncImportService
 import rundeck.services.asyncimport.AsyncImportStatusDTO
 import rundeck.services.logging.ProducedExecutionFile
 import rundeck.services.scm.ScmPluginConfigData
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import spock.lang.Specification
 import spock.lang.Unroll
 import retrofit2.mock.MockRetrofit
@@ -516,6 +517,45 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             }
             result.success
     }
+    def "delete project publishes projectWasDeleted only after the transaction commits"() {
+        given:
+            def project = Mock(IRundeckProject) {
+                getName() >> 'myproject'
+            }
+            service.scmService = Mock(ScmService)
+            service.executionService = Mock(ExecutionService)
+            service.fileUploadService = Mock(FileUploadService)
+            service.targetEventBus = Mock(EventBus)
+            service.configurationService=Mock(ConfigurationService){
+                getBoolean('projectService.deferredProjectDelete',_)>>false
+            }
+            def fwk = Mock(Framework) {
+                getFrameworkProjectMgr() >> Mock(ProjectManager)
+            }
+            TransactionSynchronizationManager.initSynchronization()
+            TransactionSynchronizationManager.setActualTransactionActive(true)
+
+        when:
+            // run inside the caller's open transaction (deleteProject is the transactional boundary)
+            def result = service.deleteProjectInternal(project, fwk, null, null)
+
+        then:
+            result.success
+            0 * service.eventBus.notify('projectWasDeleted', _)
+
+        when:
+            TransactionSynchronizationManager.synchronizations.each { it.afterCommit() }
+
+        then:
+            1 * service.eventBus.notify('projectWasDeleted', ['myproject'])
+
+        cleanup:
+            TransactionSynchronizationManager.setActualTransactionActive(false)
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.clearSynchronization()
+            }
+    }
+
     def "delete project notifies event bus failure"() {
         given:
             def project = Mock(IRundeckProject) {

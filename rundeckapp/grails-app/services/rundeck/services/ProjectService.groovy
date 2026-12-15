@@ -2308,7 +2308,8 @@ class ProjectService implements InitializingBean, ExecutionFileProducer, EventPu
                     removeProject(framework, project.name) :
                     framework.frameworkProjectMgr.removeFrameworkProject(project.name, projectId)
                 if (removed) {
-                    notify('projectWasDeleted', project.name)
+                    // subscribers (and the cluster relay) must not observe the project before deletion commits
+                    ScheduledExecutionService.afterCommit { notify('projectWasDeleted', project.name) }
                 } else {
                     result.success = false
                     result.error = "Project identity changed before final removal."
