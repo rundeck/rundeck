@@ -319,6 +319,10 @@ jobs:
       - run-build-step:
           step-name: Build And Push Docker Images
           command: |
+            # The cached remote Docker volume can hold an image whose overlay2
+            # snapshot is gone; BuildKit then fails on the FROM layer even with --no-cache.
+            docker builder prune -af || true
+            docker image ls -q ubuntu | xargs -r docker image rm -f || true
             rundeck_docker_build << parameters.jreVersion >>
             rundeck_docker_push << parameters.jreVersion >>
       - when:
