@@ -23,6 +23,8 @@ configurations.all {
         // Only force artifacts that exist for version 1.21
         force "org.apache.commons:commons-compress:${commonsCompressVersion}"
         force "org.apache.commons:commons-lang3:${commonsLang3Version}"
+        // snappy-java 1.1.10.7 is flagged by Wiz; 1.1.10.9+ carries the fix.
+        force "org.xerial.snappy:snappy-java:${snappyJavaVersion}"
     }
 }
 
