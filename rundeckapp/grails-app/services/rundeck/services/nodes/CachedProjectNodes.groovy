@@ -42,6 +42,11 @@ class CachedProjectNodes implements IProjectNodes {
      */
     volatile Date loadedTime
     /**
+     * Set when the cache evicts, replaces or invalidates this instance, so a load still running on it must not
+     * publish its result, which a newer instance has superseded.
+     */
+    volatile boolean discarded
+    /**
      * Called with the node set of a load after every reload, on the loading thread, whether the reload came from
      * the cache refresh or from an uncached {@link #getNodeSet()} call. Optional.
      */

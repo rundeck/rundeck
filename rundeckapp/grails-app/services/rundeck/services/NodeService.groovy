@@ -199,6 +199,8 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                             nodeCache.getIfPresent(notification.key).is(notification.value)) {
                             return
                         }
+                        //a load still running on this instance must not overwrite the gauges of its replacement
+                        notification.getValue()?.discarded = true
                         Closeables.closeQuietly(notification.getValue()?.nodeSupport)
                     }
                 }
@@ -351,7 +353,12 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         )
 
         //record gauges on every reload, cached refresh or uncached getNodeSet()
-        cachedNodes.onLoad = { INodeSet loaded -> onProjectNodesLoaded(project, loaded) }
+        cachedNodes.onLoad = { INodeSet loaded ->
+            //skip a load of an instance the cache already discarded: its result is obsolete
+            if (!cachedNodes.discarded) {
+                onProjectNodesLoaded(project, loaded)
+            }
+        }
 
         /**
          * asynchronous first load, unless disabled by configuration

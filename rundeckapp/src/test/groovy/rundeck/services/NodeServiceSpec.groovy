@@ -1061,6 +1061,58 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         service.needsReload('test1', result)
     }
 
+    def "a first load discarded by an invalidation does not record the gauges"() {
+        given:
+        service.nodeTaskExecutor = Mock(AsyncTaskExecutor)
+        service.frameworkService = Mock(FrameworkService)
+        service.meterRegistry = new SimpleMeterRegistry()
+        service.configurationService = Mock(ConfigurationService) {
+            getBoolean('nodeService.nodeCache.enabled', true) >> true
+            getBoolean('nodeService.nodeCache.firstLoadAsynch', false) >> true
+            getBoolean(NodeService.PROJECT_NODES_METRICS_ENABLED, true) >> true
+        }
+        def properties = [
+                'framework.var.dir'                                  : RESOURCE_TMP_DIR,
+                'resources.source.1.type'                            : 'file',
+                'resources.source.1.config.file'                     : '/tmp/test.xml',
+                'resources.source.1.config.generateFileAutomatically': 'false',
+                'project.nodeCache.enabled'                          : 'true',
+        ]
+        def projConfig = new PropsConfig(
+                projectProperties: properties,
+                properties: properties,
+                name: 'test1',
+                configLastModifiedTime: new Date(0)
+        )
+        def modelSource = Mock(ResourceModelSource) {
+            getNodes() >> new NodeSetImpl()
+        }
+        service.frameworkService.getRundeckFramework() >> Mock(Framework) {
+            getFrameworkProjectMgr() >> Mock(ProjectManager) {
+                existsFrameworkProject('test1') >> true
+                loadProjectConfig('test1') >> projConfig
+            }
+            getResourceModelSourceService() >> Mock(ResourceModelSourceService) {
+                getSourceForConfiguration('file', _) >> modelSource
+            }
+            getResourceFormatGeneratorService() >> Mock(ResourceFormatGeneratorService) {
+                getGeneratorForFormat('resourcexml') >> Mock(ResourceFormatGenerator)
+            }
+        }
+        service.afterPropertiesSet()
+        Runnable firstLoad = null
+
+        when: "the first load is queued, then the cache invalidates it before it runs"
+        def result = service.getNodes('test1')
+        service.nodeCache.invalidate('test1')
+        firstLoad.run()
+
+        then: "the obsolete load does not publish gauges"
+        1 * service.nodeTaskExecutor.execute(_) >> { args -> firstLoad = args[0] }
+        result.discarded
+        service.meterRegistry.find(NodeService.PROJECT_NODES_GAUGE).gauges().isEmpty()
+    }
+
     def "project nodecache delay"(String confval, long expected) {
         given:
         def properties = [:]
