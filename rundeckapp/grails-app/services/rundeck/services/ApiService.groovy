@@ -225,7 +225,7 @@ class ApiService implements WebUtilService{
 
         Date newDate = null
         if (forceExpiration) {
-            long maxTokenDuration = maxTokenDurationConfig()
+            long maxTokenDuration = maxTokenDurationConfig(authed.selfOnly)
             def generate = generateTokenExpirationDate(tokenTimeSeconds, maxTokenDuration)
             if (generate.error) {
                 throw new Exception(generate.error as String)
@@ -250,11 +250,20 @@ class ApiService implements WebUtilService{
                 .setName(tokenName))
     }
 
+    /**
+     * Result of checking whether a user may create an API token.
+     */
     static class TokenRolesAuthCheck {
         String user
         Set<String> roles
         boolean authorized
         String message
+        /**
+         * True when the creator was authorized only by the self-service
+         * {@link AuthConstants#ACTION_GENERATE_USER_TOKEN} action, and not as an admin or as a
+         * service token generator. Such creators can only create tokens for themselves.
+         */
+        boolean selfOnly
     }
 
     /**
@@ -323,7 +332,7 @@ class ApiService implements WebUtilService{
                 roles = authContext.roles
             }
         }
-        [user: createTokenUser, roles: roles, authorized: true]
+        [user: createTokenUser, roles: roles, authorized: true, selfOnly: selfAuth]
     }
 
     public boolean hasTokenUserGenerateAuth(UserAndRolesAuthContext authContext) {
@@ -369,6 +378,58 @@ class ApiService implements WebUtilService{
             log.warn("Overflow in rundeck.api.tokens.duration.max: " + string + ", using 30d")
             return Sizes.parseTimeDuration("30d")
         }
+    }
+
+    /**
+     * Select the max token duration that applies to the token creator.
+     *
+     * Creators authorized only by the self-service generate action use
+     * <code>rundeck.api.tokens.duration.max.self</code> when it is configured, otherwise they use the
+     * same limit as everyone else. Admin and service token creators always use the global limit.
+     *
+     * @param selfOnly true if the creator can only create tokens for themselves
+     * @return the max token duration in seconds, or 0 for no limit
+     */
+    public long maxTokenDurationConfig(boolean selfOnly) {
+        if (selfOnly) {
+            Long selfMax = maxSelfTokenDurationConfig()
+            if (selfMax != null) {
+                return selfMax
+            }
+        }
+        return maxTokenDurationConfig()
+    }
+
+    /**
+     * @return the configured max token duration in seconds for self-service token creators, 0 for no
+     * limit, or null if <code>rundeck.api.tokens.duration.max.self</code> is unset or invalid
+     */
+    public Long maxSelfTokenDurationConfig() {
+        String string = configurationService.getString("api.tokens.duration.max.self", null)?.trim()
+        if (!string) {
+            return null
+        }
+        if (!Sizes.validTimeDuration(string)) {
+            log.warn("Invalid configuration for rundeck.api.tokens.duration.max.self: " + string +
+                     ", using rundeck.api.tokens.duration.max")
+            return null
+        }
+        try {
+            return Sizes.parseTimeDuration(string)
+        } catch (ArithmeticException e) {
+            log.warn("Overflow in rundeck.api.tokens.duration.max.self: " + string +
+                     ", using rundeck.api.tokens.duration.max")
+            return null
+        }
+    }
+
+    /**
+     * @param authContext the user's auth context
+     * @return true if the user can create API tokens only for themselves, i.e. has neither admin nor
+     * service token generate authorization
+     */
+    public boolean isSelfOnlyTokenCreator(UserAndRolesAuthContext authContext) {
+        !hasTokenAdminAuth(authContext) && !hasTokenServiceGenerateAuth(authContext)
     }
 
 
