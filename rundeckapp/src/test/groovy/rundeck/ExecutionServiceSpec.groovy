@@ -1,11 +1,17 @@
 package rundeck
 
+import org.grails.async.factory.SynchronousPromiseFactory
+import grails.async.Promises
 import com.dtolabs.rundeck.core.execution.ExecutionTypes
 import grails.web.mapping.LinkGenerator
 import com.dtolabs.rundeck.core.common.IFramework
 import org.rundeck.app.AppConstants
 import com.dtolabs.rundeck.core.config.Features
+import com.dtolabs.rundeck.core.logging.LogEventControl
+import com.dtolabs.rundeck.core.logging.LogLevel
+import com.dtolabs.rundeck.core.logging.PluginLoggingContext
 import com.dtolabs.rundeck.core.logging.internal.LogFlusher
+import com.dtolabs.rundeck.server.plugins.logging.KeyValueDataLogFilterPlugin
 
 /*
  * Copyright 2016 SimplifyOps, Inc. (http://simplifyops.com)
@@ -31,6 +37,7 @@ import com.dtolabs.rundeck.core.authorization.SubjectAuthContext
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.dispatcher.ExecutionState
 import com.dtolabs.rundeck.core.execution.workflow.DataOutput
+import com.dtolabs.rundeck.core.execution.workflow.NodeFirstWorkflowExecutor
 import com.dtolabs.rundeck.core.execution.workflow.NodeRecorder
 import com.dtolabs.rundeck.core.execution.workflow.WFSharedContext
 import com.dtolabs.rundeck.core.execution.workflow.steps.node.NodeStepResult
@@ -55,6 +62,7 @@ import org.rundeck.app.data.providers.GormUserDataProvider
 import org.rundeck.core.auth.AuthConstants
 import com.dtolabs.rundeck.core.common.Framework
 import com.dtolabs.rundeck.core.common.NodeEntryImpl
+import com.dtolabs.rundeck.core.common.NodeFilter
 import com.dtolabs.rundeck.core.common.NodeSetImpl
 import com.dtolabs.rundeck.core.common.SelectorUtils
 import com.dtolabs.rundeck.core.data.SharedDataContextUtils
@@ -63,7 +71,9 @@ import com.dtolabs.rundeck.core.dispatcher.DataContextUtils
 import com.dtolabs.rundeck.core.execution.ExecutionContextImpl
 import com.dtolabs.rundeck.core.execution.ExecutionListener
 import com.dtolabs.rundeck.core.execution.dispatch.DispatcherResult
+import com.dtolabs.rundeck.core.execution.component.ContextComponent
 import com.dtolabs.rundeck.core.execution.workflow.StepExecutionContext
+import com.dtolabs.rundeck.core.execution.workflow.WorkflowItemErrorHandlerContext
 import com.dtolabs.rundeck.core.execution.workflow.WorkflowExecutionResult
 import com.dtolabs.rundeck.core.execution.workflow.StepNodeUsageStore
 import com.dtolabs.rundeck.core.execution.StatusResult
@@ -768,6 +778,55 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         newCtxt.dataContext['secureOption'] == ['test2': '']
         newCtxt.dataContext['option'] == ['test2': '']
         newCtxt.privateDataContext['option'] == ['test1': '']
+    }
+
+    def "createJobReferenceContext writes an unreadable secure option default to the job log"() {
+        given:
+        def listener = Mock(com.dtolabs.rundeck.core.execution.ExecutionListener)
+        def context = ExecutionContextImpl.builder()
+                .threadCount(1)
+                .keepgoing(false)
+                .dataContext(['option': [:], 'secureOption': [:], 'job': ['execid': '123']])
+                .privateDataContext(['option': [:]])
+                .user('aUser')
+                .executionListener(listener)
+                .build()
+        ScheduledExecution se = new ScheduledExecution(
+                jobName: 'blue',
+                project: 'AProject',
+                groupPath: 'some/where',
+                description: 'a job',
+                workflow: new Workflow(
+                        keepgoing: true,
+                        commands: [new CommandExec([adhocRemoteString: 'test buddy'])]
+                ),
+        )
+        se.addToOptions(new Option(
+                name: 'test1', enforced: false, required: false, secureInput: true, defaultStoragePath: 'keys/test1'
+        ))
+        null != se.save()
+
+        def tree = Mock(KeyStorageTree)
+        tree.hasPassword('keys/test1') >> { throw new NullPointerException('plugin boom') }
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        service.frameworkService = Mock(FrameworkService) {
+            _ * getFrameworkPropertiesMap() >> [:]
+            _ * getProjectProperties(_) >> [:]
+        }
+        service.fileUploadService = Mock(FileUploadService)
+        service.storageService = Mock(StorageService) {
+            storageTreeWithContext(_) >> tree
+        }
+        service.jobStateService = Mock(JobStateService)
+
+        when:
+        service.createJobReferenceContext(se, null, context, [] as String[], null, null, null, null, null, null, false, false, false, false)
+
+        then: "the job continues, and the failure is written to the job log as a warning"
+        noExceptionThrown()
+        1 * listener.log(com.dtolabs.rundeck.core.Constants.WARN_LEVEL, { String m ->
+            m.contains("Option 'test1'") && m.contains('keys/test1') && m.contains('plugin boom')
+        })
     }
 
     def "createJobReferenceContext global vars"() {
@@ -2762,6 +2821,109 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
     }
 
+    def "can read storage password with unchecked plugin error"() {
+        given:
+        AuthContext context = Mock(AuthContext)
+        service.storageService = Mock(StorageService)
+        def tree = Mock(KeyStorageTree)
+        service.storageService.storageTreeWithContext(context) >> tree
+        tree.hasPassword(path) >> { throw plugError }
+
+        when: "failIfMissing is false"
+        def result = service.canReadStoragePassword(context, path, false)
+
+        then: "the error is treated as not readable"
+        !result
+
+        when: "failIfMissing is true"
+        service.canReadStoragePassword(context, path, true)
+
+        then: "the exception names the path and the plugin error, and keeps the cause"
+        ExecutionServiceException e = thrown()
+        e.message.contains(path)
+        e.message.contains('Key Storage plugin error (NullPointerException)')
+        e.message.contains(expectedDetail)
+        e.cause.is(plugError)
+
+        where:
+        path                 | plugError                              | expectedDetail
+        'keys/test/password' | new NullPointerException('plugin boom') | 'plugin boom'
+        'keys/test/password' | new NullPointerException()              | 'no message'
+    }
+
+    def "loadSecureOptionStorageDefaults unchecked plugin error from #failingCall"() {
+        given:
+        ScheduledExecution job = new ScheduledExecution(
+                jobName: 'blue',
+                project: 'AProject',
+                workflow: new Workflow(
+                        commands: [new CommandExec(adhocRemoteString: 'test buddy')]
+                ),
+                options: [
+                        new Option(
+                                name: 'opt1',
+                                secureInput: true,
+                                secureExposed: false,
+                                defaultStoragePath: 'keys/opt1',
+                                required: true
+                        ),
+                        new Option(
+                                name: 'opt2',
+                                secureInput: true,
+                                secureExposed: false,
+                                defaultStoragePath: 'keys/opt2',
+                                required: false
+                        )
+                ]
+        )
+        def authContext = Mock(AuthContext)
+        service.storageService = Mock(StorageService)
+        def tree = Mock(KeyStorageTree)
+        service.storageService.storageTreeWithContext(authContext) >> tree
+        tree.hasPassword('keys/opt2') >> true
+        tree.readPassword('keys/opt2') >> 'value2'.bytes
+        if (failingCall == 'hasPassword') {
+            tree.hasPassword('keys/opt1') >> { throw plugError }
+        } else {
+            tree.hasPassword('keys/opt1') >> true
+            tree.readPassword('keys/opt1') >> { throw plugError }
+        }
+
+        when: "failIfMissingRequired is false"
+        Map secureOpts = [:]
+        List<String> jobLogWarnings = []
+        service.loadSecureOptionStorageDefaults(
+                job, [:], secureOpts, authContext, false, null, null, null, { String msg -> jobLogWarnings << msg }
+        )
+
+        then: "the failing option is left unset, the other default still loads, and the failure goes to the job log"
+        noExceptionThrown()
+        !secureOpts.containsKey('opt1')
+        secureOpts['opt2'] == 'value2'
+        jobLogWarnings.size() == 1
+        jobLogWarnings[0].contains("Option 'opt1'")
+        jobLogWarnings[0].contains('keys/opt1')
+        jobLogWarnings[0].contains('Key Storage plugin error (NullPointerException)')
+        jobLogWarnings[0].contains(expectedDetail)
+
+        when: "failIfMissingRequired is true"
+        service.loadSecureOptionStorageDefaults(job, [:], [:], authContext, true)
+
+        then: "the required option fails with its name, the path and the plugin error"
+        ExecutionServiceException e = thrown()
+        e.message.contains("Required option 'opt1'")
+        e.message.contains('keys/opt1')
+        e.message.contains('Key Storage plugin error (NullPointerException)')
+        e.message.contains(expectedDetail)
+
+        where:
+        failingCall   | plugError                               | expectedDetail
+        'hasPassword' | new NullPointerException('plugin boom') | 'plugin boom'
+        'hasPassword' | new NullPointerException()              | 'no message'
+        'readPassword' | new NullPointerException('plugin boom') | 'plugin boom'
+        'readPassword' | new NullPointerException()              | 'no message'
+    }
+
     def "list now running project"() {
         given:
         def query = new QueueQuery()
@@ -3634,6 +3796,59 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         val != null
         val.getNodeService() != null
 
+    }
+
+    def "createContext keeps the error handler marker so lifecycle components can read it when the job reference starts"() {
+        // The job reference context is what execution lifecycle components receive in
+        // beforeJobStarts, so the marker describing a job reference invoked as an error handler must survive it
+        given:
+        def jobProj = 'testproj'
+
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            1 * filterAuthorizedNodes(*_)
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            1 * filterNodeSet(null, jobProj)
+            1 * getProjectGlobals(*_) >> [:]
+            _ * getFrameworkPropertiesMap() >> [:]
+            _ * getProjectProperties(_) >> [:]
+            0 * _(*_)
+        }
+        service.storageService = Mock(StorageService) {
+            1 * storageTreeWithContext(_)
+        }
+        service.jobStateService = Mock(JobStateService) {
+            1 * jobServiceWithAuthContext(_)
+        }
+        service.rundeckNodeService = Mock(NodeService) {}
+
+        Execution se = new Execution(
+                argString: "-test args",
+                user: "testuser",
+                project: jobProj,
+                loglevel: 'WARN',
+                doNodedispatch: false
+        )
+
+        def origContext = Mock(StepExecutionContext) {
+            getFrameworkProject() >> jobProj
+            getStepContext() >> []
+            getComponentList() >> [
+                    ContextComponent.with(
+                            "WorkflowItemErrorHandlerContext",
+                            WorkflowItemErrorHandlerContext.INSTANCE,
+                            WorkflowItemErrorHandlerContext
+                    )
+            ]
+        }
+
+        when:
+        def val = service.createContext(se, origContext, null, null, null, null, null,
+                                        null, null, null, null, null, null, null, false)
+
+        then:
+        val != null
+        val.componentForType(WorkflowItemErrorHandlerContext).present
     }
 
     def "parent job fails if the job ref goes timeout"(){
@@ -5581,8 +5796,74 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         then:
         val != null
         val.nodeSelector != null
-        val.nodeSelector.excludes.name == "nodea"
+        val.nodeSelector.acceptNode(new NodeEntryImpl(nodename: 'nodeb', tags: ['running'] as Set))
+        !val.nodeSelector.acceptNode(new NodeEntryImpl(nodename: 'nodea', tags: ['running'] as Set))
         val.frameworkProject == "testproj"
+    }
+
+    /**
+     * Issue #9895: the exclude filter must remove nodes independently of the exclusions in the node filter,
+     * as scheduled executions rely on the filters alone to select nodes.
+     */
+    def "Create execution context applies exclude filter independently of node filter exclusions"() {
+        given:
+        service.frameworkService = Mock(FrameworkService)
+        service.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        service.storageService = Mock(StorageService)
+        service.jobStateService = Mock(JobStateService)
+
+        Execution se = new Execution(
+                argString: "-test args",
+                user: "testuser",
+                project: "testproj",
+                loglevel: 'WARN',
+                doNodedispatch: true,
+                executionType: 'scheduled',
+                filter: 'tags: qa+businessunit+system !tags: db,lab2',
+                filterExclude: 'hostname: testhost1.domain.com,testhost2.domain.com'
+        )
+        def nodes = new NodeSetImpl()
+        nodes.putNode(new NodeEntryImpl(nodename: 'app1', hostname: 'app1.domain.com', tags: ['qa', 'businessunit', 'system'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'db1', hostname: 'db1.domain.com', tags: ['qa', 'businessunit', 'system', 'db'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'test1', hostname: 'testhost1.domain.com', tags: ['qa', 'businessunit', 'system'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'other1', hostname: 'other1.domain.com', tags: ['prod'] as Set))
+
+        when:
+        def val = service.createContext(se, null, null, null, null, null, null)
+
+        then:
+        NodeFilter.filterNodes(val.nodeSelector, nodes).nodeNames as Set == ['app1'] as Set
+    }
+
+    /**
+     * Issue #9895: exclusions in the node filter and the exclude filter are both applied
+     */
+    def "filtersAsNodeSet applies exclude filter independently of node filter exclusions"() {
+        given:
+        def nodes = new NodeSetImpl()
+        nodes.putNode(new NodeEntryImpl(nodename: 'app1', hostname: 'app1.domain.com', tags: ['web'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'db1', hostname: 'db1.domain.com', tags: ['web', 'db'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'test1', hostname: 'testhost1.domain.com', tags: ['web'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'legacy1', hostname: 'legacy1.domain.com', tags: ['web', 'legacy'] as Set))
+        nodes.putNode(new NodeEntryImpl(nodename: 'other1', hostname: 'other1.domain.com', tags: ['prod'] as Set))
+
+        when:
+        def nodeset = ExecutionService.filtersAsNodeSet(
+                [filter: filter, filterExclude: filterExclude, nodeExcludePrecedence: true]
+        )
+
+        then:
+        NodeFilter.filterNodes(nodeset, nodes).nodeNames as Set == expected as Set
+
+        where:
+        filter                 | filterExclude                       | expected
+        'tags: web'            | null                                | ['app1', 'db1', 'test1', 'legacy1']
+        'tags: web !tags: db'  | null                                | ['app1', 'test1', 'legacy1']
+        'tags: web'            | 'hostname: testhost1.domain.com'    | ['app1', 'db1', 'legacy1']
+        'tags: web !tags: db'  | 'hostname: testhost1.domain.com'    | ['app1', 'legacy1']
+        'tags: web !tags: db'  | 'tags: legacy'                      | ['app1', 'test1']
+        'tags: web'            | 'tags: web !name: app1'             | ['app1']
+        null                   | 'tags: web'                         | ['other1']
     }
 
     def "get Global Plugin Configurations"() {
@@ -6369,7 +6650,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
                 workflow: job.workflow
         )
         e1.scheduledExecution = job
-        e1.save() != null
+        // flush, or the write stays in this session and the new transaction that
+        // saveExecutionState opens cannot see it: Execution.get() there returns null.
+        e1.save(flush: true) != null
 
         def nodeSet = new NodeSetImpl()
         def node1 = new NodeEntryImpl('node1')
@@ -6439,6 +6722,10 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         when:
         service.saveExecutionState(job.uuid, e1.id, resultMap, execmap, [:])
+        // saveExecutionState commits in a transaction of its own. This session is still holding
+        // the instance from before that write -- Execution.get() hands back that same cached
+        // object -- so re-read it, or the assertions below see what this spec set up.
+        e1.refresh()
         then:
 
         calls * service.workflowService.requestStateSummary(_,succeededNodes.toList()) >> new WorkflowStateFileLoader(workflowState: [nodeSummaries: nodeSummaries])
@@ -6477,7 +6764,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
                 workflow: job.workflow
         )
         e1.scheduledExecution = job
-        e1.save() != null
+        // flush, or the write stays in this session and the new transaction that
+        // saveExecutionState opens cannot see it: Execution.get() there returns null.
+        e1.save(flush: true) != null
 
         service.fileUploadService = Mock(FileUploadService)
         service.executionUtilService = Mock(ExecutionUtilService)
@@ -6541,7 +6830,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
                 workflow: job.workflow
         )
         e1.scheduledExecution = job
-        e1.save() != null
+        // flush, or the write stays in this session and the new transaction that
+        // saveExecutionState opens cannot see it: Execution.get() there returns null.
+        e1.save(flush: true) != null
 
         // simulate what StepNodeUsageWorkflowListener would have already done during the
         // real execution: accumulate a total and finalize it into the store under this
@@ -6774,13 +7065,16 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         }
         job.save()
         service.notificationService = Mock(NotificationService)
+        def previousFactory = Promises.promiseFactory
+        Promises.promiseFactory = new SynchronousPromiseFactory()
         when:
         service.createMissedExecution(job,"201365e7-2222-433d-a4d9-0d7712df0f84",scheduledTime)
         Execution execution = Execution.findByScheduledExecution(job)
         ExecReport execReport = ExecReport.findByJobUuid(job.uuid.toString())
 
         then:
-        triggerNotificationCalled * service.notificationService.triggerJobNotification(_,_,_)
+        0 * service.notificationService.triggerJobNotification(_,_,_)
+        triggerNotificationCalled * service.notificationService.asyncTriggerJobNotification('failure', job.uuid, { it.execution != null })
         execution.project == project
         execution.user == job.user
         execution.userRoleList == job.userRoleList
@@ -6788,6 +7082,9 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         execution.dateCompleted > execution.dateStarted
         execution.executionState == "missed"
         execReport.status == "missed"
+
+        cleanup:
+        Promises.promiseFactory = previousFactory
 
         where:
         triggerNotificationCalled | notification
@@ -6959,6 +7256,73 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
             service.metaClass = null
     }
 
+    def "isSqlServerDatasource returns true when databaseProductName is Microsoft SQL Server"() {
+        given:
+            def mockMetaData = Mock(DatabaseMetaData) { getDatabaseProductName() >> 'Microsoft SQL Server' }
+            def mockConn = Mock(Connection) { getMetaData() >> mockMetaData }
+            def mockDs = Mock(DataSource) { getConnection() >> mockConn }
+            service.applicationContext = Mock(org.springframework.context.ApplicationContext) {
+                getBean('dataSource', DataSource) >> mockDs
+            }
+        expect:
+            service.isSqlServerDatasource()
+    }
+
+    def "isSqlServerDatasource returns false when databaseProductName is not Microsoft SQL Server"() {
+        given:
+            def mockMetaData = Mock(DatabaseMetaData) { getDatabaseProductName() >> 'PostgreSQL' }
+            def mockConn = Mock(Connection) { getMetaData() >> mockMetaData }
+            def mockDs = Mock(DataSource) { getConnection() >> mockConn }
+            service.applicationContext = Mock(org.springframework.context.ApplicationContext) {
+                getBean('dataSource', DataSource) >> mockDs
+            }
+        expect:
+            !service.isSqlServerDatasource()
+    }
+
+    def "getCriteriaScenarios uses DATEDIFF_BIG durations when datasource is SQL Server"() {
+        given:
+            service.metaClass.isH2Datasource = { -> false }
+            service.metaClass.isMySqlDatasource = { -> false }
+            service.metaClass.isOracleDatasource = { -> false }
+            service.metaClass.isSqlServerDatasource = { -> true }
+            service.applicationContext = Mock(org.springframework.context.ApplicationContext) {
+                getBeansOfType(JobQuery) >> [:]
+            }
+            def recorder = new SqlProjectionRecorder()
+        when:
+            def scenarios = service.getCriteriaScenarios(new ExecutionQuery())
+            recorder.run(scenarios[0])
+            def durations = recorder.sqlProjections.findAll { it.contains('duration') }
+        then:
+            scenarios.size() == 1
+            durations.size() == 3
+            durations.every { it.contains('DATEDIFF_BIG(MILLISECOND, date_started, date_completed) / 1000') }
+            !durations.any { it.contains('date_completed - date_started') }
+        cleanup:
+            service.metaClass = null
+    }
+
+    def "isSqlCompatible uses a DATEDIFF_BIG duration when datasource is SQL Server"() {
+        given:
+            service.metaClass.isH2Datasource = { -> false }
+            service.metaClass.isMySqlDatasource = { -> false }
+            service.metaClass.isOracleDatasource = { -> false }
+            service.metaClass.isSqlServerDatasource = { -> true }
+            def recorder = new SqlProjectionRecorder()
+            Execution.metaClass.static.createCriteria = { ->
+                new Expando(list: { Map args, Closure criteria -> recorder.run(criteria); [] })
+            }
+        when:
+            def result = service.isSqlCompatible()
+        then:
+            result
+            recorder.sqlProjections == ['DATEDIFF_BIG(MILLISECOND, date_started, date_completed) / 1000 as durationSum']
+        cleanup:
+            GroovySystem.metaClassRegistry.removeMetaClass(Execution)
+            service.metaClass = null
+    }
+
     def "isSqlCompatible returns false without propagating exception when criteria throws"() {
         given:
             service.metaClass.isH2Datasource = { -> false }
@@ -6989,6 +7353,41 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         result.duration.average == 1000L
         result.duration.min == 2000L
         result.duration.max == 1000L
+    }
+
+    @Unroll
+    def "metrics data from criteria result with durations in seconds does not depend on time zone #tz"() {
+        given:
+            def originalTz = TimeZone.getDefault()
+            TimeZone.setDefault(TimeZone.getTimeZone(tz))
+            def critresult = [count: 2L, durationMax: 90000L, durationMin: 1L, durationSum: 90001L]
+        when:
+            def result = service.metricsDataFromCriteriaResult(critresult)
+        then: "a 25 hour max duration is not wrapped at 24 hours or shifted by the time zone offset"
+            result.duration.max == 90000L * 1000L
+            result.duration.min == 1000L
+            result.duration.average == 90001L * 1000L / 2
+        cleanup:
+            TimeZone.setDefault(originalTz)
+        where:
+            tz << ['UTC', 'America/Denver', 'Asia/Kolkata']
+    }
+
+    @Unroll
+    def "metrics data from criteria result with #description durations returns zero durations"() {
+        given:
+            def critresult = [count: count, durationMax: duration, durationMin: duration, durationSum: duration]
+        when:
+            def result = service.metricsDataFromCriteriaResult(critresult)
+        then:
+            result.total == count
+            result.duration.average == 0
+            result.duration.max == 0
+            result.duration.min == 0
+        where:
+            description                          | count | duration
+            'zero (all executions under 1s)'     | 1L    | 0L
+            'null (no completed executions yet)' | 2L    | null
     }
 
     def "metrics data from projection result"(){
@@ -7042,6 +7441,23 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         result.duration.average == 120000.0
         result.duration.min == 120000
         result.duration.max == 240000
+    }
+
+    def "metrics from projection results when all executions are running"(){
+        given:
+        Date now = new Date()
+        def projresult = [
+                [dateStarted: new Timestamp(now.time), dateCompleted: null, status: 'running'],
+                [dateStarted: new Timestamp(now.time), dateCompleted: null, status: 'running']
+        ]
+        when:
+        def result = service.metricsDataFromProjectionResult(projresult)
+        then:
+        noExceptionThrown()
+        result.total == 2
+        result.duration.average == 0
+        result.duration.min == null
+        result.duration.max == null
     }
 
     def "load additional listener"(){
@@ -7935,6 +8351,98 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         result.success
     }
 
+    def "runSubworkflowExecutionItem maps the latest nested Key/Value data to the parent step when success is #success"() {
+        given: "a subworkflow with an earlier step value and a later aggregate Key/Value capture"
+        def workflowItem = Mock(WorkflowExecutionItem) {
+            getWorkflow() >> Mock(IWorkflow)
+        }
+        def runnerItem = Mock(SubWorkflowExecutionItem) {
+            getSubWorkflow() >> workflowItem
+        }
+        def nestedOutput = new DataOutput(ContextView.global())
+        nestedOutput.addOutput(
+                ContextView.step(3),
+                'data',
+                ['rba-mark': 'RBA_MARK node=earlier ts=5122']
+        )
+        def filter = new KeyValueDataLogFilterPlugin(
+                regex: '.*(RBA_MARK\\s+.*?ts=\\d+).*',
+                name: 'rba-mark',
+                logData: false,
+                invalidKeyPattern: null
+        )
+        def filterContext = Mock(PluginLoggingContext) {
+            getOutputContext() >> nestedOutput
+        }
+        def event = Mock(LogEventControl) {
+            getMessage() >> 'runner output: RBA_MARK node=test ts=5122'
+            getEventType() >> 'log'
+            getLoglevel() >> LogLevel.NORMAL
+        }
+        filter.init(filterContext)
+        filter.handleEvent(filterContext, event)
+        filter.complete(filterContext)
+        nestedOutput.addOutput(ContextView.step(7), 'result', [status: 'captured'])
+        def stepFailures = success
+                ? [:]
+                : [1: new StepExecutionResultImpl(null, StepFailureReason.PluginFailed, 'nested failed')]
+        def nestedResult = Mock(WorkflowExecutionResult) {
+            isSuccess() >> success
+            getSharedContext() >> nestedOutput.sharedContext
+            getStepFailures() >> stepFailures
+        }
+        def workflowResult = [result: nestedResult, interrupt: false]
+
+        and: "a parent context with an output context"
+        def framework = Mock(Framework) {
+            getWorkflowExecutionService() >> Mock(WorkflowExecutionService)
+        }
+        def parentOutput = new DataOutput(ContextView.step(3))
+        def context = Mock(StepExecutionContext) {
+            getFramework() >> framework
+            getExecutionListener() >> Mock(ExecutionListener)
+            getOutputContext() >> parentOutput
+        }
+        service.metricService = Mock(MetricService) {
+            withTimer(_, _, _) >> { String className, String name, Closure closure ->
+                closure()
+                workflowResult
+            }
+        }
+        service.executionUtilService = Mock(ExecutionUtilService) {
+            runRefJobWithTimer(_, _, _, _) >> workflowResult
+        }
+
+        when:
+        def result = service.runSubworkflowExecutionItem(
+                context,
+                runnerItem,
+                { FailureReason reason, String msg -> new StepExecutionResultImpl(null, reason, msg) },
+                { new StepExecutionResultImpl() }
+        )
+        def combinedResultData = new WFSharedContext()
+        new NodeFirstWorkflowExecutor(Mock(IFramework)).combineResultData(
+                3,
+                parentOutput,
+                combinedResultData,
+                result
+        )
+
+        then:
+        result.success == success
+        parentOutput.sharedContext.getData(ContextView.global()) == null
+        parentOutput.sharedContext.getData(ContextView.step(3)).getData() == [
+                data: ['rba-mark': 'RBA_MARK node=test ts=5122']
+        ]
+        parentOutput.sharedContext.getData(ContextView.step(7)) == null
+        combinedResultData.getData(ContextView.global()).getData() == [
+                data: ['rba-mark': 'RBA_MARK node=test ts=5122']
+        ]
+
+        where:
+        success << [true, false]
+    }
+
 
     def "runSubworkflowExecutionItem should handle workflow execution failure"() {
         given: "a SubWorkflowExecutionItem with a valid workflow"
@@ -8103,4 +8611,30 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         1 * executionListener.log(0, { it.contains("Error executing runner workflow") })
     }
 
+}
+
+/**
+ * Criteria delegate for tests: records sqlProjection SQL and ignores other criteria calls
+ */
+class SqlProjectionRecorder {
+    List<String> sqlProjections = []
+
+    void run(Closure criteria) {
+        Closure c = (Closure) criteria.clone()
+        c.delegate = this
+        c.resolveStrategy = Closure.DELEGATE_FIRST
+        c.call()
+    }
+
+    void projections(Closure c) {
+        run(c)
+    }
+
+    void sqlProjection(String sql, String alias, Object type) {
+        sqlProjections << sql
+    }
+
+    def methodMissing(String name, Object args) {
+        null
+    }
 }

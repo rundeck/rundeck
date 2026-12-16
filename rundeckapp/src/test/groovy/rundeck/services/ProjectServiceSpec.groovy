@@ -83,6 +83,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 import static org.junit.Assert.*
+import org.springframework.web.context.request.RequestContextHolder
 /**
  * Created by greg on 8/5/15.
  */
@@ -412,6 +413,76 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
         1 * service.fileUploadService.deleteRecordsForProject('myproject')
         result.success
 
+    }
+
+    /**
+     * The async project export runs on a worker after the response that started it was sent. Jetty 12
+     * recycles that request meanwhile, and the link generator reads it for every execution when it
+     * resolves the log storage path, which failed the whole export with an NPE. The task must run
+     * with no web request bound, and leave the submitting thread's binding as it found it.
+     *
+     * The real export runs; the authorization evaluator, which it consults while building the archive,
+     * records what is bound on the worker and then stops the export with a marker exception.
+     */
+    def "async project export to file runs without the originating web request bound"() {
+        given:
+        def project = Mock(IRundeckProject) {
+            getName() >> 'myproject'
+        }
+        def fwk = Mock(Framework)
+        def seen = [:]
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator) {
+            authResourceForProjectAcl(_) >> {
+                seen.ran = true
+                seen.bound = RequestContextHolder.getRequestAttributes()
+                throw new IllegalStateException('stop export here')
+            }
+        }
+        def before = RequestContextHolder.getRequestAttributes()
+
+        expect: 'a web request is bound to the submitting thread (GrailsWebUnitTest)'
+        before != null
+
+        when:
+        def token = service.exportProjectToFileAsync(project, fwk, 'admin', null, null)
+        def exception = service.asyncExportRequests.get('admin/' + token).exception
+
+        then:
+        seen.ran
+        seen.bound == null
+        exception?.message == 'stop export here'
+        RequestContextHolder.getRequestAttributes().is(before)
+    }
+
+    def "async project export to instance runs without the originating web request bound"() {
+        given:
+        def project = Mock(IRundeckProject) {
+            getName() >> 'myproject'
+        }
+        def fwk = Mock(Framework)
+        def params = new ProjectArchiveParams(url: 'http://localhost:4440', targetproject: 'other', apitoken: 'abc')
+        def seen = [:]
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator) {
+            authResourceForProjectAcl(_) >> {
+                seen.ran = true
+                seen.bound = RequestContextHolder.getRequestAttributes()
+                throw new IllegalStateException('stop export here')
+            }
+        }
+        def before = RequestContextHolder.getRequestAttributes()
+
+        expect:
+        before != null
+
+        when:
+        def token = service.exportProjectToInstanceAsync(project, fwk, 'admin', params, null)
+        def exception = service.asyncExportRequests.get('admin/' + token).exception
+
+        then:
+        seen.ran
+        seen.bound == null
+        exception?.message == 'stop export here'
+        RequestContextHolder.getRequestAttributes().is(before)
     }
 
     def "delete project notifies event bus success"() {
@@ -2387,7 +2458,11 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             outwriter.flush()
         }
 //        zipmock.demand.file(1..1){name,File outfile-> }
-        def zip = zipmock.proxyInstance()
+        // MockFor.proxyInstance() with no args instantiates the class via its no-arg
+        // constructor; ZipBuilder only declares ZipBuilder(ZipOutputStream), so Groovy 5
+        // fails with NoSuchMethodException: ZipBuilder.<init>(). The instance is never used
+        // for real work here -- every call is intercepted -- so any valid arg will do.
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
         Execution exec = new Execution(
             uuid: EXEC_UUID,
             argString: "-test args",
@@ -2463,7 +2538,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             outwriter.flush()
         }
 
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
 
         def logmock = new MockFor(LoggingService)
         logmock.demand.getLogFileForExecution(1..1) { Execution e ->
@@ -2536,7 +2611,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
         }
         zipmock.demand.file(1..1, validateZipCall)
 
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
 
         def logmock = new MockFor(LoggingService)
         logmock.demand.getLogFileForExecution(1..1) { Execution e ->
@@ -2881,7 +2956,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             withwriter.call(outwriter)
             outwriter.flush()
         }
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
         ExecReport exec = new ExecReport(
             executionId:123L,
             jobId: oldJobId.toString(),
@@ -2977,7 +3052,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             withwriter.call(outwriter)
             outwriter.flush()
         }
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
         ExecReport exec = new ExecReport(
             ctxController: 'ct',
             executionId: 123,
@@ -3041,7 +3116,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             withwriter.call(outwriter)
             outwriter.flush()
         }
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
 
         ExecReport exec = new ExecReport(
                 executionId:123L,
@@ -3195,7 +3270,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             outwriter.flush()
         }
 
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
         ScheduledExecution job = new ScheduledExecution(
             jobName: 'blue',
             project: 'testproj',
@@ -3346,7 +3421,7 @@ class ProjectServiceSpec extends Specification implements ServiceUnitTest<Projec
             outwriter.flush()
         }
 
-        def zip = zipmock.proxyInstance()
+        def zip = zipmock.proxyInstance(new ZipOutputStream(new ByteArrayOutputStream()))
         ScheduledExecution job = new ScheduledExecution(
             jobName: 'blue',
             project: 'testproj',

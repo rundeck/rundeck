@@ -11,6 +11,7 @@ import org.rundeck.util.container.SeleniumContext
 import org.rundeck.util.gui.pages.BasePage
 import org.rundeck.util.gui.pages.execution.ExecutionShowPage
 import org.rundeck.util.gui.pages.project.ActivityListTrait
+import org.rundeck.util.gui.pages.project.JobStatsTrait
 import org.rundeck.util.gui.scm.ScmStatusBadge
 
 import java.time.Duration
@@ -19,7 +20,7 @@ import java.time.Duration
  * Job show page
  */
 @CompileStatic
-class JobShowPage extends BasePage implements ActivityListTrait {
+class JobShowPage extends BasePage implements ActivityListTrait, JobStatsTrait {
 
     By jobUuidBy = By.xpath("//*[@class='rd-copybox__content']")
     By stepsInJobDefinitionBy = By.cssSelector(".pflowitem.wfctrlholder")
@@ -82,7 +83,10 @@ class JobShowPage extends BasePage implements ActivityListTrait {
     By jobSearchBy = By.xpath("//span[@title='Click to modify filter']")
     By jobSearchNameBy = By.cssSelector('#jobs_filters form input[name="jobFilter"]')
     By jobSearchGroupBy = By.cssSelector('#jobs_filters form input[name="groupPath"]')
-    By jobSearchSubmitBy = By.cssSelector('#jobs_filters form #jobs_filters_footer input[type="submit"][name="_action_jobs"]')
+    // g:formActionSubmit emits <input type="submit" formaction="..."> with no name attribute, so
+    // the old [name="_action_jobs"] no longer matches anything. The footer's only other control is a
+    // type="button" Cancel, which this selector already excludes.
+    By jobSearchSubmitBy = By.cssSelector('#jobs_filters form #jobs_filters_footer input[type="submit"]')
     By runJobBtnBy = By.id("execFormRunButton")
     By logOutputBtn = By.id('btn_view_output')
     By jobActionsListButtonBy = By.linkText("Action")

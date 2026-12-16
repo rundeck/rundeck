@@ -16,7 +16,7 @@
 
 <%@ page import="org.rundeck.core.auth.AuthConstants" %>
 
-<g:set var="uiType" value="${params.nextUi?'next':params.legacyUi?'legacy':'current'}"/>
+<g:set var="uiType" value="${params.boolean('nextUi')?'next':params.legacyUi?'legacy':'current'}"/>
 <g:set var="isAdmin" value="${auth.resourceAllowedTest(
         type: AuthConstants.TYPE_RESOURCE,
         kind: AuthConstants.TYPE_SYSTEM,
@@ -78,11 +78,14 @@
     </div>
 
     <div class="card-footer" data-ko-bind="jobeditor">
-      <g:actionSubmit id="editFormCancelButton" value="${g.message(code: 'cancel')}"
+      <g:formActionSubmit id="editFormCancelButton" value="${g.message(code: 'cancel')}"
                       onclick="if(typeof(jobEditCancelled)=='function'){jobEditCancelled();}"
                       class="btn btn-default reset_page_confirm"
-                      action="Cancel"/>
-      <g:actionSubmit value="${g.message(code: 'button.action.Save')}" action="Update" class="btn btn-cta reset_page_confirm " id="jobUpdateSaveButton"/>
+                      action="cancel" controller="scheduledExecution" params="[project:params.project]"/>
+      <%-- The enclosing g:form already targets scheduledExecution/update, so no formaction is needed.
+           g:formActionSubmit would have built one from action="Update" verbatim -- createLink does not
+           uncapitalize, unlike the removed server-side _action_ dispatch -- yielding /scheduledExecution/Update. --%>
+      <g:submitButton name="doUpdate" value="${g.message(code: 'button.action.Save')}" class="btn btn-cta reset_page_confirm " id="jobUpdateSaveButton"/>
         <span class="vue-ui-socket">
           <ui-socket section="job-editor" location="workflow-edit-warning">
             <span data-bind="if: inPageError()" class="text-warning">

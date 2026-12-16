@@ -272,7 +272,7 @@ class MenuControllerSpec extends Specification implements ControllerUnitTest<Men
         1 * controller.rundeckAuthContextProcessor.authorizeProjectJobAny(_,job1,['read','view'],'AProject')>>true
         0 * controller.rundeckAuthContextProcessor.authorizeProjectJobAny(_,unscheduledJob,['read','view'],'AProject')
         1 * controller.frameworkService.isClusterModeEnabled()>>true
-        1 * controller.apiService.renderSuccessJson(_,_)
+        1 * controller.apiService.renderSuccessJsonArray(_,_)
 
     }
     def "scheduler list this servers jobs apiv18"() {
@@ -350,7 +350,7 @@ class MenuControllerSpec extends Specification implements ControllerUnitTest<Men
         1 * controller.rundeckAuthContextProcessor.authorizeProjectJobAny(_,job2,['read','view'],'AProject')>>true
         0 * controller.rundeckAuthContextProcessor.authorizeProjectJobAny(_,unscheduledJob,['read','view'],'AProject')
         1 * controller.frameworkService.isClusterModeEnabled()>>true
-        1 * controller.apiService.renderSuccessJson(_,_)
+        1 * controller.apiService.renderSuccessJsonArray(_,_)
 
     }
 
@@ -999,6 +999,69 @@ class MenuControllerSpec extends Specification implements ControllerUnitTest<Men
         1    | null
     }
 
+
+    @Unroll
+    def "#action reads acl id from params when the command object lacks it"() {
+        given:
+        def input = new SysAclFile(fileType: 'storage')
+        controller.frameworkService = Mock(FrameworkService)
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        controller.aclFileManagerService = Mock(AclFileManagerService)
+        params.id = 'test.aclpolicy'
+
+        when:
+        request.method = 'POST'
+        setupFormTokens(params)
+        controller."$action"(input)
+
+        then:
+        _ * controller.rundeckAuthContextProcessor.authorizeApplicationResourceAny(*_) >> true
+        request.errors == null
+        input.id == 'test.aclpolicy'
+        !input.hasErrors()
+
+        where:
+        action                | _
+        'editSystemAclFile'   | _
+        'deleteSystemAclFile' | _
+    }
+
+    def "jobs reads groupPath from params when the query lacks it"() {
+        given:
+        controller.configurationService = Mock(ConfigurationService)
+        controller.jobListLinkHandlerRegistry = Mock(JobListLinkHandlerRegistry) {
+            getJobListLinkHandlerForProject(_) >> new GroupedJobListLinkHandler()
+        }
+        controller.frameworkService = Mock(FrameworkService){
+            getRundeckFramework() >> Mock(Framework) {
+                getProjectManager() >> Mock(ProjectManager)
+            }
+        }
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        controller.aclFileManagerService = Mock(AclFileManagerService)
+        controller.scheduledExecutionService = Mock(ScheduledExecutionService)
+        controller.scmService = Mock(ScmService)
+        controller.userService = Mock(UserService)
+        controller.jobSchedulesService = Mock(JobSchedulesService)
+        controller.authContextEvaluatorCacheManager = new AuthContextEvaluatorCacheManager()
+        controller.executionService = Mock(ExecutionService)
+        def query = new ScheduledExecutionQuery()
+        params.project = 'test'
+        params.groupPath = 'grp/sub'
+
+        when:
+        controller.jobs(query)
+
+        then:
+        _ * controller.rundeckAuthContextProcessor.authorizeProjectResource(_, _, _, _) >> true
+        _ * controller.rundeckAuthContextProcessor.authorizeProjectResources(_, _, _, _) >> []
+        1 * controller.scheduledExecutionService.listWorkflows({ it.groupPath == 'grp/sub' }, _) >> [schedlist: []]
+        _ * controller.scheduledExecutionService.finishquery(_, _, _) >> [max           : 20,
+                                                                          offset        : 0,
+                                                                          paginateParams: [:],
+                                                                          displayParams : [:]]
+        query.groupPath == 'grp/sub'
+    }
 
     def "projectAcls does not load metadata for policies"() {
         given:
@@ -2880,6 +2943,78 @@ class MenuControllerSpec extends Specification implements ControllerUnitTest<Men
         "grouped"              | false          | null
         "test"                 | true           | null
         "test"                 | false          | "grouped"
+    }
+
+    /**
+     * NextUiInterceptor sets params.nextUi to boolean true, URL sets string 'true';
+     * both must render the next UI jobs view, anything else the legacy view.
+     */
+    @Unroll
+    def "jobs view for params.nextUi=#nextUi"() {
+        given:
+        controller.configurationService = Mock(ConfigurationService)
+        controller.scmService = Mock(ScmService)
+        controller.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(Framework) {
+                getProjectManager() >> Mock(ProjectManager)
+            }
+        }
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor) {
+            authorizeApplicationResourceAny(_, _, _) >> true
+        }
+        controller.scheduledExecutionService = Mock(ScheduledExecutionService) {
+            listWorkflows(_, _) >> [schedlist: []]
+            finishquery(_, _, _) >> [:]
+        }
+        controller.jobListLinkHandlerRegistry = Mock(JobListLinkHandlerRegistry)
+        controller.userService = Mock(UserService)
+        controller.authContextEvaluatorCacheManager = new AuthContextEvaluatorCacheManager()
+        controller.executionService = Mock(ExecutionService)
+        params.project = "prj"
+        if (nextUi != null) params.nextUi = nextUi
+
+        when:
+        controller.jobs(new ScheduledExecutionQuery())
+
+        then:
+        (view == '/menu/jobs.next') == expectNext
+
+        where:
+        nextUi  | expectNext
+        true    | true
+        'true'  | true
+        false   | false
+        'false' | false
+        null    | false
+    }
+
+    /**
+     * Home must honor the boolean params.nextUi set by NextUiInterceptor.
+     */
+    @Unroll
+    def "home view for params.nextUi=#nextUi"() {
+        given:
+        controller.configurationService = Mock(ConfigurationService)
+        controller.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> Mock(IFramework)
+        }
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        controller.featureService = Mock(FeatureService)
+        if (nextUi != null) params.nextUi = nextUi
+
+        when:
+        controller.home()
+
+        then:
+        (view == '/menu/home.next') == expectNext
+
+        where:
+        nextUi  | expectNext
+        true    | true
+        'true'  | true
+        false   | false
+        'false' | false
+        null    | false
     }
 
     @Unroll

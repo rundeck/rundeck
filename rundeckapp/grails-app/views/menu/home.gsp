@@ -30,7 +30,7 @@
 	<meta name="layout" content="base"/>
 	<meta name="tabpage" content="home"/>
 	<title><g:appTitle/></title>
-	<g:set var="uiType" value="${params.nextUi ? 'next' : params.legacyUi ? 'legacy' : 'current'}"/>
+	<g:set var="uiType" value="${params.boolean('nextUi') ? 'next' : params.legacyUi ? 'legacy' : 'current'}"/>
 	<g:if test="${!projectNames}">
 		<g:embedJSON data="${[projectNames: [], projectNamesTotal: -1]}" id="projectNamesData"/>
 	</g:if>
@@ -89,7 +89,7 @@
 							<div class="card-header">
 								<h2 class="card-title">
 									<g:message code="app.firstRun.title"
-									           args="${[g.appTitle(), grailsApplication.metadata['build.ident']]}"/>
+									           args="${[g.appTitle(), grailsApplication.metadata.getProperty('build.ident', String, null)]}"/>
 								</h2>
 							</div>
 

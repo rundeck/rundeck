@@ -2,6 +2,7 @@ package org.rundeck.util.gui.pages.jobs
 
 import groovy.transform.CompileStatic
 import org.openqa.selenium.By
+import org.openqa.selenium.Cookie
 import org.openqa.selenium.JavascriptExecutor
 import org.openqa.selenium.WebElement
 import org.openqa.selenium.support.ui.ExpectedConditions
@@ -40,7 +41,8 @@ class JobListPage extends BasePage implements ActivityListTrait {
     By bulkConfirmActionNoButtonBy = By.cssSelector('#bulk_confirm_action_no_button')
 
     By bulkJobRowItemsBy = By.className("job-list-row-item")
-    By executeJobModalRunJobNowButtonBy = By.cssSelector('[name="_action_runJobNow"][id="execFormRunButton"]')
+    // name="_action_runJobNow" was replaced by a formaction attribute; the id is unchanged.
+    By executeJobModalRunJobNowButtonBy = By.cssSelector('#execFormRunButton')
     Closure<By> executeJobInModalButtonBy = { By.cssSelector(".act_execute_job[data-job-id=\"$it\"]") }
 
     By jobsHeader = By.partialLinkText('All Jobs')
@@ -209,6 +211,40 @@ class JobListPage extends BasePage implements ActivityListTrait {
 
     WebElement getBodyNextUI(){
         el bodyNextUIBy
+    }
+
+    /**
+     * Set the nextUi preference cookie for the current site. A page must already be loaded on the Rundeck host.
+     * @param enabled cookie value
+     */
+    void setNextUiCookie(boolean enabled) {
+        context.driver.manage().addCookie(new Cookie('nextUi', enabled.toString(), '/'))
+    }
+
+    /**
+     * Remove the nextUi preference cookie.
+     */
+    void clearNextUiCookie() {
+        context.driver.manage().deleteCookieNamed('nextUi')
+    }
+
+    static By nextUiJobListTemplateBy = By.id('pageQueryParams')
+    static By currentUiJobListTemplateBy = By.id('nextScheduled')
+
+    /**
+     * @return true if the Next UI job list template (jobs.next.gsp) was rendered
+     */
+    boolean hasNextUiJobListTemplate() {
+        waitForAnyElementPresent(nextUiJobListTemplateBy, currentUiJobListTemplateBy)
+        !els(nextUiJobListTemplateBy).isEmpty()
+    }
+
+    /**
+     * @return true if the Current UI job list template (jobs.gsp) was rendered
+     */
+    boolean hasCurrentUiJobListTemplate() {
+        waitForAnyElementPresent(nextUiJobListTemplateBy, currentUiJobListTemplateBy)
+        !els(currentUiJobListTemplateBy).isEmpty()
     }
 
     def getCountJobList(){
