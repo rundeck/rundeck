@@ -230,9 +230,32 @@ class WebhookControllerSpec extends Specification implements ControllerUnitTest<
         'DELETE'    | 405        | 0
     }
 
+    def "save drops client import flags before saveHook"() {
+        given:
+        controller.rundeckAuthContextProvider = Mock(AuthContextProvider)
+        controller.rundeckAuthContextEvaluator = Mock(AuthContextEvaluator)
+        controller.webhookService = Mock(MockWebhookService)
+        request.method = 'POST'
+        request.contentType = 'application/json'
+        request.content = '{"project":"Test","name":"editor-target","importData":true,"shouldImportToken":true,"authToken":"preserved","roles":"admin,user"}'.bytes
+
+        when:
+        controller.save()
+
+        then:
+        1 * controller.rundeckAuthContextProvider.getAuthContextForSubjectAndProject(_, 'Test') >> Mock(UserAndRolesAuthContext)
+        1 * controller.rundeckAuthContextEvaluator.authorizeProjectResourceAny(_, AuthConstants.RESOURCE_TYPE_WEBHOOK, _, 'Test') >> true
+        1 * controller.webhookService.saveHook(_, { Map body ->
+            !body.containsKey('importData') && !body.containsKey('shouldImportToken') && body.authToken == 'preserved' && body.project == 'Test'
+        }) >> [msg: 'Saved webhook']
+        response.status == 200
+        response.text.contains('Saved webhook')
+    }
+
     interface MockWebhookService {
         Webhook getWebhookByToken(String token)
         Webhook getWebhook(Long id)
+        Map saveHook(UserAndRolesAuthContext context, Map data)
         WebhookResponder processWebhook(String pluginName, String pluginConfigJson, WebhookDataImpl data, UserAndRolesAuthContext context, HttpServletRequest request)
     }
 
