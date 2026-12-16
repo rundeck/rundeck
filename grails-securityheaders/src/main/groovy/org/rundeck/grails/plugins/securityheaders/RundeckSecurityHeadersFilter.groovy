@@ -16,6 +16,7 @@
 
 package org.rundeck.grails.plugins.securityheaders
 
+import grails.config.Config
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
@@ -39,10 +40,35 @@ class RundeckSecurityHeadersFilter extends OncePerRequestFilter implements Appli
     ApplicationContext applicationContext
     boolean enabled
 
+    /**
+     * The live application config. When set, {@link #enabled} and {@link #config} are read from it on the first
+     * request instead of being fixed at bean definition, because doWithSpring runs before
+     * rundeck-config.properties is merged and would drop an operator's header settings.
+     */
+    Config applicationConfig
+    private volatile boolean resolved
+
+    /**
+     * Reads the header settings from {@link #applicationConfig} once, if one was given.
+     */
+    void resolveConfig() {
+        if (resolved || applicationConfig == null) {
+            return
+        }
+        synchronized (this) {
+            if (!resolved) {
+                enabled = applicationConfig.getProperty('rundeck.security.httpHeaders.enabled', Boolean, false)
+                config = applicationConfig.getProperty('rundeck.security.httpHeaders.provider', HashMap, [:])
+                resolved = true
+            }
+        }
+    }
+
     @Override
     void doFilterInternal(final HttpServletRequest request, final HttpServletResponse response, final FilterChain chain)
             throws IOException, ServletException {
 
+        resolveConfig()
         if (enabled) {
             def securityHeaders = applicationContext.getBeansOfType(SecurityHeaderProvider)
             for (SecurityHeaderProvider provider : securityHeaders.values()) {

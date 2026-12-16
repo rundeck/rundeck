@@ -627,6 +627,7 @@ public class RundeckConfigBase {
             private String userFirstNameHeader;
             private String userLastNameHeader;
             private String userEmailHeader;
+            private String trustedProxies;
         }
         @Data
         public static class Csrf {
