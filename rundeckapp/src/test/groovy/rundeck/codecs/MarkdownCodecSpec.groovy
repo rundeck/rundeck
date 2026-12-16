@@ -18,7 +18,6 @@ package rundeck.codecs
 
 import org.rundeck.util.HtmlTableToMarkdownConverter
 import spock.lang.Specification
-import spock.lang.Timeout
 import spock.lang.Unroll
 
 /**
@@ -231,97 +230,22 @@ class MarkdownCodecSpec extends Specification {
         !block.contains('&lt;br')
     }
 
-    def "br at the start of a paragraph without a blank line renders as a line break"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\ntext <img src=x onerror=alert(1)>\n<br>\nmore')
-
-        then:
-        rendered.contains('<br />')
-        rendered.contains('text')
-        rendered.contains('more')
-        !rendered.contains('<img')
-        rendered.contains('&lt;img')
-        !rendered.contains('&lt;br')
-    }
-
-    def "bare br tags mid-line inside a multi-line block render as line breaks"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\none<br/>two <br onclick=alert(1)> three')
-
-        then:
-        rendered.contains('one<br />two')
-        rendered.contains('&lt;br onclick&#61;alert(1)&gt;')
-        !(rendered =~ /(?i)<br[^>]*onclick/).find()
-    }
-
-    def "br inside a quoted attribute value is not treated as a line break"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\nx <br title="<br>"> y')
-
-        then:
-        // only the leading bare br is a break; the whole attributed tag, including the quoted <br>, is escaped
-        rendered.count('<br />') == 1
-        rendered.contains('&lt;br title&#61;&#34;&lt;br&gt;&#34;&gt;')
-    }
-
-    def "a tag with thousands of quoted attributes does not overflow the stack"() {
-        given:
-        String longTag = '<div ' + ('a="1" ' * 20000) + '>'
-
-        when:
-        String rendered = MarkdownCodec.decodeStr("<br/>\nx ${longTag} y")
-
-        then:
-        noExceptionThrown()
-        rendered.count('<br />') == 1
-        rendered.contains('&lt;div')
-        !rendered.contains('<div')
-    }
-
-    @Unroll
-    def "comparison text before a br does not swallow it: #input"() {
+    /**
+     * Scope (RUN-5364): only a tag that is the whole HTML literal -- inline in a table cell or paragraph, or
+     * alone in its own block -- becomes a line break. A br inside a larger multi-line HTML block (no blank
+     * line separating it from adjacent text) is deliberately out of scope and stays escaped, like any other
+     * raw HTML. Authors separate such a br from surrounding text with a blank line.
+     */
+    def "br inside a larger multi-line HTML block is out of scope and stays escaped"() {
         when:
         String rendered = MarkdownCodec.decodeStr(input)
 
         then:
-        rendered.count('<br />') == 2
-        !rendered.contains('&lt;br')
+        rendered.contains('&lt;br')
+        !rendered.contains('<br />')
 
         where:
-        input << ['<br/>\nif a<b then <br> else b>a',
-                  '<br/>\nx<y don\'t <br> it\'s >',
-                  '<br/>\n1 <a 2 > 0 and <br> done',
-                  '<br/>\na<b, c<br>d']
-    }
-
-    def "a br inside an HTML comment in a mixed block stays text"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\n<!-- <br> -->\ntext')
-
-        then:
-        rendered.count('<br />') == 1
-        rendered.contains('&lt;!-- &lt;br&gt; --&gt;')
-    }
-
-    def "quotes inside an HTML comment do not swallow a real br"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\n<!-- title=" -->\none<br>two\n<!-- " -->')
-
-        then:
-        rendered.count('<br />') == 2
-        rendered.contains('one<br />two')
-    }
-
-    @Timeout(20)
-    def "many unterminated tags render in linear time"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr('<br/>\n' + ('<a ' * 100000) + '" <br>')
-
-        then:
-        rendered.count('<br />') == 2
-        // not '<a': that also matches the <article> wrapper
-        !rendered.contains('<a ')
-        rendered.contains('&lt;a ')
+        input << ['<br/>\ntext', 'text\n\n<br/>\nmore text', '<br/>\none<br/>two']
     }
 
     @Unroll
