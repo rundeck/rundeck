@@ -3,10 +3,10 @@
 FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS remco
 
 # Pinned to a rundeck/remco commit that bumps Go modules past upstream HeavyHorst/remco:
-# golang.org/x/net 0.60.0, x/text 0.42.0, x/crypto 0.57.0, grpc 1.83.1,
+# golang.org/x/net 0.64.0, x/text 0.44.0, x/crypto 0.60.0, grpc 1.83.2,
 # go-jose/v4 4.1.6 and klauspost/compress 1.18.7 - see RUN-4857 for the full CVE list.
 # Go 1.27.3+ required for CVE-2026-111943 (eMudhra intermediate CA denylist).
-ENV REMCO_COMMIT=6e17cec657354da8055c62b57d8238b37314de5d
+ENV REMCO_COMMIT=8e4686c98cd6a8dabfdb056e3aa14fe448fc443b
 
 RUN git clone https://github.com/rundeck/remco.git /tmp/remco && \
     cd /tmp/remco && \
