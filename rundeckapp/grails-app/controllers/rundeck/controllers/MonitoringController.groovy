@@ -9,8 +9,6 @@ import rundeck.services.feature.FeatureService
 
 import javax.security.auth.Subject
 
-import javax.security.auth.Subject
-
 /**
  * Web endpoints at {@code /monitoring/*}.
  *
@@ -82,16 +80,17 @@ class MonitoringController {
 
     /**
      * Render one monitoring endpoint, or the disabled response when monitoring is off.
-     * Data endpoints check {@code monitoringAuth} before rendering.
+     * A disabled endpoint answers 404 before any auth check. Data endpoints then check
+     * {@code monitoringAuth} before rendering.
      */
     private void renderEndpoint(String endpoint) {
         log.debug("MonitoringController.${endpoint}() - checking config")
-        if (AUTH_GATED_ENDPOINTS.contains(endpoint) && !allowDataEndpoint()) {
-            return
-        }
         if (!monitoringEndpointService.monitoringEnabled) {
             log.info("Monitoring endpoint /monitoring/${endpoint} accessed but disabled via config")
             renderDisabled(endpoint)
+            return
+        }
+        if (AUTH_GATED_ENDPOINTS.contains(endpoint) && !allowDataEndpoint()) {
             return
         }
         renderPayload(monitoringEndpointService.payloadFor(endpoint))
