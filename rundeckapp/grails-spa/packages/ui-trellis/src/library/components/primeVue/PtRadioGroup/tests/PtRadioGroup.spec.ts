@@ -175,4 +175,22 @@ describe("PtRadioGroup", () => {
       expect(findRadio(wrapper, 1).element.disabled).toBe(true);
     });
   });
+
+  describe("size", () => {
+    it("renders the default size when no size is given", () => {
+      const wrapper = createWrapper();
+
+      expect(findByTestId(wrapper, "pt-radio-group").classes()).not.toContain(
+        "pt-radio-group--medium",
+      );
+    });
+
+    it("renders the medium size when size is medium", () => {
+      const wrapper = createWrapper({ size: "medium" });
+
+      expect(findByTestId(wrapper, "pt-radio-group").classes()).toContain(
+        "pt-radio-group--medium",
+      );
+    });
+  });
 });

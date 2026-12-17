@@ -1,6 +1,7 @@
 import type { Preview } from "@storybook/vue3";
 import { setup } from "@storybook/vue3";
 import PrimeVue from "primevue/config";
+import ToastService from "primevue/toastservice";
 import Lara from "@primeuix/themes/lara";
 
 import "../src/library/theme/tokens.css";
@@ -63,6 +64,7 @@ setup((app) => {
     },
   });
   app.use(i18n);
+  app.use(ToastService);
 });
 
 export default preview;

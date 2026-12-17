@@ -7,6 +7,7 @@
     :closable="closable"
     :close-on-escape="closeOnEscape"
     :dismissable-mask="dismissableMask"
+    :draggable="draggable"
     @show="$emit('show')"
     @hide="$emit('hide')"
   >
@@ -80,6 +81,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Whether the user can move the modal by dragging its header. Off by default so the modal stays centred. */
+    draggable: {
+      type: Boolean,
+      default: false,
+    },
   },
   emits: ["update:modelValue", "button-click", "show", "hide"],
   computed: {
@@ -132,5 +138,21 @@ export default defineComponent({
     gap: var(--sizes-3);
     padding: 0 var(--sizes-8) var(--sizes-8);
   }
+}
+
+// Dark theme: the light colours above, swapped. The dialog is teleported to
+// <body>, so the theme attribute on <html> is matched globally.
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal) {
+  border-color: var(--grey-400);
+  background: var(--grey-700);
+}
+
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-title),
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-close-button) {
+  color: var(--white, #fff);
+}
+
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-content) {
+  color: var(--grey-200);
 }
 </style>
