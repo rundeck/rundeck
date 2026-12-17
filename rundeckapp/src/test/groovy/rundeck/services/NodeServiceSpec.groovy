@@ -1061,6 +1061,27 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
         service.needsReload('test1', result)
     }
 
+    def "a load that started before an invalidation does not publish, whichever instance it runs on"() {
+        given:
+        def registry = metricsOn(['proj1'])
+        INodeSet oldNodes = new NodeSetImpl()
+        oldNodes.putNode(new NodeEntryImpl('old'))
+        INodeSet newNodes = new NodeSetImpl()
+        long startedBefore = service.projectNodeGeneration('proj1').value
+
+        when: "the project is invalidated, then the replacement publishes first"
+        service.refreshProjectNodes('proj1')
+        long startedAfter = service.projectNodeGeneration('proj1').value
+        service.recordProjectNodeCount('proj1', newNodes, startedAfter)
+
+        and: "the load that started before the invalidation finishes late"
+        service.recordProjectNodeCount('proj1', oldNodes, startedBefore)
+
+        then: "the obsolete count does not overwrite the replacement's"
+        startedAfter == startedBefore + 1
+        registry.get(NodeService.PROJECT_NODES_GAUGE).tag('project', 'proj1').gauge().value() == 0d
+    }
+
     def "a first load discarded by an invalidation does not record the gauges"() {
         given:
         service.nodeTaskExecutor = Mock(AsyncTaskExecutor)
@@ -1104,12 +1125,11 @@ class NodeServiceSpec extends Specification implements ServiceUnitTest<NodeServi
 
         when: "the first load is queued, then the cache invalidates it before it runs"
         def result = service.getNodes('test1')
-        service.nodeCache.invalidate('test1')
+        service.refreshProjectNodes('test1')
         firstLoad.run()
 
         then: "the obsolete load does not publish gauges"
         1 * service.nodeTaskExecutor.execute(_) >> { args -> firstLoad = args[0] }
-        result.discarded
         service.meterRegistry.find(NodeService.PROJECT_NODES_GAUGE).gauges().isEmpty()
     }
 

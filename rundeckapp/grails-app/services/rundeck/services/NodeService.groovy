@@ -163,6 +163,20 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
     private final ConcurrentHashMap<String, ProjectNodeValues> projectNodeSamples = new ConcurrentHashMap<>()
 
     /**
+     * Counts a project's node cache invalidations, so loads that started before one can be told from current loads.
+     */
+    static class ProjectNodeGeneration {
+        /** Incremented, under the instance's lock, each time the project's node cache is invalidated. */
+        volatile long value
+    }
+
+    private final ConcurrentHashMap<String, ProjectNodeGeneration> projectNodeGenerations = new ConcurrentHashMap<>()
+
+    private ProjectNodeGeneration projectNodeGeneration(final String project) {
+        projectNodeGenerations.computeIfAbsent(project) { new ProjectNodeGeneration() }
+    }
+
+    /**
      * What the last load of a project published, read by that project's gauges.
      */
     static class ProjectNodeValues {
@@ -199,8 +213,6 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
                             nodeCache.getIfPresent(notification.key).is(notification.value)) {
                             return
                         }
-                        //a load still running on this instance must not overwrite the gauges of its replacement
-                        notification.getValue()?.discarded = true
                         Closeables.closeQuietly(notification.getValue()?.nodeSupport)
                     }
                 }
@@ -292,6 +304,9 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * @return project nodes object
      */
     CachedProjectNodes loadNodes(final String project, final CachedProjectNodes oldValue) {
+        //the invalidation generation this load starts under: a load that finishes after an invalidation must not
+        //publish its obsolete node count, whichever instance it runs on (first load or cache refresh)
+        long loadGeneration = projectNodeGeneration(project).value
         def framework = frameworkService.getRundeckFramework()
         def rdprojectconfig = framework.getFrameworkProjectMgr().loadProjectConfig(project)
         def enabled = isCacheEnabled(rdprojectconfig)
@@ -353,12 +368,7 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         )
 
         //record gauges on every reload, cached refresh or uncached getNodeSet()
-        cachedNodes.onLoad = { INodeSet loaded ->
-            //skip a load of an instance the cache already discarded: its result is obsolete
-            if (!cachedNodes.discarded) {
-                onProjectNodesLoaded(project, loaded)
-            }
-        }
+        cachedNodes.onLoad = { INodeSet loaded -> onProjectNodesLoaded(project, loaded, loadGeneration) }
 
         /**
          * asynchronous first load, unless disabled by configuration
@@ -401,6 +411,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
 
     @Override
     void refreshProjectNodes(final String name) {
+        //bump first: loads already running, including a cache refresh not yet stored, then fail the generation check
+        def generation = projectNodeGeneration(name)
+        synchronized (generation) {
+            generation.value++
+        }
         nodeCache.invalidate(name)
         removeProjectNodeGaugesIfDeleted(name)
     }
@@ -412,10 +427,11 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * Never throws, so metrics cannot break node loading.
      * @param project project name
      * @param loaded the freshly loaded node set
+     * @param loadGeneration the invalidation generation the load started under, null to publish unconditionally
      */
-    void onProjectNodesLoaded(final String project, final INodeSet loaded) {
+    void onProjectNodesLoaded(final String project, final INodeSet loaded, final Long loadGeneration = null) {
         try {
-            recordProjectNodeCount(project, loaded)
+            recordProjectNodeCount(project, loaded, loadGeneration)
         } catch (Exception e) {
             log.warn("Unable to record node count metrics for project ${project}: ${e.message}")
         }
@@ -429,15 +445,21 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
      * registered earlier instead of recording.
      * @param project project name
      * @param nodes the freshly loaded node set
+     * @param loadGeneration the invalidation generation the load started under. The load publishes only if the
+     * project was not invalidated since, checked atomically with the write. Null publishes unconditionally.
      */
     @CompileStatic
-    void recordProjectNodeCount(final String project, final INodeSet nodes) {
+    void recordProjectNodeCount(final String project, final INodeSet nodes, final Long loadGeneration = null) {
         if (!meterRegistry) {
             return
         }
         if (!projectNodeMetricsEnabled()) {
             //disabled at runtime: drop the gauges instead of leaving them exposed with frozen values
             removeAllProjectNodeGauges()
+            return
+        }
+        //a load that started before an invalidation must not even register gauges. Rechecked atomically at the write.
+        if (loadGeneration != null && projectNodeGeneration(project).value != loadGeneration) {
             return
         }
         //common case: already registered, so no project lookup per load. A project removed meanwhile only leaves
@@ -464,9 +486,16 @@ class NodeService implements InitializingBean, ProjectConfigurable, IProjectNode
         }
         //overlapping loads of one project write the pair together, so the stored pair always comes from a single load.
         //Each gauge reads its own field, so one scrape can still pair a count and a timestamp of two consecutive loads.
-        synchronized (sample) {
-            sample.count = nodes?.nodes?.size() ?: 0
-            sample.lastLoad = (long) (System.currentTimeMillis() / 1000)
+        def generation = projectNodeGeneration(project)
+        synchronized (generation) {
+            //an invalidation bumps the generation under this lock, so a load that started before it cannot publish after
+            if (loadGeneration != null && generation.value != loadGeneration) {
+                return
+            }
+            synchronized (sample) {
+                sample.count = nodes?.nodes?.size() ?: 0
+                sample.lastLoad = (long) (System.currentTimeMillis() / 1000)
+            }
         }
     }
 
