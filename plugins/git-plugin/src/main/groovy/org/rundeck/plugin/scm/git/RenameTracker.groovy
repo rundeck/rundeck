@@ -26,6 +26,28 @@ class RenameTracker<A> {
     Map<A, A> renamedTrackedItems = Collections.synchronizedMap([:])
 
     /**
+     * new path -> old path, the inverse of {@link #renamedTrackedItems}, so {@link #originalValue}
+     * and {@link #untrack} never scan every rename record. Only mutated through {@link #put} and
+     * {@link #remove}, under the {@link #renamedTrackedItems} monitor.
+     */
+    private final Map<A, A> originalsByRenamed = new HashMap<>()
+
+    /** Record oldval -> newval, keeping the inverse index in step. Caller holds the monitor. */
+    private void put(A oldval, A newval) {
+        remove(oldval)
+        renamedTrackedItems[oldval] = newval
+        originalsByRenamed[newval] = oldval
+    }
+
+    /** Drop the record keyed by oldval, keeping the inverse index in step. Caller holds the monitor. */
+    private void remove(A oldval) {
+        A newval = renamedTrackedItems.remove(oldval)
+        if (newval != null && originalsByRenamed[newval] == oldval) {
+            originalsByRenamed.remove(newval)
+        }
+    }
+
+    /**
      * @param oldpath
      * @return renamed path if present or null
      */
@@ -37,15 +59,9 @@ class RenameTracker<A> {
      * @return original value for renamed item, or null
      */
     A originalValue(A newval) {
-        //one locked entrySet scan - synchronizedMap doesn't guard iteration over its views
         synchronized (renamedTrackedItems) {
-            for (Map.Entry<A, A> entry : renamedTrackedItems.entrySet()) {
-                if (entry.value == newval) {
-                    return entry.key
-                }
-            }
+            originalsByRenamed[newval]
         }
-        null
     }
 
     boolean wasRenamed(A oldval) {
@@ -59,12 +75,10 @@ class RenameTracker<A> {
      */
     void untrack(A path) {
         synchronized (renamedTrackedItems) {
-            renamedTrackedItems.remove(path)
-            Iterator<Map.Entry<A, A>> iter = renamedTrackedItems.entrySet().iterator()
-            while (iter.hasNext()) {
-                if (iter.next().value == path) {
-                    iter.remove()
-                }
+            remove(path)
+            A original = originalsByRenamed[path]
+            if (original != null) {
+                remove(original)
             }
         }
     }
@@ -75,23 +89,25 @@ class RenameTracker<A> {
      * @param newval new
      */
     void trackItem(A oldval, A newval) {
-        if (oldval == newval) {
-            //ignore
-            renamedTrackedItems.remove(oldval)
-            return
-        }
-        if (renamedTrackedItems[newval] == oldval) {
-            //reverted name change
-            renamedTrackedItems.remove(newval)
-            return
-        }
-        //collapse a rename chain to origin -> newval, so links don't accumulate
-        def origin = originalValue(oldval)
-        if (origin != null) {
-            renamedTrackedItems.remove(oldval)
-            renamedTrackedItems[origin] = newval
-        } else {
-            renamedTrackedItems[oldval] = newval
+        synchronized (renamedTrackedItems) {
+            if (oldval == newval) {
+                //ignore
+                remove(oldval)
+                return
+            }
+            if (renamedTrackedItems[newval] == oldval) {
+                //reverted name change
+                remove(newval)
+                return
+            }
+            //collapse a rename chain to origin -> newval, so links don't accumulate
+            def origin = originalValue(oldval)
+            if (origin != null) {
+                remove(oldval)
+                put(origin, newval)
+            } else {
+                put(oldval, newval)
+            }
         }
     }
 
