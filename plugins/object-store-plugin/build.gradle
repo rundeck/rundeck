@@ -23,6 +23,8 @@ configurations.all {
         // Only force artifacts that exist for version 1.21
         force "org.apache.commons:commons-compress:${commonsCompressVersion}"
         force "org.apache.commons:commons-lang3:${commonsLang3Version}"
+        // snappy-java 1.1.10.7 is flagged by Wiz; 1.1.10.9+ carries the fix.
+        force "org.xerial.snappy:snappy-java:${snappyJavaVersion}"
     }
 }
 
@@ -49,6 +51,11 @@ dependencies {
     testImplementation "org.spockframework:spock-core:${spockVersion}"
     testImplementation "com.squareup.okhttp3:mockwebserver:${okhttpVersion}"
     testImplementation "org.testcontainers:testcontainers:${testContainersVersion}"
+    // Gradle 9 no longer puts the JUnit Platform launcher on the test runtime classpath
+    // implicitly; without it useJUnitPlatform() fails with "Failed to load JUnit Platform".
+    // Modules that depend on groovy-all get it transitively via groovy-test-junit5; this one
+    // does not, so declare it. Version comes from the junit BOM already on the classpath.
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
 repositories {
