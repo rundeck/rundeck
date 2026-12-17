@@ -231,7 +231,7 @@ class MarkdownCodecSpec extends Specification {
     }
 
     /**
-     * Scope (RUN-5364): only a tag that is the whole HTML literal -- inline in a table cell or paragraph, or
+     * Scope: only a tag that is the whole HTML literal -- inline in a table cell or paragraph, or
      * alone in its own block -- becomes a line break. A br inside a larger multi-line HTML block (no blank
      * line separating it from adjacent text) is deliberately out of scope and stays escaped, like any other
      * raw HTML. Authors separate such a br from surrounding text with a blank line.

@@ -118,7 +118,7 @@ class MarkdownCodec {
          * Used so authors can break lines inside markdown table cells, where real newlines are
          * impossible. Anything else, e.g. {@code <br onclick=x>}, still falls back to escaping.
          * <p>
-         * Out of scope (RUN-5364): a br that shares a multi-line HTML block with other text, e.g.
+         * Out of scope: a br that shares a multi-line HTML block with other text, e.g.
          * {@code <br/>\ntext} with no blank line between them. CommonMark makes that one block whose
          * literal is not exactly a br, so the whole block stays escaped. Put a blank line after the tag.
          */
