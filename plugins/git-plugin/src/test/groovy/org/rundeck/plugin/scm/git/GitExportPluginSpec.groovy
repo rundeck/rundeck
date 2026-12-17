@@ -3007,4 +3007,49 @@ class GitExportPluginSpec extends Specification {
         //the cached status must be refreshed to reflect the commit, not left stale as EXPORT_NEEDED
         plugin.jobStateMap['xyz'].synch == SynchState.CLEAN
     }
+
+    def "a job whose refresh fails does not leave the remaining jobs of the batch stuck loading"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        def git = createGit(origindir)
+        git.close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def failure = new IllegalStateException('refresh failed')
+        def bad = Stub(JobScmReference) {
+            getId() >> '123'
+            getVersion() >> 1L
+            getJobName() >> { throw failure }
+        }
+        def good = Stub(JobScmReference) {
+            getId() >> 'xyz'
+            getVersion() >> 1L
+            getJobName() >> 'name'
+            getGroupPath() >> 'a/b'
+            getJobSerializer() >> Stub(JobSerializer) {
+                serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+            }
+        }
+        def jobs = [bad, good]
+        plugin.initJobsStatus(jobs)
+
+        when:
+        plugin.refreshJobsStatus(jobs)
+
+        then: "the first failure is still reported to the caller"
+        def thrown = thrown(IllegalStateException)
+        thrown.is(failure)
+
+        and: "the later job was refreshed instead of left on its loading placeholder"
+        plugin.jobStateMap['xyz'].synch == SynchState.CREATE_NEEDED
+
+        and: "the failed job's placeholder is gone, so a later request retries"
+        plugin.jobStateMap['123'] == null
+
+        and: "the bulk-load flag is released"
+        !plugin.bulkStatusLoading
+    }
 }

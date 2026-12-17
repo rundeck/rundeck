@@ -698,9 +698,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
         }
 
         try {
-            refreshJobCache.each { job ->
-                refreshJobStatus(job, originalPaths?.get(job.id))
-            }
+            refreshEachJob(refreshJobCache) { job -> refreshJobStatus(job, originalPaths?.get(job.id)) }
         } catch (ScmPluginException e) {
             retSt.error = e
         }
@@ -795,9 +793,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
         //clear bulkStatusLoading early
         boolean isBulkLoad = jobs.is(bulkStatusLoadingJobs)
         try {
-            jobs.each { job ->
-                refreshJobStatus(job, null)
-            }
+            refreshEachJob(jobs) { job -> refreshJobStatus(job, null) }
         } finally {
             if (isBulkLoad) {
                 bulkStatusLoading = false

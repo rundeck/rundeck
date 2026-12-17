@@ -1514,4 +1514,40 @@ class GitImportPluginSpec extends Specification {
         and: "the bulk-load flag is released"
         !plugin.bulkStatusLoading
     }
+
+    def "cleanup closes the current repository"() {
+        given:
+        def plugin = new GitImportPlugin(createTestConfig(new File(tempdir, 'scm'), new File(tempdir, 'origin')), [])
+        def repo = Mock(BaseGitPluginSpec.RepositoryMock)
+        plugin.git = new Git(repo)
+
+        when:
+        plugin.cleanup()
+
+        then:
+        1 * repo.close()
+    }
+
+    def "totalClean closes the repository and removes the working directory"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) {
+            getFrameworkProject() >> 'GitImportPluginSpec'
+        })
+        def repo = Spy(plugin.git.repository)
+        plugin.git = new Git(repo)
+
+        when:
+        plugin.totalClean()
+
+        then:
+        1 * repo.close()
+        !gitdir.exists()
+    }
 }

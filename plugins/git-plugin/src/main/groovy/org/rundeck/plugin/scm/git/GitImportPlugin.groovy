@@ -882,31 +882,4 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
             }
         }
     }
-
-    /**
-     * Refresh every job even if some fail. A failure in one job (for example an oversized blob
-     * rejected by {@link GitUtil#getBytes}) must not abort the loop, or every later job in the batch
-     * keeps the LOADING placeholder installed by {@link #initJobsStatus} and reports UNKNOWN with no
-     * actions. A failed job's own marker is already abandoned by refreshJobStatus, so a later
-     * request retries it. The first failure is rethrown after the whole batch has been attempted.
-     *
-     * @param jobs jobs to refresh
-     * @param refresh refreshes one job
-     */
-    private void refreshEachJob(List<JobScmReference> jobs, Closure refresh) {
-        Throwable first = null
-        jobs.each { job ->
-            try {
-                refresh.call(job)
-            } catch (Exception e) {
-                log.warn("Failed refreshing status for job ${job.id}: ${e.message}")
-                if (first == null) {
-                    first = e
-                }
-            }
-        }
-        if (first != null) {
-            throw first
-        }
-    }
 }
