@@ -653,10 +653,19 @@ class BaseGitPlugin {
         )
     }
 
+    /**
+     * Build a job's import status from a status-cache entry.
+     *
+     * <p>A job's in-flight refresh placeholder (see {@code initJobStatus}) stores the export-side
+     * {@link SynchState#LOADING}, which {@link ImportSynchState} has no equivalent of. A concurrent
+     * status read can return that placeholder, so report it as {@link ImportSynchState#UNKNOWN}
+     * rather than failing with a cast error.
+     */
     JobImportState createJobImportStatus(final Map map, final List<Action> actions = [], JobRenamed jobRenamed = null) {
         //TODO: include scm status
+        def synch = map['synch']
         return new JobImportGitState(
-                synchState: map['synch'],
+                synchState: synch == SynchState.LOADING ? ImportSynchState.UNKNOWN : synch,
                 commit: map.commitMeta ? new GitScmCommit(map.commitMeta) : null,
                 actions: actions,
                 jobRenamed: jobRenamed

@@ -936,6 +936,36 @@ class GitImportPluginSpec extends Specification {
         second.jobRenamed?.renamedPath == 'job1-rename-123.xml'
     }
 
+    def "a status read while the job's refresh is in flight reports UNKNOWN instead of failing to cast LOADING"() {
+        given: "a refresh's LOADING placeholder is the cached entry (initJobStatus stores the export-side SynchState.LOADING," +
+                " which ImportSynchState has no equivalent of)"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        def job = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+            getVersion() >> 1L
+            getScmImportMetadata() >> [commitId: commit.name]
+        }
+        plugin.initJobsStatus([job])
+        assert plugin.jobStateMap['123'].synch == SynchState.LOADING
+
+        when:
+        def status = plugin.getJobStatus(job, null)
+
+        then:
+        noExceptionThrown()
+        status.synchState == ImportSynchState.UNKNOWN
+        status.actions.isEmpty()
+    }
+
     def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
         given:
         def gitdir = new File(tempdir, 'scm')
