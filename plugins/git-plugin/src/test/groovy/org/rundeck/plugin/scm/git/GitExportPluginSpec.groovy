@@ -3085,13 +3085,14 @@ class GitExportPluginSpec extends Specification {
         }
         def localfile = new File(gitdir, 'blah-xyz.xml')
 
-        def refresher = Thread.start { plugin.getJobStatus(jobref) }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def refresher = Thread.start { try { plugin.getJobStatus(jobref) } catch (Throwable t) { failures.compareAndSet(null, t) } }
         assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
         //another refresh resetting the job's revision counter must not free DELETE from the lock
         plugin.resetFileCounterFor(plugin.mapper.fileForJob(jobref))
 
         when: "the job is deleted while that write is still in progress, then the write finishes"
-        def deleter = Thread.start { plugin.jobChanged(event, jobref) }
+        def deleter = Thread.start { try { plugin.jobChanged(event, jobref) } catch (Throwable t) { failures.compareAndSet(null, t) } }
         //bounded wait: unfixed, the DELETE completes here; fixed, it blocks on the file's lock
         deleter.join(500)
         release.countDown()
@@ -3101,6 +3102,8 @@ class GitExportPluginSpec extends Specification {
         then: "the deleted job's file is gone and its status is not cached"
         !refresher.alive
         !deleter.alive
+        //a worker thread's exception never reaches Spock on its own
+        failures.get() == null
         !localfile.exists()
         plugin.jobStateMap['xyz'] == null
     }
@@ -3137,11 +3140,12 @@ class GitExportPluginSpec extends Specification {
         }
         def localfile = new File(gitdir, 'blah-xyz.xml')
 
-        def writer = Thread.start { plugin.serialize(jobref, 'xml', true, false) }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def writer = Thread.start { try { plugin.serialize(jobref, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) } }
         assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
 
         when: "the job is deleted while that write is still in progress, then the write finishes"
-        def deleter = Thread.start { plugin.jobChanged(event, jobref) }
+        def deleter = Thread.start { try { plugin.jobChanged(event, jobref) } catch (Throwable t) { failures.compareAndSet(null, t) } }
         //bounded wait: unfixed, the DELETE completes here; fixed, it blocks on the file's lock
         deleter.join(500)
         release.countDown()
@@ -3151,6 +3155,7 @@ class GitExportPluginSpec extends Specification {
         then: "the deleted job's file is gone"
         !writer.alive
         !deleter.alive
+        failures.get() == null
         !localfile.exists()
     }
 }
