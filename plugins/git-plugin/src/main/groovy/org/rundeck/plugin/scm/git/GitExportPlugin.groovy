@@ -367,6 +367,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
     @Override
     JobState jobChanged(JobChangeEvent event, JobExportReference exportReference) {
+        (JobState) asWriter { handleJobChanged(event, exportReference) }
+    }
+
+    protected JobState handleJobChanged(JobChangeEvent event, JobExportReference exportReference) {
         File origfile = mapper.fileForJob(event.originalJobReference)
         File outfile = mapper.fileForJob(exportReference)
         String origPath = null
@@ -428,7 +432,15 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
             case JobChangeEvent.JobChangeEventType.CREATE:
             case JobChangeEvent.JobChangeEventType.MODIFY:
                 if (origfile != outfile) {
-                    origfile.delete()
+                    //same lock, marker invalidation and deletion record as DELETE: a writer still
+                    //working on the old path must not restore the file after the rename
+                    withFileLock(origfile) {
+                        synchronized (jobStateMap) {
+                            jobStateMap.remove(exportReference.id)
+                        }
+                        origfile.delete()
+                        markFileDeleted(origfile)
+                    }
                 }
                 try {
                     serialize(exportReference, format, config.exportPreserve, config.exportOriginal, outfile)
@@ -649,6 +661,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
     }
 
     ScmDiffResult getFileDiff(final JobExportReference job, final String originalPath) throws ScmPluginException {
+        (ScmDiffResult) asWriter { fileDiff(job, originalPath) }
+    }
+
+    protected ScmDiffResult fileDiff(final JobExportReference job, final String originalPath) throws ScmPluginException {
         def file = getLocalFileForJob(job)
         def path = originalPath ?: relativePath(job)
         serialize(job, format, config.exportPreserve, config.exportOriginal)

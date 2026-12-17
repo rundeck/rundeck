@@ -201,6 +201,33 @@ class BaseGitPlugin {
         deletedAt.size()
     }
 
+    /** Token of the writer registration held by the current thread's {@link #asWriter} call, if any. */
+    private final ThreadLocal<Long> ambientWriteToken = new ThreadLocal<>()
+
+    /**
+     * Run a block as one registered writer from its first line, so a DELETE that completes while the
+     * block is still doing its own lookups, before it reaches {@link #serialize}, still marks it stale.
+     * Any {@link #serialize} call made on this thread inside the block uses this registration instead
+     * of taking a new one. Nestable.
+     *
+     * @param block work that may end in a job file write
+     * @return the block's result
+     */
+    protected Object asWriter(Closure block) {
+        Long outer = ambientWriteToken.get()
+        if (outer != null) {
+            return block.call()
+        }
+        long token = beginWrite()
+        ambientWriteToken.set(token)
+        try {
+            return block.call()
+        } finally {
+            ambientWriteToken.remove()
+            endWrite(token)
+        }
+    }
+
     private long beginWrite() {
         synchronized (activeWriters) {
             long startedAt = deleteEpoch.get()
@@ -361,7 +388,8 @@ class BaseGitPlugin {
         // so a future caller passing a different path cannot be silently ignored.
         //lifecycle token, taken before anything else: a DELETE completing after this point makes
         //this writer stale, whichever lock it was waiting on
-        long startedAt = beginWrite()
+        Long ambient = ambientWriteToken.get()
+        long startedAt = ambient != null ? ambient.longValue() : beginWrite()
         try {
             if (outfile == null) {
                 outfile = mapper.fileForJob(job)
@@ -378,7 +406,9 @@ class BaseGitPlugin {
                 serializeLocked(job, format, preserveId, useSourceId, target)
             }
         } finally {
-            endWrite(startedAt)
+            if (ambient == null) {
+                endWrite(startedAt)
+            }
         }
     }
 

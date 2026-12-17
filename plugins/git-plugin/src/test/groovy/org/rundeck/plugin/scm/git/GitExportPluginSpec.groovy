@@ -3265,4 +3265,132 @@ class GitExportPluginSpec extends Specification {
         then:
         plugin.deletionRecordCount() == 0
     }
+
+    def "a job change handler that began before a DELETE does not recreate the file after the DELETE finishes"() {
+        given: "a MODIFY handler paused in its first file lookup, before it reaches serialize()"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'stale-handler') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent modify = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY
+        }
+        JobChangeEvent delete = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def localfile = new File(gitdir, 'blah-xyz.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def handler = new Thread({
+            try { plugin.jobChanged(modify, jobref) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-handler')
+        handler.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted completely, then the stale handler resumes"
+        plugin.jobChanged(delete, jobref)
+        proceed.countDown()
+        handler.join(30000)
+
+        then:
+        !handler.alive
+        failures.get() == null
+        !localfile.exists()
+        plugin.deletionRecordCount() == 0
+    }
+
+    def "a rename removes the old job file under the file lock, so a paused old-path writer cannot restore it"() {
+        given: "a writer for the old path paused inside its serializer"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def entered = new java.util.concurrent.CountDownLatch(1)
+        def release = new java.util.concurrent.CountDownLatch(1)
+        def slow = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args ->
+                entered.countDown()
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                args[1].write('old'.bytes)
+            }
+        }
+        def fast = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('new'.bytes) }
+        }
+        def oldref = Stub(JobScmReference) {
+            getJobName() >> 'old'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> slow
+        }
+        def newref = Stub(JobScmReference) {
+            getJobName() >> 'new'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 2
+            getJobSerializer() >> fast
+        }
+        JobChangeEvent rename = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> oldref
+            getJobReference() >> newref
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+        def oldfile = new File(gitdir, 'old-xyz.xml')
+        def newfile = new File(gitdir, 'new-xyz.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def writer = Thread.start {
+            try { plugin.serialize(oldref, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }
+        assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the rename runs while that write is in progress, then the write finishes"
+        def renamer = Thread.start {
+            try { plugin.jobChanged(rename, newref) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }
+        //bounded wait: unlocked, the rename removes the (not yet written) old file here; locked, it blocks
+        renamer.join(500)
+        release.countDown()
+        writer.join(30000)
+        renamer.join(30000)
+
+        then: "only the new path remains"
+        !writer.alive
+        !renamer.alive
+        failures.get() == null
+        !oldfile.exists()
+        newfile.exists()
+    }
 }
