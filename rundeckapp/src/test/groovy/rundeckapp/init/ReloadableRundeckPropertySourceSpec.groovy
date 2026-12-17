@@ -66,13 +66,18 @@ class ReloadableRundeckPropertySourceSpec extends Specification {
         props.getProperty("dataSource.url") == expected
 
         where:
-        url                                        | driver                     || expected
-        'jdbc:mysql://h/rundeck'                   | 'org.mariadb.jdbc.Driver'  || 'jdbc:mysql://h/rundeck?permitMysqlScheme'
-        'jdbc:mysql://h/rundeck?useSSL=false'      | 'org.mariadb.jdbc.Driver'  || 'jdbc:mysql://h/rundeck?useSSL=false&permitMysqlScheme'
-        'jdbc:mysql://h/rundeck?permitMysqlScheme' | 'org.mariadb.jdbc.Driver'  || 'jdbc:mysql://h/rundeck?permitMysqlScheme'
-        'jdbc:mysql://h/rundeck'                   | 'com.mysql.cj.jdbc.Driver' || 'jdbc:mysql://h/rundeck'
-        'jdbc:mariadb://h/rundeck'                 | 'org.mariadb.jdbc.Driver'  || 'jdbc:mariadb://h/rundeck'
-        'jdbc:h2:file:./db/devDb'                  | 'org.h2.Driver'            || 'jdbc:h2:file:./db/devDb'
+        url                                                    | driver                         || expected
+        'jdbc:mysql://h/rundeck'                               | 'org.mariadb.jdbc.Driver'      || 'jdbc:mysql://h/rundeck?permitMysqlScheme'
+        'jdbc:mysql://h/rundeck?useSSL=false'                  | 'org.mariadb.jdbc.Driver'      || 'jdbc:mysql://h/rundeck?useSSL=false&permitMysqlScheme'
+        'jdbc:mysql://h/rundeck?permitMysqlScheme'             | 'org.mariadb.jdbc.Driver'      || 'jdbc:mysql://h/rundeck?permitMysqlScheme'
+        'jdbc:mysql://h/rundeck'                               | 'com.mysql.cj.jdbc.Driver'     || 'jdbc:mysql://h/rundeck'
+        'jdbc:mariadb://h/rundeck'                             | 'org.mariadb.jdbc.Driver'      || 'jdbc:mariadb://h/rundeck'
+        'jdbc:aws-wrapper:mysql://h/rundeck'                   | 'software.amazon.jdbc.Driver'  || 'jdbc:aws-wrapper:mysql://h/rundeck?permitMysqlScheme'
+        'jdbc:aws-wrapper:mysql://h/rundeck?useSSL=false'      | 'software.amazon.jdbc.Driver'  || 'jdbc:aws-wrapper:mysql://h/rundeck?useSSL=false&permitMysqlScheme'
+        'jdbc:aws-wrapper:mysql://h/rundeck?permitMysqlScheme' | 'software.amazon.jdbc.Driver'  || 'jdbc:aws-wrapper:mysql://h/rundeck?permitMysqlScheme'
+        'jdbc:aws-wrapper:mariadb://h/rundeck'                 | 'software.amazon.jdbc.Driver'  || 'jdbc:aws-wrapper:mariadb://h/rundeck'
+        'jdbc:aws-wrapper:mysql://h/rundeck'                   | 'org.mariadb.jdbc.Driver'      || 'jdbc:aws-wrapper:mysql://h/rundeck'
+        'jdbc:h2:file:./db/devDb'                              | 'org.h2.Driver'                || 'jdbc:h2:file:./db/devDb'
     }
 
 }
