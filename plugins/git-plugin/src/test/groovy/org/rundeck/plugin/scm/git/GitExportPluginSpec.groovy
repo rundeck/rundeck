@@ -3210,6 +3210,17 @@ class GitExportPluginSpec extends Specification {
         plugin.jobChanged(event, jobref)
         //kept while a writer older than the DELETE is still running
         assert plugin.deletionRecordCount() == 1
+        //another writer (for a different job) that began after the DELETE finishes while the stale one waits;
+        //the record must survive it, including when the stale writer began at epoch zero
+        def other = Stub(JobScmReference) {
+            getJobName() >> 'other'
+            getGroupPath() >> ''
+            getId() >> 'abc'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        plugin.serialize(other, 'xml', true, false)
+        assert plugin.deletionRecordCount() == 1
         proceed.countDown()
         writer.join(30000)
 

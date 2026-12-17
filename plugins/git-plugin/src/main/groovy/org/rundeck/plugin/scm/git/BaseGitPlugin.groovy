@@ -218,8 +218,9 @@ class BaseGitPlugin {
                 activeWriters.put(startedAt, left)
             }
             //a record is still needed only while a writer older than it is running
+            //(explicit null test: epoch 0 is a real value and Groovy's ?: would treat it as absent)
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
-            deletedAt.entrySet().removeIf { it.value <= (oldest ?: Long.MAX_VALUE) }
+            deletedAt.entrySet().removeIf { oldest == null || it.value <= oldest }
         }
     }
 
