@@ -170,21 +170,57 @@ class BaseGitPlugin {
     /** Bumped on every file deletion; a writer captures it before it starts and compares under the lock. */
     private final AtomicLong deleteEpoch = new AtomicLong()
     /**
-     * Epoch of the last deletion of each job file, keyed by absolute path. Entries are only added on
-     * DELETE and overwritten by a later DELETE of the same path.
-     * ponytail: one small entry per distinct deleted job path for the plugin instance's lifetime;
-     * prune if instances ever live long enough for that to matter.
+     * Epoch of the last deletion of each job file, keyed by absolute path. An entry exists only
+     * while some writer that began before that deletion is still running (see {@link #activeWriters});
+     * it is retired as soon as none is. All changes happen under the {@code activeWriters} monitor.
      */
     private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
+    /** Delete-epoch at which each in-flight {@link #serialize} call began, with a count per epoch. */
+    private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
 
     /**
      * Record, while holding the file's lock, that the job file was deleted, so a writer that began
-     * before this point is recognised as stale and does not recreate the file.
+     * before this point is recognised as stale and does not recreate the file. Nothing is kept when
+     * no such writer is running.
      *
      * @param file the deleted job file
      */
     protected void markFileDeleted(File file) {
-        deletedAt.put(file.absolutePath, deleteEpoch.incrementAndGet())
+        synchronized (activeWriters) {
+            long epoch = deleteEpoch.incrementAndGet()
+            if (activeWriters.isEmpty()) {
+                deletedAt.remove(file.absolutePath)
+            } else {
+                deletedAt.put(file.absolutePath, epoch)
+            }
+        }
+    }
+
+    /** Number of deletion records currently retained, for tests. */
+    protected int deletionRecordCount() {
+        deletedAt.size()
+    }
+
+    private long beginWrite() {
+        synchronized (activeWriters) {
+            long startedAt = deleteEpoch.get()
+            activeWriters.put(startedAt, (activeWriters.get(startedAt) ?: 0) + 1)
+            return startedAt
+        }
+    }
+
+    private void endWrite(long startedAt) {
+        synchronized (activeWriters) {
+            int left = activeWriters.get(startedAt) - 1
+            if (left == 0) {
+                activeWriters.remove(startedAt)
+            } else {
+                activeWriters.put(startedAt, left)
+            }
+            //a record is still needed only while a writer older than it is running
+            Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
+            deletedAt.entrySet().removeIf { it.value <= (oldest ?: Long.MAX_VALUE) }
+        }
     }
 
     protected Object withFileLock(File file, Closure block) {
@@ -324,20 +360,24 @@ class BaseGitPlugin {
         // so a future caller passing a different path cannot be silently ignored.
         //lifecycle token, taken before anything else: a DELETE completing after this point makes
         //this writer stale, whichever lock it was waiting on
-        long startedAt = deleteEpoch.get()
-        if (outfile == null) {
-            outfile = mapper.fileForJob(job)
-        }
-        //the file's stable lock stripe first, so a DELETE (which takes it too) cannot finish while
-        //any writer is mid-write; reentrant for callers already holding it. Always taken before the
-        //revision-counter monitor below, never after
-        File target = outfile
-        withFileLock(target) {
-            if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt) {
-                logger.debug("Not writing ${target}: the job file was deleted after this write began")
-                return
+        long startedAt = beginWrite()
+        try {
+            if (outfile == null) {
+                outfile = mapper.fileForJob(job)
             }
-            serializeLocked(job, format, preserveId, useSourceId, target)
+            //the file's stable lock stripe first, so a DELETE (which takes it too) cannot finish while
+            //any writer is mid-write; reentrant for callers already holding it. Always taken before the
+            //revision-counter monitor below, never after
+            File target = outfile
+            withFileLock(target) {
+                if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt) {
+                    logger.debug("Not writing ${target}: the job file was deleted after this write began")
+                    return
+                }
+                serializeLocked(job, format, preserveId, useSourceId, target)
+            }
+        } finally {
+            endWrite(startedAt)
         }
     }
 

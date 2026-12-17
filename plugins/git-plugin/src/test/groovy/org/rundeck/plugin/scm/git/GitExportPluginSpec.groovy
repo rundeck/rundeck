@@ -3208,18 +3208,50 @@ class GitExportPluginSpec extends Specification {
 
         when: "the job is deleted completely, then the stale writer resumes"
         plugin.jobChanged(event, jobref)
+        //kept while a writer older than the DELETE is still running
+        assert plugin.deletionRecordCount() == 1
         proceed.countDown()
         writer.join(30000)
 
-        then: "the stale writer does not bring the file back"
+        then: "the stale writer does not bring the file back, and the deletion record is retired once it is done"
         !writer.alive
         failures.get() == null
         !localfile.exists()
+        plugin.deletionRecordCount() == 0
 
         when: "a write that begins after the DELETE (the job was re-created) still goes through"
         plugin.serialize(jobref, 'xml', true, false)
 
         then:
         localfile.exists()
+    }
+
+    def "deleting many jobs retains no deletion records when no older writer is running"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        when:
+        50.times { int n ->
+            def jobref = Stub(JobScmReference) {
+                getJobName() >> "job${n}".toString()
+                getGroupPath() >> ''
+                getId() >> "id${n}".toString()
+                getVersion() >> 1
+            }
+            JobChangeEvent event = Stub(JobChangeEvent) {
+                getOriginalJobReference() >> jobref
+                getJobReference() >> jobref
+                getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+            }
+            plugin.jobChanged(event, jobref)
+        }
+
+        then:
+        plugin.deletionRecordCount() == 0
     }
 }
