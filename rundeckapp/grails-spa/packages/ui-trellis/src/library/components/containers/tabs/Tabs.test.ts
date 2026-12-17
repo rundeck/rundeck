@@ -28,6 +28,9 @@ describe("Tabs", () => {
     expect(tabTitles[0].text()).toBe("Tab 1");
     expect(tabTitles[1].text()).toBe("Tab 2");
     expect(tabTitles[2].text()).toBe("Tab 3");
+    expect(wrapper.findAll('[data-testid="tabs-title-button"]')).toHaveLength(
+      3,
+    );
   });
 
   test("should display content of selected tab", async () => {

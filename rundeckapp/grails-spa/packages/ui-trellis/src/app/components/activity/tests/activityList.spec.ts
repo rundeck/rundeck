@@ -345,10 +345,8 @@ describe("ActivityList", () => {
       replaceStateSpy = jest
         .spyOn(window.history, "replaceState")
         .mockImplementation(() => {});
-      // The component only syncs the URL when the browser is already on the
-      // Activity page itself (see "does not touch the URL when embedded on
-      // a different page" below) -- default to that for the rest of these
-      // tests, which are about the sync behavior itself.
+      // URL sync only happens on the Activity page itself (isActivityPage);
+      // the browser path below is just the starting address bar.
       window.history.pushState({}, "", "/project/test/activity");
     });
 
@@ -357,7 +355,7 @@ describe("ActivityList", () => {
     });
 
     it("reflects an applied filter into the URL via history.replaceState", async () => {
-      const wrapper = await shallowMountActivityList();
+      const wrapper = await shallowMountActivityList({ isActivityPage: true });
       await flushPromises();
       await wrapper.vm.$nextTick();
       replaceStateSpy.mockClear();
@@ -381,7 +379,7 @@ describe("ActivityList", () => {
       window.history.pushState({}, "", "/project/test/activity?max=1");
       replaceStateSpy.mockClear();
 
-      const wrapper = await shallowMountActivityList();
+      const wrapper = await shallowMountActivityList({ isActivityPage: true });
       await flushPromises();
       await wrapper.vm.$nextTick();
       replaceStateSpy.mockClear();
@@ -398,7 +396,7 @@ describe("ActivityList", () => {
     });
 
     it("does not touch the URL when replaceState is unsupported", async () => {
-      const wrapper = await shallowMountActivityList();
+      const wrapper = await shallowMountActivityList({ isActivityPage: true });
       await flushPromises();
       await wrapper.vm.$nextTick();
 
