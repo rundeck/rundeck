@@ -352,19 +352,22 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
     }
 
     private refreshJobStatus(final JobScmReference job, final String originalPath) {
-        def previousImportCommit = job.scmImportMetadata?.commitId ? GitUtil.getCommit(
-                repo,
-                job.scmImportMetadata.commitId
-        ) : null
-
-        def path = getRelativePathForJob(job)
-
         // mark as loading rather than removing, so a concurrent initJobsStatus() can't re-insert a
-        // stale placeholder after this refresh completes
+        // stale placeholder after this refresh completes. Installed before any lookup below, so a
+        // DELETE (or rename) landing during those lookups removes this marker and thereby
+        // invalidates this whole refresh, instead of it installing a fresh marker afterwards that
+        // passes every ownership check and re-tracks/re-caches the deleted job
         Map loadingMarker = initJobStatus(job)
         beginJobStatusRefresh(job.id, loadingMarker)
 
         try {
+            def previousImportCommit = job.scmImportMetadata?.commitId ? GitUtil.getCommit(
+                    repo,
+                    job.scmImportMetadata.commitId
+            ) : null
+
+            def path = getRelativePathForJob(job)
+
             return doRefreshJobStatus(job, originalPath, path, previousImportCommit, loadingMarker)
         } catch (Throwable t) {
             // clear our own placeholder only, so a later request retries instead of getting stuck

@@ -966,6 +966,48 @@ class GitImportPluginSpec extends Specification {
         status.actions.isEmpty()
     }
 
+    def "a DELETE that lands during a refresh's initial commit lookup is not undone by that refresh"() {
+        given: "the job is tracked, and its DELETE event fires while refreshJobStatus is still reading" +
+                " the job's import metadata (before the refresh used to install its marker)"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        boolean deleted = false
+        JobScmReference job = null
+        job = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+            getVersion() >> 1L
+            getScmImportMetadata() >> {
+                if (!deleted) {
+                    deleted = true
+                    plugin.jobChanged(Stub(JobChangeEvent) {
+                        getOriginalJobReference() >> job
+                        getJobReference() >> job
+                        getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+                    }, job)
+                }
+                [commitId: commit.name]
+            }
+        }
+        plugin.importTracker.trackJobAtPath(job, 'job1-123.xml')
+        deleted = false
+
+        when:
+        plugin.getJobStatus(job, null)
+
+        then: "the deleted job is neither re-tracked nor re-cached by the in-flight refresh"
+        deleted
+        plugin.importTracker.trackedPath('123') == null
+        plugin.jobStateMap['123'] == null
+    }
+
     def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
         given:
         def gitdir = new File(tempdir, 'scm')
