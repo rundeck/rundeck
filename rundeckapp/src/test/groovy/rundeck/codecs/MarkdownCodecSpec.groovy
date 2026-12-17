@@ -262,6 +262,20 @@ class MarkdownCodecSpec extends Specification {
     }
 
     @Unroll
+    def "br variant #literal inside a table cell is still escaped"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr("| A |\n|---|\n| x ${literal} y |")
+
+        then:
+        rendered.contains('<td>')
+        rendered.contains('&lt;br')
+        !(rendered =~ /(?i)<br[^>]*(onclick|style)/).find()
+
+        where:
+        literal << ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>']
+    }
+
+    @Unroll
     def "isCommentOnly returns #expected for literal #literal"() {
         expect:
         MarkdownCodec.HtmlCommentStrippingRenderer.isCommentOnly(literal) == expected
