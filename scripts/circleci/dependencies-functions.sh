@@ -51,6 +51,43 @@ dependencies_install_zulu11jdk() {
 
 }
 
+# Refuse a JDK that still trusts the roots that signed the compromised eMudhra intermediates.
+# blocked.certs is a fingerprint list, so a name or comment there is not acceptance.
+# Checks whichever JDK CI already selected: the pinned cimg/openjdk image, or Zulu from apt.
+dependencies_assert_emudhra_untrusted() {
+    local java_home="$1"
+    local cacerts="${java_home}/lib/security/cacerts"
+    if [[ ! -f "${cacerts}" ]]; then
+        echo "No cacerts at ${cacerts}"
+        exit 1
+    fi
+    local dump
+    if ! dump="$("${java_home}/bin/keytool" -list -v -keystore "${cacerts}" -storepass changeit)"; then
+        echo "keytool failed reading ${cacerts}"
+        exit 1
+    fi
+    local bad=0
+    # Match the trust-anchor subject. A pipe to grep -q is unsafe: setup.sh sets pipefail,
+    # and grep -q closes the pipe early, so SIGPIPE can hide a root that is still present.
+    if [[ "${dump}" == *"Owner: CN=emSign ECC Root CA - G3,"* ]]; then
+        echo "JDK still trusts emSign ECC Root CA - G3 (${java_home})"
+        bad=1
+    fi
+    if [[ "${dump}" == *"Owner: CN=AAA Certificate Services,"* ]]; then
+        echo "JDK still trusts AAA Certificate Services (${java_home})"
+        bad=1
+    fi
+    if [[ "${bad}" -ne 0 ]]; then
+        echo "Refusing ${java_home}: cacerts still trusts the eMudhra signing roots."
+        exit 1
+    fi
+    echo "JDK cacerts does not trust the eMudhra signing roots (${java_home})"
+}
+
+dependencies_jdk_home() {
+    dirname "$(dirname "$(readlink -f "$(command -v java)")")"
+}
+
 # Install JDK 21 (skips if already provided by the Docker image, e.g. cimg/openjdk:21.0).
 # Grails 8 / Gradle 9 require a JDK 21 build JVM.
 dependencies_install_zulu21jdk() {
@@ -58,6 +95,7 @@ dependencies_install_zulu21jdk() {
         echo "JDK 21 already installed — skipping apt install"
         java -version
         javac -version
+        dependencies_assert_emudhra_untrusted "$(dependencies_jdk_home)"
         return 0
       fi
 
@@ -89,6 +127,7 @@ dependencies_install_zulu21jdk() {
         echo "export PATH=\"${java_home}/bin:\${PATH}\"" >> "${BASH_ENV}"
       fi
       export JAVA_HOME="${java_home}"
+      dependencies_assert_emudhra_untrusted "${java_home}"
 }
 
 # Install dependencies needed for packaging
