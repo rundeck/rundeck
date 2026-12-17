@@ -167,6 +167,26 @@ class BaseGitPlugin {
      * @param block work to run under the lock
      * @return the block's result
      */
+    /** Bumped on every file deletion; a writer captures it before it starts and compares under the lock. */
+    private final AtomicLong deleteEpoch = new AtomicLong()
+    /**
+     * Epoch of the last deletion of each job file, keyed by absolute path. Entries are only added on
+     * DELETE and overwritten by a later DELETE of the same path.
+     * ponytail: one small entry per distinct deleted job path for the plugin instance's lifetime;
+     * prune if instances ever live long enough for that to matter.
+     */
+    private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
+
+    /**
+     * Record, while holding the file's lock, that the job file was deleted, so a writer that began
+     * before this point is recognised as stale and does not recreate the file.
+     *
+     * @param file the deleted job file
+     */
+    protected void markFileDeleted(File file) {
+        deletedAt.put(file.absolutePath, deleteEpoch.incrementAndGet())
+    }
+
     protected Object withFileLock(File file, Closure block) {
         synchronized (fileLocks[(file.hashCode() & Integer.MAX_VALUE) % FILE_LOCK_STRIPES]) {
             return block.call()
@@ -302,6 +322,9 @@ class BaseGitPlugin {
         // only caller that supplies outfile passes mapper.fileForJob(exportReference), which is
         // exactly what this fallback recomputes, so behaviour is unchanged; test explicitly for null
         // so a future caller passing a different path cannot be silently ignored.
+        //lifecycle token, taken before anything else: a DELETE completing after this point makes
+        //this writer stale, whichever lock it was waiting on
+        long startedAt = deleteEpoch.get()
         if (outfile == null) {
             outfile = mapper.fileForJob(job)
         }
@@ -310,6 +333,10 @@ class BaseGitPlugin {
         //revision-counter monitor below, never after
         File target = outfile
         withFileLock(target) {
+            if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt) {
+                logger.debug("Not writing ${target}: the job file was deleted after this write began")
+                return
+            }
             serializeLocked(job, format, preserveId, useSourceId, target)
         }
     }

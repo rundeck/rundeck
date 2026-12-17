@@ -382,6 +382,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                         jobStateMap.remove(exportReference.id)
                     }
                     deleteFailed = origfile.exists() && !origfile.delete()
+                    markFileDeleted(origfile)
                 }
                 if (deleteFailed) {
                     //log, don't throw: the Rundeck job and its DB record are already gone by the

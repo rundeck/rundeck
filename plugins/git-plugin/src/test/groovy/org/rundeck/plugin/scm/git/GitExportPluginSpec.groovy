@@ -20,6 +20,7 @@ import com.dtolabs.rundeck.core.jobs.JobReference
 import com.dtolabs.rundeck.core.storage.StorageTreeImpl
 import com.dtolabs.rundeck.plugins.scm.JobChangeEvent
 import com.dtolabs.rundeck.plugins.scm.JobExportReference
+import com.dtolabs.rundeck.plugins.scm.JobFileMapper
 import com.dtolabs.rundeck.core.jobs.JobRevReference
 import com.dtolabs.rundeck.plugins.scm.JobScmReference
 import com.dtolabs.rundeck.plugins.scm.JobSerializer
@@ -3157,5 +3158,68 @@ class GitExportPluginSpec extends Specification {
         !deleter.alive
         failures.get() == null
         !localfile.exists()
+    }
+
+    def "a writer that began before a DELETE does not recreate the file once the DELETE has finished"() {
+        given: "a direct writer (as getFileDiff and job modify events use) paused while resolving its target, before the file lock"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'stale-writer') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent event = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def localfile = new File(gitdir, 'blah-xyz.xml')
+
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def writer = new Thread({
+            try { plugin.serialize(jobref, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-writer')
+        writer.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted completely, then the stale writer resumes"
+        plugin.jobChanged(event, jobref)
+        proceed.countDown()
+        writer.join(30000)
+
+        then: "the stale writer does not bring the file back"
+        !writer.alive
+        failures.get() == null
+        !localfile.exists()
+
+        when: "a write that begins after the DELETE (the job was re-created) still goes through"
+        plugin.serialize(jobref, 'xml', true, false)
+
+        then:
+        localfile.exists()
     }
 }
