@@ -464,14 +464,16 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
     }
 
     private refreshJobStatus(final JobRevReference job, final String originalPath, boolean doSerialize = true) {
-        def path = relativePath(job)
-
         //mark as loading rather than removing, so a concurrent initJobsStatus() can't re-insert a
-        //stale placeholder after this refresh completes
+        //stale placeholder after this refresh completes. Installed before the path lookup below,
+        //so a DELETE landing during it removes this marker and thereby invalidates the whole
+        //refresh, instead of it installing a fresh marker afterwards that passes every ownership
+        //check and recreates the deleted job's file and status
         Map loadingMarker = initJobStatus(job)
         beginJobStatusRefresh(job.id, loadingMarker)
 
         try {
+            def path = relativePath(job)
             return doRefreshJobStatus(job, originalPath, doSerialize, path, loadingMarker)
         } catch (Throwable t) {
             //clear our own placeholder only, so a later request retries instead of getting stuck

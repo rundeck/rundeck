@@ -1526,6 +1526,51 @@ class GitExportPluginSpec extends Specification {
         !plugin.fileSerializeRevisionCounter.containsKey(localfile)
     }
 
+    def "a DELETE that lands during a refresh's initial path lookup is not undone by that refresh"() {
+        given: "the job's DELETE event fires while refreshJobStatus is still resolving the job's path" +
+                " (before the refresh used to install its marker)"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        def git = createGit(origindir)
+        git.close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext) {})
+        boolean deleting = false
+        boolean deleted = false
+        JobScmReference job = null
+        job = Stub(JobScmReference) {
+            getJobName() >> {
+                //only from inside refreshJobStatus: getJobStatus's own cache check reads the name first,
+                //and a delete landing there is before the refresh, not during it
+                if (deleting && !deleted && Thread.currentThread().stackTrace.any { it.methodName == 'refreshJobStatus' }) {
+                    deleted = true
+                    plugin.jobChanged(Stub(JobChangeEvent) {
+                        getOriginalJobReference() >> job
+                        getJobReference() >> job
+                        getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+                    }, job)
+                }
+                'blah'
+            }
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> Mock(JobSerializer) {
+                _ * serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+            }
+        }
+        deleting = true
+
+        when:
+        plugin.getJobStatus(job)
+
+        then: "the deleted job's file is not recreated and its status is not republished"
+        deleted
+        !new File(gitdir, 'blah-xyz.xml').exists()
+        plugin.jobStateMap['xyz'] == null
+    }
+
     def "job change modify overwrites file"() {
         given:
 
