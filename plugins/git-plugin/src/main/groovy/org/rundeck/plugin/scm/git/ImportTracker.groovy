@@ -228,6 +228,10 @@ class ImportTracker {
             forward.remove(path)
             if (forward.isEmpty()) {
                 forwardPathsByJob.remove(jobId)
+                //an orphan flag only matters while the job still holds a forward mapping to clean
+                //up; with none left it would never be consumed, so a job that was replaced at its
+                //only path and never tracked again would stay in orphanedJobIds forever
+                orphanedJobIds.remove(jobId)
             }
         }
     }

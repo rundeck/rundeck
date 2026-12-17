@@ -107,6 +107,32 @@ class GitUtilSpec extends Specification {
         GroovySystem.metaClassRegistry.removeMetaClass(RevWalk)
     }
 
+    def "getCommit closes its RevWalk when the ref does not resolve"() {
+        given: "the early return for an unresolved ref must still reach the finally block"
+        def origindir = new File(tempdir, 'origin')
+        Git git = BaseGitPluginSpec.createGit(origindir)
+        new File(origindir, "test1") << 'data'
+        git.add().addFilepattern('test1').call()
+        git.commit().setOnly('test1').setAuthor('a', 'b@test.com').setMessage('abc').call()
+
+        def originalClose = RevWalk.metaClass.getMetaMethod('close')
+        int closeCalls = 0
+        RevWalk.metaClass.close = { ->
+            closeCalls++
+            originalClose.invoke(delegate)
+        }
+
+        when:
+        def result = GitUtil.getCommit(git.repository, 'refs/heads/does-not-exist')
+
+        then:
+        result == null
+        closeCalls == 1
+
+        cleanup:
+        GroovySystem.metaClassRegistry.removeMetaClass(RevWalk)
+    }
+
     def "lookupId closes its TreeWalk"() {
         given:
         def origindir = new File(tempdir, 'origin')

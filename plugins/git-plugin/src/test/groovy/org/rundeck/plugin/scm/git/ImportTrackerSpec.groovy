@@ -304,4 +304,27 @@ class ImportTrackerSpec extends Specification {
         tracker.trackedJob(originalPath) == null
         tracker.trackedJob(renamedPath) == null
     }
+
+    def "a job replaced at its only tracked path is not left in the orphan set"() {
+        given:
+        def tracker = new ImportTracker()
+        JobScmReference job1 = Stub(JobScmReference) {
+            getId() >> 'job1'
+            getScmImportMetadata() >> [commitId: 'c1']
+        }
+        JobScmReference job2 = Stub(JobScmReference) {
+            getId() >> 'job2'
+            getScmImportMetadata() >> [commitId: 'c2']
+        }
+        def orphans = ImportTracker.getDeclaredField('orphanedJobIds')
+        orphans.setAccessible(true)
+
+        when: "job2 takes over job1's only path, and job1 is never tracked or untracked again"
+        tracker.trackJobAtPath(job1, 'path/a')
+        tracker.trackJobAtPath(job2, 'path/a')
+
+        then: "job1 holds no forward mapping, so nothing is left to clean up and no flag may linger"
+        tracker.trackedJob('path/a') == 'job2'
+        !(orphans.get(tracker) as Set).contains('job1')
+    }
 }

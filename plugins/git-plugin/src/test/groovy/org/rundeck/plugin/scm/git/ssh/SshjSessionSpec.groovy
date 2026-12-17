@@ -16,10 +16,15 @@
 
 package org.rundeck.plugin.scm.git.ssh
 
+import net.schmizz.sshj.DefaultConfig
+import net.schmizz.sshj.SSHClient
+import net.schmizz.sshj.transport.Transport
+import net.schmizz.sshj.userauth.UserAuthException
 import org.eclipse.jgit.errors.TransportException
 import org.eclipse.jgit.transport.URIish
 import spock.lang.Specification
 
+import java.security.KeyPairGenerator
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -131,6 +136,55 @@ class SshjSessionSpec extends Specification {
 
         cleanup:
         server.close()
+    }
+
+    /**
+     * Test double that hands the session a prepared client, so the connect-then-authenticate
+     * path can run without a real SSH server. Static because the super constructor calls
+     * {@link SshjSession#newSshClient} before any subclass field is initialised.
+     */
+    static class InjectedClientSession extends SshjSession {
+        static SSHClient injected
+
+        InjectedClientSession(URIish uri, String privateKey) {
+            super(uri, [:], null, privateKey)
+        }
+
+        @Override
+        protected SSHClient newSshClient(DefaultConfig defaultConfig) {
+            return injected
+        }
+    }
+
+    def "a connected client is closed when authentication fails, and the auth error is kept even if close also fails"() {
+        given: "connect succeeds, authPublickey throws, and close() throws as well"
+        def generator = KeyPairGenerator.getInstance('RSA')
+        generator.initialize(2048)
+        def pem = '-----BEGIN PRIVATE KEY-----\n' +
+                generator.generateKeyPair().private.encoded.encodeBase64().toString().replaceAll('(.{64})', '$1\n') +
+                '\n-----END PRIVATE KEY-----\n'
+        def authFailure = new UserAuthException('auth failed')
+        def closeFailure = new IOException('close failed')
+        def client = Mock(SSHClient) {
+            getTransport() >> Mock(Transport) { getConfig() >> new DefaultConfig() }
+        }
+        InjectedClientSession.injected = client
+
+        when:
+        new InjectedClientSession(new URIish('ssh://127.0.0.1:2222/repo.git'), pem)
+
+        then: "the client was connected, authentication was attempted, and the client is closed exactly once"
+        1 * client.connect('127.0.0.1', 2222)
+        1 * client.authPublickey(_, *_) >> { throw authFailure }
+        1 * client.close() >> { throw closeFailure }
+
+        and: "the authentication error is what surfaces, with the close failure attached rather than replacing it"
+        def e = thrown(TransportException)
+        e.cause.is(authFailure)
+        authFailure.suppressed.toList() == [closeFailure]
+
+        cleanup:
+        InjectedClientSession.injected = null
     }
 
     private static int unusedLoopbackPort() {

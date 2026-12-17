@@ -65,7 +65,7 @@ class SshjSession implements RemoteSession {
 
         DefaultConfig defaultConfig = new DefaultConfig()
         defaultConfig.setKeepAliveProvider(KeepAliveProvider.KEEP_ALIVE)
-        SSHClient ssh = new SSHClient(defaultConfig)
+        SSHClient ssh = newSshClient(defaultConfig)
 
         try {
             if (sshConfig.get("StrictHostKeyChecking") == "yes") {
@@ -102,6 +102,13 @@ class SshjSession implements RemoteSession {
             closeQuietly(ssh, t)
             throw t
         }
+    }
+
+    /**
+     * Create the SSH client. A seam so a test can supply a client without a real SSH server.
+     */
+    protected SSHClient newSshClient(DefaultConfig defaultConfig) {
+        return new SSHClient(defaultConfig)
     }
 
     /**
