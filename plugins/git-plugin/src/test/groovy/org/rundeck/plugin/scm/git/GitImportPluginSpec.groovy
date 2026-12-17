@@ -904,6 +904,77 @@ class GitImportPluginSpec extends Specification {
         status.content !=null
     }
 
+    def "jobRenamed survives consecutive status reads once the job is tracked at its renamed path"() {
+        given: "a rename A->B that a first status read detects and records"
+        def projectName = 'GitImportPluginSpec'
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        GitExportPluginSpec.renameCommitFile(origindir, git, 'job1-123.xml', 'job1-rename-123.xml', 'blah 333')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> projectName })
+        def job = Mock(JobScmReference) {
+            getScmImportMetadata() >> [commitId: commit.name, url: origindir.absolutePath]
+            getProject() >> projectName
+            getId() >> '123'
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+            getJobAndGroup() >> 'job1'
+            getImportVersion() >> 12L
+            getVersion() >> 12L
+        }
+
+        when:
+        def first = plugin.getJobStatus(job, null)
+        def second = plugin.getJobStatus(job, null)
+
+        then: "the rename is still reported on the second read, not just the first"
+        first.jobRenamed?.renamedPath == 'job1-rename-123.xml'
+        second.jobRenamed?.renamedPath == 'job1-rename-123.xml'
+    }
+
+    def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        def oldRef = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+            getScmImportMetadata() >> [commitId: commit.name]
+        }
+        def newRef = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> 'job1renamed'
+            getGroupPath() >> ''
+            getScmImportMetadata() >> [commitId: commit.name]
+        }
+        plugin.importTracker.trackJobAtPath(oldRef, 'job1-123.xml')
+        def marker = [synch: ImportSynchState.UNKNOWN]
+        plugin.jobStateMap['123'] = marker
+        JobChangeEvent event = Mock(JobChangeEvent) {
+            getOriginalJobReference() >> oldRef
+            getJobReference() >> newRef
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+
+        when:
+        plugin.jobChanged(event, newRef)
+
+        then: "a still-running older refresh can no longer pass its current-marker check and re-track the old path"
+        plugin.jobStateMap['123'] == null
+        plugin.importTracker.wasRenamed('job1-123.xml')
+    }
+
     def "ImportJobs resolves the renamed job's UUID through the target path, not the stale original path"() {
         given: "a rename A->B already detected by a prior status refresh - jobRenamed's" +
                 " untrackJobPaths already cleared the job's forward mapping at A (the original" +

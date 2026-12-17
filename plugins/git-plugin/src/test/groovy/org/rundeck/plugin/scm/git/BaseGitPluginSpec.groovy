@@ -910,6 +910,41 @@ class BaseGitPluginSpec extends Specification {
         !failure.message.contains('secret-line')
     }
 
+    def "failure wrappers leave no credential anywhere in the cause/suppressed graph when only a nested exception carries it"() {
+        given: "a clean outer message wrapping a credential-bearing cause and suppressed exception"
+        def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
+        plugin.branch = 'main'
+        def error = new org.eclipse.jgit.errors.TransportException(
+                'clean outer message',
+                new IOException('fatal: https://user:secret@example.com/repo.git not found')
+        )
+        error.addSuppressed(new IOException('also https://user:secret@example.com/repo.git'))
+
+        when:
+        def failure = wrapper(plugin, error)
+
+        then: "no throwable reachable from the result mentions the credential"
+        def seen = Collections.newSetFromMap(new IdentityHashMap())
+        def pending = [failure]
+        while (pending) {
+            Throwable t = pending.remove(0)
+            if (!seen.add(t)) {
+                continue
+            }
+            assert !String.valueOf(t.message).contains('secret')
+            if (t.cause) {
+                pending << t.cause
+            }
+            pending.addAll(t.suppressed)
+        }
+
+        where:
+        wrapper << [
+                { BaseGitPlugin p, Exception e -> p.remoteAccessFailure('Failed cloning', e) },
+                { BaseGitPlugin p, Exception e -> p.localIoFailure('Failed saving config', e) },
+        ]
+    }
+
     def "remoteAccessFailure reconstructs a sensitive-transport error's cause with the credential redacted"() {
         given: "the exception's own message is already safe (GitTransportErrors' generic message)," +
                 " but its cause must not leak the credential either - while still being the same" +

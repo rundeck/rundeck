@@ -1491,6 +1491,41 @@ class GitExportPluginSpec extends Specification {
         plugin.jobStateMap['xyz'] == null
     }
 
+    def "job change delete with a failed file removal still releases the file's serialize-revision counter"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        def git = createGit(origindir)
+        git.close()
+
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext) {})
+        def localfile = new File(gitdir, 'blah-xyz.xml')
+        localfile.mkdirs()
+        new File(localfile, 'child').text = 'blocks deletion'
+        plugin.fileSerializeRevisionCounter.put(localfile, new java.util.concurrent.atomic.AtomicLong(1))
+
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> Mock(JobSerializer)
+        }
+        JobChangeEvent event = Mock(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+
+        when: "the deletion fails"
+        plugin.jobChanged(event, jobref)
+
+        then: "the job is gone either way, so its counter entry must not be left behind"
+        !plugin.fileSerializeRevisionCounter.containsKey(localfile)
+    }
+
     def "job change modify overwrites file"() {
         given:
 

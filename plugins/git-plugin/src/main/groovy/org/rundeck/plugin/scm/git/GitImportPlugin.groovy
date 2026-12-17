@@ -530,11 +530,15 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
             status = refreshJobStatus(job, originalPath)
         }
         JobRenamed jobRenamed = null
-        if (importTracker.wasRenamed(path)) {
+        //the rename record is keyed by the rename's source path. Once the job is tracked at its new
+        //path, `path` is the rename target, so also resolve the source - otherwise jobRenamed
+        //disappears on the next status read, before the import it is needed for
+        String renameSource = importTracker.wasRenamed(path) ? path : originalPath
+        if (renameSource && importTracker.wasRenamed(renameSource)) {
             jobRenamed = new JobRenamedImp()
             jobRenamed.sourceId = job.sourceId
             jobRenamed.uuid = job.id
-            jobRenamed.renamedPath = importTracker.renamedValue(path)
+            jobRenamed.renamedPath = importTracker.renamedValue(renameSource)
         }
         return createJobImportStatus(status, jobActionsForStatus(status), jobRenamed)
     }
@@ -572,7 +576,14 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                 break
 
             case JobChangeEvent.JobChangeEventType.MODIFY_RENAME:
-                importTracker.jobRenamed(reference, path, newpath)
+                //invalidate any in-flight refresh's marker and apply the rename under the same
+                //status-map lock ifCurrentRefresh uses: otherwise a refresh that already passed its
+                //wasRenamed() check can re-track the old path afterwards, removing the new path and
+                //the old->new rename record
+                synchronized (jobStateMap) {
+                    jobStateMap.remove(reference.id)
+                    importTracker.jobRenamed(reference, path, newpath)
+                }
 
             // TODO:
             // case JobChangeEvent.JobChangeEventType.CREATE:

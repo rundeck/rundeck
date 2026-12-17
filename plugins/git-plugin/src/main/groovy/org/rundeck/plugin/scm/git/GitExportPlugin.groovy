@@ -396,6 +396,9 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                         return createJobStatus(status, jobActionsForStatus(status))
                     } finally {
                         jobStateMap.remove(exportReference.id)
+                        //same as the successful DELETE path below: the job is gone either way, so
+                        //don't keep its serialize-revision counter entries forever
+                        resetFileCounterFor(outfile)
                     }
                 }
                 //forget the cached status even if refreshJobStatus below throws

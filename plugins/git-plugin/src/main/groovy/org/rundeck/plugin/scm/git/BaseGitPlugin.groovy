@@ -1101,6 +1101,34 @@ class BaseGitPlugin {
     }
 
     /**
+     * True when any message anywhere in {@code error}'s cause/suppressed graph (including its own)
+     * would be changed by {@link #redactUserInfo} - i.e. carries URL user info. A safe outer message
+     * can wrap a credential-bearing cause or suppressed exception, and logging or retaining the
+     * original throwable would then print that credential in the stack trace.
+     */
+    private static boolean carriesUserInfo(Throwable error) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>())
+        Deque<Throwable> pending = new ArrayDeque<Throwable>()
+        if (error != null) {
+            pending.push(error)
+        }
+        while (!pending.isEmpty()) {
+            Throwable current = pending.pop()
+            if (!seen.add(current)) {
+                continue
+            }
+            if (current.message != redactUserInfo(current.message)) {
+                return true
+            }
+            if (current.cause != null) {
+                pending.push(current.cause)
+            }
+            current.suppressed.each { pending.push(it) }
+        }
+        return false
+    }
+
+    /**
      * Rebuilds {@code original} as a new instance of its exact runtime class, but with
      * {@code redactedMessage} instead of its own (possibly credential-bearing) message - so
      * {@link #causedBy} can still classify this cause's type (JGit's own exception classes - e.g.
@@ -1136,7 +1164,7 @@ class BaseGitPlugin {
         String actionText = redactUserInfo(action)
         String detail = redactUserInfo(error?.message)
         String line = "${actionText}: ${detail}"
-        boolean redacted = actionText != action || detail != error?.message
+        boolean redacted = actionText != action || detail != error?.message || carriesUserInfo(error)
         //same reason as the logger split below: an unredacted cause survives on this exception
         //even when its own message is clean - any caller logging it with log.error(msg, e) prints
         //the cause's own message via the stack trace's "Caused by:" line, undoing the redaction.
@@ -1173,7 +1201,7 @@ class BaseGitPlugin {
         String line = "${actionText}: ${detail}"
         //only pass the throwable to the logger when nothing was actually redacted - otherwise its
         //own (unredacted) message/stack trace would print the very credentials line just hid
-        boolean redacted = actionText != action || detail != error?.message
+        boolean redacted = actionText != action || detail != error?.message || carriesUserInfo(error)
         if (redacted) {
             logger.warn(line)
         } else {

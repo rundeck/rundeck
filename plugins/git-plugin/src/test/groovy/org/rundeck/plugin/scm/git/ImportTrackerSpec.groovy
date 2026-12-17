@@ -249,6 +249,37 @@ class ImportTrackerSpec extends Specification {
         entrySetCalls[0] == 0
     }
 
+    def "untracking many jobs by id does not scan every tracked job"() {
+        given: "untrackJobPaths() is resolved from a per-job path index; entrySet() is only reached by a scan"
+        def tracker = new ImportTracker()
+        int[] entrySetCalls = [0]
+        def countingMap = new LinkedHashMap<String, String>() {
+            @Override
+            Set<Map.Entry<String, String>> entrySet() {
+                entrySetCalls[0]++
+                super.entrySet()
+            }
+        }
+        def field = ImportTracker.getDeclaredField('trackedJobIds')
+        field.setAccessible(true)
+        field.set(tracker, countingMap)
+        int jobCount = 500
+        (1..jobCount).each { int i ->
+            JobScmReference job = Stub(JobScmReference) {
+                getId() >> "job${i}".toString()
+                getScmImportMetadata() >> [commitId: "commit${i}".toString()]
+            }
+            tracker.trackJobAtPath(job, "path${i}".toString())
+        }
+
+        when:
+        (1..jobCount).each { int i -> tracker.untrackJob("job${i}".toString()) }
+
+        then:
+        tracker.trackedPaths().isEmpty()
+        entrySetCalls[0] == 0
+    }
+
     def "untrackJob removes every tracked path for the deleted job"() {
         given:
         def originalPath = "a/b"

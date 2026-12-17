@@ -31,6 +31,13 @@ class ImportTracker {
      */
     private Map<String, String> trackedPathsMap = Collections.synchronizedMap([:])
     /**
+     * job ID -> every path in {@link #trackedJobIds} that maps to it (a prior rename can leave a
+     * job forward-mapped at more than one), so {@link #untrackJobPaths} never has to scan all
+     * tracked jobs. Only mutated through {@link #putForward} and {@link #removeForward}, under this
+     * tracker's lock.
+     */
+    private final Map<String, Set<String>> forwardPathsByJob = new HashMap<>()
+    /**
      * Job IDs whose reverse mapping was just cleared by a different job claiming their path,
      * so they may still hold another forward mapping elsewhere that needs cleanup next time
      * they're tracked again. Lets trackJobAtPath tell that case apart from ordinary first-time
@@ -124,7 +131,7 @@ class ImportTracker {
                 }
             }
             trackedCommits[path] = job.scmImportMetadata?.commitId
-            trackedJobIds[path] = job.id
+            putForward(path, job.id)
             trackedPathsMap[job.id] = path
         }
     }
@@ -138,7 +145,7 @@ class ImportTracker {
     String untrackPath(String path) {
         synchronized (this) {
             trackedCommits.remove(path)
-            String jobId = trackedJobIds.remove(path)
+            String jobId = removeForward(path)
             if (jobId) {
                 trackedPathsMap.remove(jobId)
             }
@@ -179,14 +186,49 @@ class ImportTracker {
             if (canonicalPath) {
                 pathsToRemove.add(canonicalPath)
             }
-            pathsToRemove.addAll(
-                    trackedJobIds.findAll { String ignored, String id -> id == jobId }.keySet()
-            )
+            Set<String> forward = forwardPathsByJob.get(jobId)
+            if (forward) {
+                pathsToRemove.addAll(forward)
+            }
             pathsToRemove.each { String path ->
                 trackedCommits.remove(path)
-                trackedJobIds.remove(path)
+                removeForward(path)
             }
             pathsToRemove
+        }
+    }
+
+    /**
+     * Map a path forward to a job, keeping {@link #forwardPathsByJob} in step. Caller holds the lock.
+     */
+    private void putForward(String path, String jobId) {
+        String previous = trackedJobIds.put(path, jobId)
+        if (previous != null && previous != jobId) {
+            dropForwardIndex(previous, path)
+        }
+        forwardPathsByJob.computeIfAbsent(jobId) { new LinkedHashSet<String>() }.add(path)
+    }
+
+    /**
+     * Remove a path's forward mapping, keeping {@link #forwardPathsByJob} in step. Caller holds the lock.
+     *
+     * @return the job ID the path was mapped to, or null
+     */
+    private String removeForward(String path) {
+        String jobId = trackedJobIds.remove(path)
+        if (jobId != null) {
+            dropForwardIndex(jobId, path)
+        }
+        jobId
+    }
+
+    private void dropForwardIndex(String jobId, String path) {
+        Set<String> forward = forwardPathsByJob.get(jobId)
+        if (forward != null) {
+            forward.remove(path)
+            if (forward.isEmpty()) {
+                forwardPathsByJob.remove(jobId)
+            }
         }
     }
 
