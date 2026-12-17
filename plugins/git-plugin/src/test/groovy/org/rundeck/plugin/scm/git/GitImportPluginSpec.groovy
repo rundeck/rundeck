@@ -667,7 +667,7 @@ class GitImportPluginSpec extends Specification {
         ret.success
     }
 
-    def "an oversized blob for one selected job does not abort importing the others in the same batch"() {
+    def "an oversized blob for one selected job does not abort importing the others in the same batch (#order)"() {
         given: "two selected jobs, one backed by a blob over the 100MB import guard"
         def projectName = 'GitImportPluginSpec'
         def gitdir = new File(tempdir, 'scm')
@@ -676,14 +676,14 @@ class GitImportPluginSpec extends Specification {
         Import config = createTestConfig(gitdir, origindir)
 
         Git git = GitExportPluginSpec.createGit(origindir)
-        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
-        def oversizedFile = new File(origindir, 'job2-456.xml')
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, validPath, 'blah')
+        def oversizedFile = new File(origindir, oversizedPath)
         //sparse file: reports the real size to JGit without writing real content to disk
         new RandomAccessFile(oversizedFile, 'rw').withCloseable {
             it.setLength(GitUtil.MAX_BLOB_SIZE + 1)
         }
-        git.add().addFilepattern('job2-456.xml').call()
-        git.commit().setOnly('job2-456.xml').setMessage('add oversized job file').setCommitter(
+        git.add().addFilepattern(oversizedPath).call()
+        git.commit().setOnly(oversizedPath).setMessage('add oversized job file').setCommitter(
                 'test user1', 'test@example.com'
         ).call()
         git.close()
@@ -693,7 +693,7 @@ class GitImportPluginSpec extends Specification {
         }
 
         JobImporter importer = Mock(JobImporter)
-        List<String> selectedPaths = ["job1-123.xml", "job2-456.xml"]
+        List<String> selectedPaths = [validPath, oversizedPath]
 
         def job = Mock(JobScmReference) {
             getScmImportMetadata() >> ["commitId": commit.name]
@@ -718,9 +718,15 @@ class GitImportPluginSpec extends Specification {
 
         then: "the batch is reported as failed overall, but the valid job still got imported and refreshed"
         !ret.success
-        ret.extendedMessage.contains('job2-456.xml')
+        ret.extendedMessage.contains(oversizedPath)
         ret.extendedMessage.contains('too large')
         plugin.jobStateMap["123"] != null
+    
+
+        where: "the walk is alphabetical, so this covers a failure before and after a success (a later success must not reset the batch result)"
+        order                      | validPath      | oversizedPath
+        'oversized after valid'    | 'job1-123.xml' | 'job2-456.xml'
+        'oversized before valid'   | 'job2-456.xml' | 'job1-123.xml'
     }
 
     def "get job status IMPORT_NEEDED when job is renamed"() {
