@@ -305,6 +305,23 @@ class BaseGitPlugin {
         if (outfile == null) {
             outfile = mapper.fileForJob(job)
         }
+        //the file's stable lock stripe first, so a DELETE (which takes it too) cannot finish while
+        //any writer is mid-write; reentrant for callers already holding it. Always taken before the
+        //revision-counter monitor below, never after
+        File target = outfile
+        withFileLock(target) {
+            serializeLocked(job, format, preserveId, useSourceId, target)
+        }
+    }
+
+    protected serializeLocked(
+            final JobExportReference job,
+            String format,
+            boolean preserveId,
+            boolean useSourceId,
+            File outfile
+    )
+    {
         AtomicLong counter = fileCounterFor(outfile)
 
         synchronized (counter) {

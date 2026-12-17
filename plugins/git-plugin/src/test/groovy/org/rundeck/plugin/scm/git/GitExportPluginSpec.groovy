@@ -3104,4 +3104,53 @@ class GitExportPluginSpec extends Specification {
         !localfile.exists()
         plugin.jobStateMap['xyz'] == null
     }
+
+    def "a DELETE that lands while a direct serialize is writing the job file is not undone by that write"() {
+        given: "a writer outside the refresh path (as getFileDiff and job modify events use) paused inside its serializer"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def entered = new java.util.concurrent.CountDownLatch(1)
+        def release = new java.util.concurrent.CountDownLatch(1)
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args ->
+                entered.countDown()
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                args[1].write('data'.bytes)
+            }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent event = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def localfile = new File(gitdir, 'blah-xyz.xml')
+
+        def writer = Thread.start { plugin.serialize(jobref, 'xml', true, false) }
+        assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted while that write is still in progress, then the write finishes"
+        def deleter = Thread.start { plugin.jobChanged(event, jobref) }
+        //bounded wait: unfixed, the DELETE completes here; fixed, it blocks on the file's lock
+        deleter.join(500)
+        release.countDown()
+        writer.join(30000)
+        deleter.join(30000)
+
+        then: "the deleted job's file is gone"
+        !writer.alive
+        !deleter.alive
+        !localfile.exists()
+    }
 }
