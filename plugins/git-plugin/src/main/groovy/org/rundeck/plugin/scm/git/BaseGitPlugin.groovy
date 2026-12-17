@@ -145,17 +145,30 @@ class BaseGitPlugin {
     void resetFileCounterFor(File outfile) {
         fileSerializeRevisionCounter.remove(outfile)
     }
+    /** Number of stripes in {@link #fileLocks}; a fixed bound, so lock memory never grows with job count. */
+    private static final int FILE_LOCK_STRIPES = 64
+
     /**
-     * Run a block while holding the same per-file lock that {@link #serialize} takes for its target
-     * file, so a caller can make a decision and the file change that depends on it one atomic step
-     * with respect to serialization of that file.
+     * Stable, bounded lock stripes for job files. Unlike the revision counters in
+     * {@link #fileSerializeRevisionCounter}, which are removed and recreated when a job's status is
+     * reset, these are never replaced, so two callers locking the same file always contend on the
+     * same monitor.
+     */
+    private final Object[] fileLocks = (0..<FILE_LOCK_STRIPES).collect { new Object() } as Object[]
+
+    /**
+     * Run a block while holding the lock stripe for a job file, so a caller can make a decision and
+     * the file change that depends on it one atomic step with respect to other callers locking the
+     * same file (for example a refresh's ownership check plus write, and a DELETE). Reentrant. Lock
+     * order: this stripe lock first, then any revision-counter monitor taken inside
+     * {@link #serialize}, never the reverse.
      *
      * @param file the job file
      * @param block work to run under the lock
      * @return the block's result
      */
     protected Object withFileLock(File file, Closure block) {
-        synchronized (fileCounterFor(file)) {
+        synchronized (fileLocks[(file.hashCode() & Integer.MAX_VALUE) % FILE_LOCK_STRIPES]) {
             return block.call()
         }
     }

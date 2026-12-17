@@ -513,10 +513,9 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
         if (job instanceof JobExportReference && doSerialize) {
             //only write if our LOADING placeholder is still current, so a superseded refresh
-            //can't resurrect a deleted job's file. check briefly and release before serialize()
-            //rather than holding jobStateMap's lock across the I/O
-            //the ownership check and the write are one step under the job file's lock, the same lock
-            //DELETE takes to invalidate the marker and remove the file, so a DELETE can no longer
+            //can't resurrect a deleted job's file. the ownership check and the write are one step
+            //under the job file's stable lock stripe (independent of the revision counters, which
+            //other refreshes reset), the same lock DELETE takes to invalidate the marker and remove the file, so a DELETE can no longer
             //land between them and have the write bring the file back. jobStateMap's lock is only
             //held briefly inside it (always taken after the file lock, never before), not across I/O
             withFileLock(mapper.fileForJob(job)) {

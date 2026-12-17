@@ -3087,6 +3087,8 @@ class GitExportPluginSpec extends Specification {
 
         def refresher = Thread.start { plugin.getJobStatus(jobref) }
         assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        //another refresh resetting the job's revision counter must not free DELETE from the lock
+        plugin.resetFileCounterFor(plugin.mapper.fileForJob(jobref))
 
         when: "the job is deleted while that write is still in progress, then the write finishes"
         def deleter = Thread.start { plugin.jobChanged(event, jobref) }
