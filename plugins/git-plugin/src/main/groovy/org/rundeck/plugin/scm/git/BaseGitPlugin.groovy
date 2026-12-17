@@ -146,6 +146,21 @@ class BaseGitPlugin {
         fileSerializeRevisionCounter.remove(outfile)
     }
     /**
+     * Run a block while holding the same per-file lock that {@link #serialize} takes for its target
+     * file, so a caller can make a decision and the file change that depends on it one atomic step
+     * with respect to serialization of that file.
+     *
+     * @param file the job file
+     * @param block work to run under the lock
+     * @return the block's result
+     */
+    protected Object withFileLock(File file, Closure block) {
+        synchronized (fileCounterFor(file)) {
+            return block.call()
+        }
+    }
+
+    /**
      * Get an AtomicLong used for synchronization and comparing
      * serialized revision number of the file.
      *

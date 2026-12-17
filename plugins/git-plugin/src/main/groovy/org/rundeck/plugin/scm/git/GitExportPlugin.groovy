@@ -372,7 +372,18 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
         String origPath = null
         switch (event.eventType) {
             case JobChangeEvent.JobChangeEventType.DELETE:
-                if (origfile.exists() && !origfile.delete()) {
+                boolean deleteFailed
+                //invalidate any in-flight refresh and remove the file as one step under the file's
+                //lock: a refresh already past its ownership check holds this lock until its write
+                //finishes (so the delete below follows it), and one that has not yet checked finds
+                //its marker gone and skips the write
+                withFileLock(origfile) {
+                    synchronized (jobStateMap) {
+                        jobStateMap.remove(exportReference.id)
+                    }
+                    deleteFailed = origfile.exists() && !origfile.delete()
+                }
+                if (deleteFailed) {
                     //log, don't throw: the Rundeck job and its DB record are already gone by the
                     //time this runs (ScmService.ExportChangeListener.jobChangeEvent calls
                     //recordDeletedJob before plugin.jobChanged), so there is no later job
@@ -504,16 +515,18 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
             //only write if our LOADING placeholder is still current, so a superseded refresh
             //can't resurrect a deleted job's file. check briefly and release before serialize()
             //rather than holding jobStateMap's lock across the I/O
-            // ponytail: check-then-serialize race remains - a deletion completing in the gap
-            // between the check below and the write still resurrects the file. Closing it needs
-            // a per-job/file lock spanning serialize(), shared by both the import and export
-            // plugins; narrowed here instead of reworking that shared method.
-            boolean stillCurrent
-            synchronized (jobStateMap) {
-                stillCurrent = jobStateMap.get(job.id)?.is(loadingMarker)
-            }
-            if (stillCurrent) {
-                serialize(job, format, config.exportPreserve, config.exportOriginal)
+            //the ownership check and the write are one step under the job file's lock, the same lock
+            //DELETE takes to invalidate the marker and remove the file, so a DELETE can no longer
+            //land between them and have the write bring the file back. jobStateMap's lock is only
+            //held briefly inside it (always taken after the file lock, never before), not across I/O
+            withFileLock(mapper.fileForJob(job)) {
+                boolean stillCurrent
+                synchronized (jobStateMap) {
+                    stillCurrent = jobStateMap.get(job.id)?.is(loadingMarker)
+                }
+                if (stillCurrent) {
+                    serialize(job, format, config.exportPreserve, config.exportOriginal)
+                }
             }
         }
 
