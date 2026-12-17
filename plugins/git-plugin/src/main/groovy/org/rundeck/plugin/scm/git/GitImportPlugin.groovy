@@ -190,9 +190,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         }
 
         if (bulkStatusLoading) {
-            def synchState = new GitExportSynchState()
-            synchState.state = SynchState.LOADING
-            return synchState
+            //an import-side state: returning the export-side GitExportSynchState from here fails the
+            //GitImportSynchState return cast. ImportSynchState has no LOADING value, so report
+            //UNKNOWN and flag it loading
+            return new GitImportSynchState(state: ImportSynchState.UNKNOWN, loading: true)
         }
 
         def msgs = []
@@ -631,7 +632,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                     status = getStatusInternal(context, false)
                 }
 
-                if (status.state == SynchState.LOADING) {
+                if (status instanceof GitImportSynchState && status.loading) {
                     return null
                 }
 

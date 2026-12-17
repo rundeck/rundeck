@@ -462,6 +462,31 @@ class GitImportPluginSpec extends Specification {
         'remote-pull' | _
     }
 
+    def "project import status during the bulk-init LOADING window reports loading instead of failing to cast"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def context = Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' }
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(context)
+        plugin.initJobsStatus([Stub(JobScmReference) { getId() >> '123'; getVersion() >> 1L }])
+
+        when:
+        def status = plugin.getStatus(context)
+        def available = plugin.actionsAvailableForContext(context, status)
+
+        then: "an import-compatible status, flagged as loading, with no actions offered yet"
+        noExceptionThrown()
+        status instanceof GitImportSynchState
+        status.loading
+        status.state == ImportSynchState.UNKNOWN
+        available == null
+    }
+
     def "getStatusInternal no action needed"(){
         given:
         def projectName = 'GitImportPluginSpec'

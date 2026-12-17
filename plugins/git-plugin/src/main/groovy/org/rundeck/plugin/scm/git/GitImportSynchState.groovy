@@ -30,4 +30,10 @@ class GitImportSynchState implements ScmImportSynchState {
     BranchTrackingStatus branchTrackingStatus
     ImportSynchState state
     String message
+    /**
+     * True only during the brief one-time bulk job-status initialization. {@link ImportSynchState}
+     * has no LOADING value, so the state is reported as UNKNOWN and this flag is what tells callers
+     * (e.g. {@code actionsAvailableForContext}) that no action should be offered yet.
+     */
+    boolean loading
 }
