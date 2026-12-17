@@ -212,6 +212,50 @@ class BaseGitPluginSpec extends Specification {
         'yaml' | false     | true        | '123'
     }
 
+    /**
+     * Groovy 5 gives File an asBoolean() based on existence, so a null-check written as
+     * {@code !outfile} is also true for a non-null File that does not exist yet -- the normal
+     * case when a job is first created. These cover both ways a not-yet-existing file reaches
+     * serialize().
+     */
+    def "serialize job to a file path that does not exist yet creates it"() {
+        given:
+        def base = new BaseGitPlugin(new Common())
+        base.mapper = Mock(JobFileMapper)
+        def job = Mock(JobScmReference) { getVersion() >> 1L }
+        def outfile = new File(tempdir, 'new/dir/job.xml')
+        assert !outfile.exists()
+
+        when:
+        base.serialize(job, 'xml', true, false)
+
+        then: "path resolved by the mapper, parent dirs created, content written"
+        1 * base.mapper.fileForJob(_) >> outfile
+        1 * job.getJobSerializer() >> Mock(JobSerializer) {
+            1 * serialize('xml', _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        outfile.text == 'data'
+    }
+
+    def "serialize job honors an explicit outfile that does not exist yet"() {
+        given:
+        def base = new BaseGitPlugin(new Common())
+        base.mapper = Mock(JobFileMapper)
+        def job = Mock(JobScmReference) { getVersion() >> 1L }
+        def outfile = new File(tempdir, 'explicit/job.xml')
+        assert !outfile.exists()
+
+        when:
+        base.serialize(job, 'xml', true, false, outfile)
+
+        then: "a non-null outfile is used as given, never replaced by the mapper's path"
+        0 * base.mapper.fileForJob(_)
+        1 * job.getJobSerializer() >> Mock(JobSerializer) {
+            1 * serialize('xml', _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        outfile.text == 'data'
+    }
+
     def "serialize job with two threads will not write same revision twice"() {
         given:
         Common config = new Common()
