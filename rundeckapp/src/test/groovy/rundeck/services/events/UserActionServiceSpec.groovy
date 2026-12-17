@@ -77,6 +77,50 @@ class UserActionServiceSpec extends Specification implements ServiceUnitTest<Use
         noExceptionThrown()
     }
 
+    void "safeLogName never returns a bearer token"() {
+        given:
+        def jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln'
+
+        expect:
+        UserActionService.safeLogName(null, jwt) == UserActionService.REDACTED_TOKEN
+        UserActionService.safeLogName(Mock(Authentication), jwt) == UserActionService.REDACTED_TOKEN
+        UserActionService.safeLogName(Mock(Authentication), 'baduser') == 'baduser'
+        UserActionService.safeLogName(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken('a', 'b'), 'a') == 'a'
+    }
+
+    void "failed JAAS login event for a JWT name does not log the token"() {
+        setup:
+        def jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln'
+        service.userService = Mock(UserService)
+        AuthenticationFailureServiceExceptionEvent event = Mock(AuthenticationFailureServiceExceptionEvent) {
+            getAuthentication() >> Mock(Authentication) { getName() >> jwt }
+        }
+        def logOutput = new StringWriter()
+        def ctx = (LoggerContext) LogManager.getContext(false)
+        def config = ctx.getConfiguration()
+        def appender = WriterAppender.newBuilder()
+            .setConfiguration(config)
+            .setName("UserActionServiceTokenCapture")
+            .setTarget(logOutput)
+            .setLayout(PatternLayout.newBuilder().withPattern("[%level] %msg%n").withConfiguration(config).build())
+            .build()
+        appender.start()
+        config.getRootLogger().addAppender(appender, Level.WARN, null)
+        ctx.updateLoggers()
+
+        when:
+        service.handleAuthenticationFailureServiceExceptionEvent(event)
+
+        then:
+        !logOutput.toString().contains('eyJ')
+        logOutput.toString().contains(UserActionService.REDACTED_TOKEN)
+
+        cleanup:
+        config.getRootLogger().removeAppender("UserActionServiceTokenCapture")
+        appender.stop()
+        ctx.updateLoggers()
+    }
+
     void "logout"() {
         setup:
         service.userService = Mock(UserService){

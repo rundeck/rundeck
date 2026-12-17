@@ -19,14 +19,21 @@ import com.dtolabs.rundeck.core.plugins.Plugin
 import com.dtolabs.rundeck.core.plugins.PluginRegistry
 import org.springframework.beans.factory.BeanNameAware
 import org.springframework.beans.factory.FactoryBean
-import org.springframework.beans.factory.InitializingBean
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.annotation.Autowired
 
 /**
  * Creates rundeck plugins as bean instances and registers them to the registry
  * @param <T>
  */
-class PluginFactoryBean<T> implements FactoryBean<T>, InitializingBean, BeanNameAware {
+/**
+ * Factory bean for a webhook event plugin. Registers the plugin's bean name in the plugin registry once every
+ * singleton has been created, rather than while this factory is being initialised: resolving the registry eagerly
+ * made this bean the entry point of a startup cycle (registry -> service loader -> framework -> ... -> license
+ * storage tree reading the half-built registry) whenever nothing else had built that graph first.
+ */
+class PluginFactoryBean<T> implements FactoryBean<T>, SmartInitializingSingleton, BeanNameAware {
 
     Closure maker
     Class<?> objectType
@@ -34,18 +41,22 @@ class PluginFactoryBean<T> implements FactoryBean<T>, InitializingBean, BeanName
     String beanName
     String provider
 
+    /** Resolved only after all singletons exist, so this bean never forces the registry's creation. */
     @Autowired
-    PluginRegistry rundeckPluginRegistry
+    ObjectProvider<PluginRegistry> rundeckPluginRegistry
 
     PluginFactoryBean(final Class<?> objectType) {
         this.objectType = objectType
     }
 
+    /**
+     * Registers the plugin under its provider name, after the context has created every singleton.
+     */
     @Override
-    void afterPropertiesSet() throws Exception {
+    void afterSingletonsInstantiated() {
         def annotation = objectType.getAnnotation(Plugin)
         if (annotation) {
-            rundeckPluginRegistry.pluginRegistryMap.putIfAbsent(annotation.name(), beanName)
+            rundeckPluginRegistry.getObject().pluginRegistryMap.putIfAbsent(annotation.name(), beanName)
         }
     }
 

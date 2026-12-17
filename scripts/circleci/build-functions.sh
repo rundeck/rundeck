@@ -43,10 +43,11 @@ rundeck_docker_build() {
     #Build image
     ./gradlew ${GRADLE_BASE_OPTS} cleanOfficialBuild officialBuild -Penvironment=${ENV} -PdockerRepository=${DOCKER_REPO} -PdockerTags=latest,SNAPSHOT -PjreVersion=${jreVersion}
 
-    # Append -j25 suffix to tags when JRE version contains 25
+    # Only the JRE 21 image is published today, on unsuffixed tags. The suffix is kept so that
+    # reintroducing an older-JRE variant tags it distinctly instead of overwriting the main image.
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
 
     docker tag "${DOCKER_REPO}:latest" "${DOCKER_CI_REPO}:${DOCKER_IMAGE_BUILD_TAG}${TAG_SUFFIX}"
@@ -59,11 +60,18 @@ rundeck_docker_build() {
 
 }
 
+# Fail the job when the image still trusts a CA root listed in revoked-ca-roots.txt.
+# Checks the OS bundle and the JVM keystore inside the image, before that image is pushed.
+rundeck_assert_no_revoked_ca_roots() {
+    local image="${1:?image reference required}"
+    bash "${RUNDECK_CORE_DIR}/scripts/circleci/assert-revoked-ca-roots.sh" "$image"
+}
+
 rundeck_docker_push() {
     local jreVersion=${1}
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
 
     docker_login
@@ -84,14 +92,15 @@ rundeck_docker_push() {
 # Builds the test images once per pipeline and pushes them with per-pipeline tags, so the test
 # jobs pull them instead of running "docker build" (and apt) on every job. Images are built with
 # --no-cache so no layer from another pipeline can influence test results.
-#   <repo>:ci-build-N-rdtest            (jre independent, built only when jreVersion is not 25)
-#   <repo>:ci-build-N-rundeckansible    (jre independent, built only when jreVersion is not 25)
-#   <repo>:ci-build-N[-j25]-oss         (functional-test image on top of the rundeck CI image)
+#   <repo>:ci-build-N-rdtest            (jre independent, built only when jreVersion is not 17)
+#   <repo>:ci-build-N-rundeckansible    (jre independent, built only when jreVersion is not 17)
+#   <repo>:ci-build-N[-j17]-oss         (functional-test image on top of the rundeck CI image)
+# The suffix must match rundeck_docker_build: JRE 21 is the main image and carries no suffix.
 rundeck_test_images_build_push() {
     local jreVersion=${1:-}
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
     local baseTag="${DOCKER_CI_REPO}:${DOCKER_IMAGE_BUILD_TAG}"
 

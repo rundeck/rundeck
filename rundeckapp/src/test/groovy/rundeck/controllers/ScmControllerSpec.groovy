@@ -17,6 +17,7 @@
 package rundeck.controllers
 
 
+import com.dtolabs.rundeck.app.api.scm.ScmIntegrationRequest
 import com.dtolabs.rundeck.app.api.scm.ScmPluginTypeRequest
 import com.dtolabs.rundeck.core.authorization.UserAndRolesAuthContext
 import com.dtolabs.rundeck.core.config.FeatureService
@@ -693,6 +694,34 @@ class ScmControllerSpec extends Specification implements ControllerUnitTest<ScmC
             endpoint         | integration
             'apiPluginInput' | 'import'
             'apiPluginInput' | 'export'
+    }
+
+    @Unroll
+    def "#endpoint reads url variables from params when the command object lacks them"() {
+        given:
+            params.project = 'aProject'
+            params.integration = 'export'
+            params.type = 'xyz'
+            controller.apiService = Mock(ApiService)
+            controller.frameworkService = Mock(FrameworkService){
+                1 * existsFrameworkProject('aProject')>>true
+            }
+            controller.rundeckAuthContextProcessor=Mock(AppAuthContextProcessor)
+        when:
+            request.method = method
+            controller."$endpoint"(req)
+        then:
+            0 * controller.apiService.renderErrorFormat(_, { it.code == 'api.error.invalid.request' })
+            _ * controller.apiService.requireAuthorized(*_) >> false
+            req.project == 'aProject'
+            req.integration == 'export'
+            !req.hasErrors()
+        where:
+            endpoint            | method | req
+            'apiPluginInput'    | 'GET'  | new ScmPluginTypeRequest()
+            'apiProjectEnable'  | 'POST' | new ScmPluginTypeRequest()
+            'apiProjectDisable' | 'POST' | new ScmPluginTypeRequest()
+            'apiProjectStatus'  | 'GET'  | new ScmIntegrationRequest()
     }
 
     void "scm action cancel delete"() {
