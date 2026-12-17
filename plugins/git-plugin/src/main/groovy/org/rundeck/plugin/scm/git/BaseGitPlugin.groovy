@@ -895,6 +895,11 @@ class BaseGitPlugin {
         }
     }
 
+    /** Runs the clone; a seam so tests can inject a post-clone failure. */
+    protected Git runClone(org.eclipse.jgit.api.CloneCommand command) {
+        return command.call()
+    }
+
     private void performClone(File base, String url, ScmOperationContext context, String branch = this.branch, String integration) {
         logger.debug("cloning...")
         def cloneCommand = Git.cloneRepository().
@@ -904,7 +909,7 @@ class BaseGitPlugin {
                 setURI(url)
         setupTransportAuthentication(sshConfig, context, cloneCommand, url)
         try {
-            git = cloneCommand.call()
+            git = runClone(cloneCommand)
         } catch (Exception e) {
             git = null
             throw remoteAccessFailure('Failed cloning the repository', e, branch)

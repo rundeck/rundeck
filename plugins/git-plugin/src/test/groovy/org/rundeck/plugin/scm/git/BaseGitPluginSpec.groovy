@@ -1004,6 +1004,48 @@ class BaseGitPluginSpec extends Specification {
         failure.cause == null
     }
 
+    def "a clone whose config.save() fails closes the repository, clears state and keeps the I/O error"() {
+        given: "a real local origin, and a plugin whose clone succeeds but whose .git/config cannot be locked"
+        File origin = File.createTempDir('origin-', '')
+        File base = File.createTempDir('base-', '')
+        base.deleteDir()
+        def seed = Git.init().setDirectory(origin).call()
+        new File(origin, 'a.txt').text = 'a'
+        seed.add().addFilepattern('a.txt').call()
+        seed.commit().setMessage('init').setAuthor('t', 't@example.com').setCommitter('t', 't@example.com').call()
+        String originBranch = seed.repository.branch
+        seed.close()
+        Repository cloned = null
+        def plugin = new BaseGitPlugin(new Common(rawInput: [:])) {
+            @Override
+            protected Git runClone(org.eclipse.jgit.api.CloneCommand command) {
+                def g = super.runClone(command)
+                cloned = g.repository
+                //a directory where JGit wants its lock file makes StoredConfig.save() throw IOException
+                new File(base, '.git/config.lock').mkdir()
+                return g
+            }
+        }
+        plugin.branch = originBranch
+        def context = Mock(ScmOperationContext) { getFrameworkProject() >> 'proj' }
+
+        when:
+        plugin.cloneOrCreate(context, base, origin.toURI().toString(), 'export')
+
+        then:
+        def e = thrown(ScmPluginException)
+        e.message.startsWith('Failed configuring cloned repository')
+        e.cause instanceof IOException
+        plugin.git == null
+        plugin.repo == null
+        //Repository.close() ran: use count back to zero
+        (Repository.getDeclaredField('useCnt').with { it.accessible = true; it.get(cloned) }).get() == 0
+
+        cleanup:
+        origin.deleteDir()
+        base.deleteDir()
+    }
+
     def "localIoFailure reconstructs the cause with the credential redacted"() {
         given:
         def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
