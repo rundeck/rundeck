@@ -31,6 +31,7 @@
       :readonly="readonly"
       :maxlength="maxlength"
       :autocomplete="autocomplete"
+      :required="required"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabelledby"
       @focus="onFocus"
@@ -55,6 +56,8 @@
         :maxlength="maxlength"
         :autocomplete="autocomplete"
         :type="type"
+        :min="min"
+        :required="required"
         :aria-label="ariaLabel"
         :aria-labelledby="ariaLabelledby"
         @focus="onFocus"
@@ -78,6 +81,8 @@
       :maxlength="maxlength"
       :autocomplete="autocomplete"
       :type="type"
+      :min="min"
+      :required="required"
       :aria-label="ariaLabel"
       :aria-labelledby="ariaLabelledby"
       @focus="onFocus"
@@ -171,6 +176,16 @@ export default defineComponent({
     maxlength: {
       type: Number,
       default: undefined,
+    },
+    /** Lowest value accepted when `type` is "number". */
+    min: {
+      type: [Number, String] as PropType<number | string | undefined>,
+      default: undefined,
+    },
+    /** Marks the field as required for the browser and assistive technology. */
+    required: {
+      type: Boolean,
+      default: false,
     },
     autocomplete: {
       type: String,
@@ -267,11 +282,13 @@ export default defineComponent({
 .p-inputicon {
   position: absolute;
   top: 50%;
-  transform: translateY(-25%);
+  margin-top: 0;
+  transform: translateY(-50%);
   color: var(--colors-gray-500);
-  width: var(--sizes-6);
-  height: var(--sizes-6);
+  width: 14px;
+  height: 14px;
   font-size: 14px;
+  line-height: 14px;
   z-index: 1;
   display: flex;
   align-items: center;

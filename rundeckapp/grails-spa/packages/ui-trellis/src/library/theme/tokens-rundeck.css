@@ -23,8 +23,10 @@
   --colors-orange-100: #fee8d8;
   --colors-orange-600: #e36914;
   --colors-red-100: #fadcdc;
+  --colors-red-100-original: #fed7d7;
   --colors-red-500: #de3434;
   --colors-red-600: #c12121;
+  --colors-red-600-original: #c53030;
 
   /* Background colors */
   --colors-secondaryBackgroundOnLight: #f7fafc;
