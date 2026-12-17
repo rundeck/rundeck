@@ -1460,4 +1460,58 @@ class GitImportPluginSpec extends Specification {
         def thrown = thrown(ScmPluginException)
         thrown.is(failure)
     }
+
+    def "a job whose refresh fails does not leave the remaining jobs of the batch stuck loading"() {
+        given:
+        def projectName = 'GitImportPluginSpec'
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job2-456.xml', 'blah')
+        git.close()
+
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) {
+            getFrameworkProject() >> projectName
+        })
+        def failure = new IllegalStateException('refresh failed')
+        def bad = Stub(JobScmReference) {
+            getId() >> '123'
+            getVersion() >> 1L
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+            getJobAndGroup() >> 'job1'
+            getScmImportMetadata() >> { throw failure }
+        }
+        def good = Stub(JobScmReference) {
+            getId() >> '456'
+            getVersion() >> 12L
+            getImportVersion() >> 12L
+            getJobName() >> 'job2'
+            getGroupPath() >> ''
+            getJobAndGroup() >> 'job2'
+            getProject() >> projectName
+            getScmImportMetadata() >> [commitId: commit.name, url: origindir.absolutePath]
+        }
+        def jobs = [bad, good]
+        plugin.initJobsStatus(jobs)
+
+        when:
+        plugin.refreshJobsStatus(jobs)
+
+        then: "the first failure is still reported to the caller"
+        def thrown = thrown(IllegalStateException)
+        thrown.is(failure)
+
+        and: "the later job was refreshed instead of left on its loading placeholder"
+        plugin.jobStateMap['456'].synch == ImportSynchState.CLEAN
+
+        and: "the failed job's placeholder is gone, so a later request retries"
+        plugin.jobStateMap['123'] == null
+
+        and: "the bulk-load flag is released"
+        !plugin.bulkStatusLoading
+    }
 }

@@ -834,9 +834,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                 log.warn("skipping automatic fix jobs between cluster on https configuration issue")
             }
         }
-        jobs.each { job ->
-            refreshJobStatus(job, originalPaths?.get(job.id))
-        }
+        refreshEachJob(jobs) { job -> refreshJobStatus(job, originalPaths?.get(job.id)) }
         return (pullResult != null)? [updated:true]:[:]
     }
 
@@ -874,9 +872,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         //clear bulkStatusLoading early
         boolean isBulkLoad = jobs.is(bulkStatusLoadingJobs)
         try {
-            jobs.each { job ->
-                refreshJobStatus(job, null)
-            }
+            refreshEachJob(jobs) { job -> refreshJobStatus(job, null) }
         } finally {
             if (isBulkLoad) {
                 bulkStatusLoading = false
@@ -884,6 +880,33 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                 //now that the bulk load it was tracking is done
                 bulkStatusLoadingJobs = null
             }
+        }
+    }
+
+    /**
+     * Refresh every job even if some fail. A failure in one job (for example an oversized blob
+     * rejected by {@link GitUtil#getBytes}) must not abort the loop, or every later job in the batch
+     * keeps the LOADING placeholder installed by {@link #initJobsStatus} and reports UNKNOWN with no
+     * actions. A failed job's own marker is already abandoned by refreshJobStatus, so a later
+     * request retries it. The first failure is rethrown after the whole batch has been attempted.
+     *
+     * @param jobs jobs to refresh
+     * @param refresh refreshes one job
+     */
+    private void refreshEachJob(List<JobScmReference> jobs, Closure refresh) {
+        Throwable first = null
+        jobs.each { job ->
+            try {
+                refresh.call(job)
+            } catch (Exception e) {
+                log.warn("Failed refreshing status for job ${job.id}: ${e.message}")
+                if (first == null) {
+                    first = e
+                }
+            }
+        }
+        if (first != null) {
+            throw first
         }
     }
 }
