@@ -443,6 +443,19 @@ class BaseGitPlugin {
      * @param jobId the job id
      */
     /**
+     * True when a rename away from the file, at a revision newer than the given one, is on record.
+     *
+     * @param file a rename's destination
+     * @param revision the revision of the handler asking
+     */
+    protected boolean movedAwayAfter(File file, long revision) {
+        synchronized (activeWriters) {
+            Long movedAt = movedAwayRevision.get(file.absolutePath)
+            movedAt != null && movedAt.longValue() > revision
+        }
+    }
+
+    /**
      * True when the file's deletion record is newer than the writer's start, unless the record came from a
      * rename away from this path at an older revision than the one being written.
      */

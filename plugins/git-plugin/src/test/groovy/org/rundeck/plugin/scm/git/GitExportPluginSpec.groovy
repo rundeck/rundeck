@@ -3437,6 +3437,71 @@ class GitExportPluginSpec extends Specification {
         fileA.text == 'rev3'
     }
 
+    def "a superseded rename handler does not delete the export a newer rename wrote"() {
+        given: "rename A to B (revision 2) paused at entry, while rename B back to A (revision 3) runs"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def atEntry = new java.util.concurrent.CountDownLatch(1)
+        def go = new java.util.concurrent.CountDownLatch(1)
+        def paused = new java.util.concurrent.atomic.AtomicBoolean(false)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'rev2' && paused.compareAndSet(false, true)) {
+                        atEntry.countDown(); go.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ser2 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev2'.bytes) } }
+        def ser3 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev3'.bytes) } }
+        def refA1 = Stub(JobScmReference) {
+            getJobName() >> 'a'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 1L; getJobSerializer() >> ser2
+        }
+        def refB2 = Stub(JobScmReference) {
+            getJobName() >> 'b'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 2L; getJobSerializer() >> ser2
+        }
+        def refA3 = Stub(JobScmReference) {
+            getJobName() >> 'a'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 3L; getJobSerializer() >> ser3
+        }
+        JobChangeEvent ev2 = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> refA1
+            getJobReference() >> refB2
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+        JobChangeEvent ev3 = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> refB2
+            getJobReference() >> refA3
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        def fileB = new File(gitdir, 'b-xyz.xml')
+        fileA.text = 'rev1'
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def h2 = new Thread({
+            try { plugin.jobChanged(ev2, refB2) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'rev2')
+        h2.start()
+        assert atEntry.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the newer rename completes first, then the superseded one resumes"
+        plugin.jobChanged(ev3, refA3)
+        go.countDown()
+        h2.join(30000)
+
+        then: "the newer export at A survives and nothing is left at B"
+        !h2.alive
+        failures.get() == null
+        fileA.text == 'rev3'
+        !fileB.exists()
+    }
+
     def "deleting many jobs retains no deletion records when no older writer is running"() {
         given:
         def gitdir = new File(tempdir, 'scm')
