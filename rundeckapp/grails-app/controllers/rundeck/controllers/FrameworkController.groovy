@@ -93,6 +93,8 @@ import rundeck.services.PasswordFieldsService
 import rundeck.services.PluginService
 import rundeck.services.ProjectService
 import rundeck.services.ScheduledExecutionService
+import rundeck.services.UploadSizeLimitService
+import rundeck.services.UploadTooLargeException
 
 import jakarta.servlet.http.HttpServletResponse
 import java.util.regex.Pattern
@@ -136,6 +138,7 @@ class FrameworkController extends ControllerBase implements ApplicationContextAw
     UserService userService
     ProjectService projectService
     ConfigurationService configurationService
+    UploadSizeLimitService uploadSizeLimitService
 
     PasswordFieldsService obscurePasswordFieldsService
     PasswordFieldsService resourcesPasswordFieldsService
@@ -2317,6 +2320,30 @@ List of config values, each value contains:
         return configProps
     }
 
+    /**
+     * Determines whether a file source resolves outside the project and configured allowed paths.
+     */
+    private boolean isPathOutsideAllowedPaths(
+        String providerType,
+        IProjectNodes.WriteableProjectNodes source,
+        String project
+    ) {
+        if (providerType != 'file' || !source) {
+            return false
+        }
+        try {
+            source.writeableSource.validateWriteableSource(
+                buildConfigPropertiesForValidation(),
+                frameworkService.getRundeckFramework(),
+                project
+            )
+            return false
+        } catch (com.dtolabs.rundeck.core.plugins.configuration.ConfigurationException e) {
+            log.warn("Node source path validation failed for ${source.writeableSource.sourceDescription}: ${e.message}")
+            return true
+        }
+    }
+
     def editProjectNodeSourceFile() {
         if (!params.project) {
             return renderErrorView("Project parameter is required")
@@ -2403,7 +2430,9 @@ List of config values, each value contains:
             // Path validation failed (security check)
             log.warn("Node source path validation failed for ${sourceDesc}: ${e.message}")
             emptydata = true
-            warning = e.message  // Use the validation error message
+            if (providerType != 'file') {
+                warning = e.message
+            }
 
         } catch (ResourceModelSourceException e) {
             // File is not a valid node source (content validation failed)
@@ -3253,6 +3282,11 @@ Since: v23''',
                         index: index,
                         type: config.type,
                         errors: parseExceptions[ident]?.message ?: null,
+                        pathOutsideAllowedPaths: isPathOutsideAllowedPaths(
+                            config.type,
+                            writeableSource,
+                            project
+                        ),
                         resources: new Resources(
                             writeable: writeableSource ? true : false,
                             description: writeableSource?.writeableSource?.sourceDescription,
@@ -3681,6 +3715,11 @@ Since: v23''',
                 index: index,
                 type: type,
                 errors: errors,
+                pathOutsideAllowedPaths: isPathOutsideAllowedPaths(
+                    type,
+                    writeableSource,
+                    project
+                ),
                 resources: sourceContent
             ),
             [formats: responseFormats]
@@ -4624,6 +4663,18 @@ by:
     private def renderAclHref(String path) {
         createLink(absolute: true, uri: "/api/${ApiVersions.API_CURRENT_VERSION}/system/acl/$path")
     }
+    /**
+     * @param respFormat response format
+     * @return 413 response for an Access Control upload over the configured limit
+     */
+    private def renderAclUploadTooLarge(String respFormat) {
+        Map<String, Object> error = UploadSizeLimitService.tooLargeError(
+                UploadSizeLimitService.resolveAclMaxSizeLabel(uploadSizeLimitService)
+        )
+        error.format = respFormat
+        return apiService.renderErrorFormat(response, error)
+    }
+
     private def apiSystemAclsPutResource(String filename, boolean create) {
         def respFormat = apiService.extractResponseFormat(request, response, ['xml','json','yaml','text'],request.format)
 
@@ -4646,14 +4697,23 @@ by:
         }
         def error = null
         String text = null
+        long maxBytes = UploadSizeLimitService.resolveAclMaxBytes(uploadSizeLimitService)
         if (request.format in ['yaml','text']) {
             try {
-                text = request.inputStream.text
+                text = UploadSizeLimitService.readText(request, maxBytes)
+            } catch (UploadTooLargeException ignored) {
+                return renderAclUploadTooLarge(respFormat)
             } catch (Throwable e) {
                 error = e.message
             }
         }else{
-            def succeeded = apiService.parseJsonXmlWith(request,response,[
+            def bounded
+            try {
+                bounded = UploadSizeLimitService.boundedRequest(request, maxBytes)
+            } catch (UploadTooLargeException ignored) {
+                return renderAclUploadTooLarge(respFormat)
+            }
+            def succeeded = apiService.parseJsonXmlWith(bounded,response,[
                     xml:{xml->
                         if(xml?.name()=='contents'){
                             text=xml?.text()
@@ -4684,6 +4744,9 @@ by:
                     message: "No content",
                     format: respFormat
             ])
+        }
+        if (UploadSizeLimitService.textExceeds(text, maxBytes)) {
+            return renderAclUploadTooLarge(respFormat)
         }
 
         //validate input
