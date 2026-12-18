@@ -910,13 +910,9 @@ class JettyCachingLdapLoginModuleTest extends Specification {
             ) >> {new EnumImpl<SearchResult>(foundRoles)}
             0 * search(*_)
         }
-        // Paginated role lookup must derive its LdapContext from the authenticated
-        // user-bound dirContext (via a lookup("") self-lookup, which works with
-        // multi-server providerUrl failover lists too), not the module-level
-        // anonymous/root ldapContext field, so it still works when no anonymous
-        // search is available.
+        // Without forceBindingLoginNoAnonymousSearch, paged role lookup uses _rootContext.
+        1 * dirContext.lookup("") >> ldapContext
         DirContext userDir = Mock(DirContext) {
-            1 * lookup("") >> ldapContext
             0 * _(*_)
         }
         module.userBindDirContextCreator = { String user, Object pass ->
@@ -939,6 +935,30 @@ class JettyCachingLdapLoginModuleTest extends Specification {
         where:
         username | _
         'auser'  | _
+    }
+
+    def "getUserRolesByDn paged search uses rootContext unless forceBindingLoginNoAnonymousSearch"() {
+        given:
+        def module = new JettyCachingLdapLoginModule()
+        module._roleBaseDn = 'roleBaseDn'
+        module._roleUsernameMemberAttribute = 'member'
+        module.rolePagination = true
+        module._forceBindingLoginNoAnonymousSearch = noAnon
+        def rootLdap = Mock(LdapContext)
+        def userLdap = Mock(LdapContext)
+        module._rootContext = rootLdap
+
+        when:
+        module.getUserRolesByDn(userLdap, 'cn=auser,dc=test', 'auser')
+
+        then:
+        rootCalls * rootLdap.search('roleBaseDn', _, _, _) >> { new EnumImpl<SearchResult>([]) }
+        userCalls * userLdap.search('roleBaseDn', _, _, _) >> { new EnumImpl<SearchResult>([]) }
+
+        where:
+        noAnon | rootCalls | userCalls
+        false  | 1         | 0
+        true   | 0         | 1
     }
 
     static class TestJettyCachingLdapLoginModule extends JettyCachingLdapLoginModule {

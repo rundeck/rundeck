@@ -31,10 +31,10 @@
   <asset:stylesheet href="static/css/components/theme.css"/>
 
   <g:if test="${Environment.isDevelopmentEnvironmentAvailable()}">
-    <asset:javascript src="vendor/vue.js"/>
+    <asset:javascript src="vendor/vue.global.js"/>
   </g:if>
   <g:else>
-    <asset:javascript src="vendor/vue.min.js"/>
+    <asset:javascript src="vendor/vue.global.prod.js"/>
   </g:else>
   <asset:javascript src="static/js/chunk-common.js"/>
   <asset:javascript src="static/js/chunk-vendors.js"/>
@@ -44,7 +44,7 @@
     <![endif]-->
   <asset:javascript src="vendor/jquery.js" />
   <g:render template="/common/css"/>
-  <asset:javascript src="bootstrap.js" />
+  <asset:javascript src="bootstrap-all.js" />
 </head>
 <g:set var="titleLink" value="${grailsApplication.config.getProperty('rundeck.gui.titleLink', String)}"/>
 <g:set var="hideSpaceCat" value="${grailsApplication.config.getProperty('rundeck.feature.fourOhFour.hideSpaceCat', Boolean, false)}"/>
@@ -78,7 +78,11 @@
                 <g:message code="page.notfound.message" />
               </h4>
               <h5>
-                URI: <g:enc>${request.forwardURI}</g:enc>
+                %{-- Spring Boot 4 / Jetty 12 reach this page through an ERROR dispatch, not a
+                     FORWARD, so jakarta.servlet.forward.request_uri is absent and forwardURI falls
+                     back to getRequestURI(), which is "/error". The original path is in the error
+                     attribute. --}%
+                URI: <g:enc>${request.getAttribute('jakarta.servlet.error.request_uri') ?: request.forwardURI}</g:enc>
               </h5>
             </div>
             <div>
