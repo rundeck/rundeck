@@ -719,6 +719,11 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
         if (toPull) {
             jobs.each { job ->
+                //DELETE takes this lock; a job deleted since this fix began must not be restored from the index
+                withFileLock(mapper.fileForJob(job)) {
+                    if (deletedSinceStart(job.id)) {
+                        return
+                }
                 def storedCommitId = ((JobScmReference)job).scmImportMetadata?.commitId
                 def path = getRelativePathForJob(job)
                 def commitId = lastCommitForPath(path)
@@ -734,6 +739,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                     }
                     retSt.restored.add(job)
                     refreshJobCache.add(job)
+                }
                 }
             }
 
@@ -811,6 +817,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
     void initJobsStatus(List<JobExportReference> jobs) {
         bulkStatusLoading = true
         bulkStatusLoadingJobs = jobs
+        beginBulkWrite()
         try {
             jobs.each { job ->
                 initializeJobStatusIfAbsent(job.id, initJobStatus(job))
@@ -822,6 +829,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
             //release the job-list reference (holds LazySerializer->ScheduledExecution refs) so
             //it doesn't outlive this failed bulk load
             bulkStatusLoadingJobs = null
+            endBulkWrite()
             throw t
         }
     }
@@ -836,7 +844,12 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
     @Override
     void refreshJobsStatus(List<JobExportReference> jobs) {
-        asWriter { refreshJobsStatusRegistered(jobs) }
+        //only the bulk sequence's own matching call shares the registration taken by initJobsStatus
+        if (jobs.is(bulkStatusLoadingJobs)) {
+            asBulkWriter { refreshJobsStatusRegistered(jobs) }
+        } else {
+            asWriter { refreshJobsStatusRegistered(jobs) }
+        }
     }
 
     protected void refreshJobsStatusRegistered(List<JobExportReference> jobs) {
@@ -852,6 +865,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                 //release the job-list reference (holds LazySerializer->ScheduledExecution refs)
                 //now that the bulk load it was tracking is done
                 bulkStatusLoadingJobs = null
+                endBulkWrite()
             }
         }
     }

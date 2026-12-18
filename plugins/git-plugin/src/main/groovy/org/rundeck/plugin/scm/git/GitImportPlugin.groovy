@@ -864,6 +864,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
     void initJobsStatus(List<JobScmReference> jobs) {
         bulkStatusLoading = true
         bulkStatusLoadingJobs = jobs
+        beginBulkWrite()
         try {
             jobs.each { job ->
                 initializeJobStatusIfAbsent(job.id, initJobStatus(job))
@@ -875,6 +876,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
             //release the job-list reference (holds LazySerializer->ScheduledExecution refs) so
             //it doesn't outlive this failed bulk load
             bulkStatusLoadingJobs = null
+            endBulkWrite()
             throw t
         }
     }
@@ -889,7 +891,12 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
 
     @Override
     void refreshJobsStatus(List<JobScmReference> jobs) {
-        asWriter { refreshJobsStatusRegistered(jobs) }
+        //only the bulk sequence's own matching call shares the registration taken by initJobsStatus
+        if (jobs.is(bulkStatusLoadingJobs)) {
+            asBulkWriter { refreshJobsStatusRegistered(jobs) }
+        } else {
+            asWriter { refreshJobsStatusRegistered(jobs) }
+        }
     }
 
     protected void refreshJobsStatusRegistered(List<JobScmReference> jobs) {
@@ -905,6 +912,7 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                 //release the job-list reference (holds LazySerializer->ScheduledExecution refs)
                 //now that the bulk load it was tracking is done
                 bulkStatusLoadingJobs = null
+                endBulkWrite()
             }
         }
     }

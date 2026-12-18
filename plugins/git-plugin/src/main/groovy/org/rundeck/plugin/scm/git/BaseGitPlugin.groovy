@@ -177,6 +177,10 @@ class BaseGitPlugin {
     private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
     /** Delete-epoch at which each in-flight {@link #serialize} call began, with a count per epoch. */
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
+    /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
+    private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
+    /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
+    private Long bulkWriteToken = null
 
     /**
      * Record, while holding the file's lock, that the job file was deleted, so a writer that began
@@ -202,10 +206,23 @@ class BaseGitPlugin {
     private void markDeleted(String key) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
-            if (activeWriters.isEmpty()) {
-                deletedAt.remove(key)
-            } else {
-                deletedAt.put(key, epoch)
+            Long previous = activeWriters.isEmpty() ? deletedAt.remove(key) : deletedAt.put(key, epoch)
+            if (previous != null) {
+                Set<String> old = deletionBuckets.get(previous)
+                if (old != null) {
+                    old.remove(key)
+                    if (old.isEmpty()) {
+                        deletionBuckets.remove(previous)
+                    }
+                }
+            }
+            if (!activeWriters.isEmpty()) {
+                Set<String> bucket = deletionBuckets.get(epoch)
+                if (bucket == null) {
+                    bucket = new HashSet<String>()
+                    deletionBuckets.put(epoch, bucket)
+                }
+                bucket.add(key)
             }
         }
     }
@@ -277,7 +294,58 @@ class BaseGitPlugin {
             //a record is still needed only while a writer older than it is running
             //(explicit null test: epoch 0 is a real value and Groovy's ?: would treat it as absent)
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
-            deletedAt.entrySet().removeIf { oldest == null || it.value <= oldest }
+            //only the buckets that became eligible are visited, not every retained record
+            Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
+            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it) } }
+            eligible.clear()
+        }
+    }
+
+    /**
+     * Take a writer registration that outlives one call, for a bulk status load whose
+     * {@code initJobsStatus} and matching {@code refreshJobsStatus} are separate calls. Replaces and
+     * releases any earlier one. Release it with {@link #endBulkWrite()}.
+     */
+    protected void beginBulkWrite() {
+        Long previous
+        synchronized (activeWriters) {
+            previous = bulkWriteToken
+            bulkWriteToken = beginWrite()
+        }
+        if (previous != null) {
+            endWrite(previous.longValue())
+        }
+    }
+
+    /** Release the registration taken by {@link #beginBulkWrite()}, if any. Safe to call twice. */
+    protected void endBulkWrite() {
+        Long token
+        synchronized (activeWriters) {
+            token = bulkWriteToken
+            bulkWriteToken = null
+        }
+        if (token != null) {
+            endWrite(token.longValue())
+        }
+    }
+
+    /**
+     * Run a block under the registration from {@link #beginBulkWrite()} when there is one, else as an
+     * ordinary {@link #asWriter}. This call does not release the bulk registration.
+     */
+    protected Object asBulkWriter(Closure block) {
+        Long token
+        synchronized (activeWriters) {
+            token = bulkWriteToken
+        }
+        if (token == null || ambientWriteToken.get() != null) {
+            return asWriter(block)
+        }
+        ambientWriteToken.set(token)
+        try {
+            return block.call()
+        } finally {
+            ambientWriteToken.remove()
         }
     }
 
@@ -556,7 +624,8 @@ class BaseGitPlugin {
             boolean preserveId,
             boolean useOriginal
     ) {
-        jobExportReferences.each { serialize(it, format, preserveId, useOriginal) }
+        //one registration for the whole batch, so a DELETE of a later job is not retired by an earlier job finishing
+        asWriter { jobExportReferences.each { serialize(it, format, preserveId, useOriginal) } }
     }
 
     TrackingRefUpdate fetchFromRemote(ScmOperationContext context, Git git1 = null) {

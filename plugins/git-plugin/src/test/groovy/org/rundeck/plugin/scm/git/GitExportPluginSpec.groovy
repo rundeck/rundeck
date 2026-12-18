@@ -3516,6 +3516,126 @@ class GitExportPluginSpec extends Specification {
         plugin.jobStateMap['bbb'] == null
     }
 
+    def "serializing a batch does not recreate a job deleted while an earlier job was serializing"() {
+        given: "two jobs; the first one's serialization is paused while the second is deleted"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'batch' && j.id == 'aaa') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobA = Stub(JobScmReference) {
+            getJobName() >> 'first'
+            getGroupPath() >> ''
+            getId() >> 'aaa'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        def jobB = Stub(JobScmReference) {
+            getJobName() >> 'second'
+            getGroupPath() >> ''
+            getId() >> 'bbb'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent delete = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobB
+            getJobReference() >> jobB
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def fileB = new File(gitdir, 'second-bbb.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def batch = new Thread({
+            try { plugin.serializeAll(new LinkedHashSet([jobA, jobB]), 'xml', false, false) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'batch')
+        batch.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the second job is deleted completely, then the batch resumes"
+        plugin.jobChanged(delete, jobB)
+        proceed.countDown()
+        batch.join(30000)
+
+        then: "the batch does not bring the deleted job back"
+        !batch.alive
+        failures.get() == null
+        !fileB.exists()
+    }
+
+    def "a bulk status load does not recreate a job deleted between init and its refresh"() {
+        given: "a bulk load whose init has run"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j -> real.fileForJob(j) },
+                pathForJob: { r ->
+                    if (Thread.currentThread().name == 'batch' && r.id == 'aaa') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.pathForJob(r)
+                }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobA = Stub(JobScmReference) {
+            getJobName() >> 'first'
+            getGroupPath() >> ''
+            getId() >> 'aaa'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        def jobB = Stub(JobScmReference) {
+            getJobName() >> 'second'
+            getGroupPath() >> ''
+            getId() >> 'bbb'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent delete = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobB
+            getJobReference() >> jobB
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def fileB = new File(gitdir, 'second-bbb.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def jobs = [jobA, jobB]
+        plugin.initJobsStatus(jobs)
+
+        when: "the second job is deleted completely before the matching refresh"
+        plugin.jobChanged(delete, jobB)
+        plugin.refreshJobsStatus(jobs)
+
+        then: "the refresh does not bring it back and no deletion record is left behind"
+        !fileB.exists()
+        plugin.jobStateMap['bbb'] == null
+        plugin.deletionRecordCount() == 0
+    }
+
     def "a cache clean does not recreate a job deleted while an earlier job was being looked up"() {
         given: "two jobs; the first one's refresh is paused while the second is deleted"
         def gitdir = new File(tempdir, 'scm')
