@@ -3009,6 +3009,36 @@ class GitExportPluginSpec extends Specification {
         plugin.jobStateMap['xyz'].synch == SynchState.CLEAN
     }
 
+    def "cleanJobStatusCache refreshes a job whose cached status still looks valid"() {
+        given: "a committed job with a CLEAN status cached"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def ctxt = Mock(ScmOperationContext)
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(ctxt)
+        addCommitFile(gitdir, plugin.git, 'blah-xyz.xml', 'blah')
+        def serializer = Stub(JobSerializer) {
+            serialize('xml', _, _, _) >> { args -> args[1].write('blah'.bytes) }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        assert plugin.getJobStatus(jobref).synchState == SynchState.CLEAN
+
+        when: "working-tree state the cache key does not capture changes (version, last commit and file existence are the same)"
+        new File(gitdir, 'blah-xyz.xml') << 'changed'
+        plugin.cleanJobStatusCache([jobref] as Set)
+
+        then: "the entry is refreshed rather than kept because it still looks valid"
+        plugin.jobStateMap['xyz'].synch == SynchState.EXPORT_NEEDED
+    }
+
     def "a job whose refresh fails does not leave the remaining jobs of the batch stuck loading"() {
         given:
         def gitdir = new File(tempdir, 'scm')

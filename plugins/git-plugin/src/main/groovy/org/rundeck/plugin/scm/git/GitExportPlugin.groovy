@@ -803,13 +803,11 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
         jobs.each { job ->
             log.debug("cleanJobStatusCache(${job.id}): ${job}")
 
-            def status = getCachedStatusIfValid(job, null)
-
-            //a LOADING entry may belong to a pre-commit refresh that would overwrite the cache
-            //with stale status, so force a refresh instead of waiting for it to settle
-            if (!status || status.synch == SynchState.LOADING) {
-                refreshJobStatus(job, null, false)
-            }
+            //refresh every supplied job, cached or not: the cache key (version, last path commit, file
+            //existence) excludes index and working-tree state, which a commit changes (for example a
+            //staged deletion that the commit cancels), so even a still-valid entry can be stale. This also
+            //replaces a LOADING entry that may belong to a pre-commit refresh.
+            refreshJobStatus(job, null, false)
         }
     }
 
