@@ -16,6 +16,7 @@
 
 package rundeck.codecs
 
+import java.util.regex.Pattern;
 import org.commonmark.node.*;
 import org.commonmark.parser.Parser;
 import org.commonmark.renderer.NodeRenderer;
@@ -70,7 +71,7 @@ class MarkdownCodec {
      */
     @groovy.transform.CompileStatic
     static class HtmlCommentStrippingRenderer implements NodeRenderer {
-        private static final java.util.regex.Pattern BARE_BR = ~/(?i)<br\s*\/?>/
+        private static final Pattern BARE_BR = ~/(?i)<br\s*\/?>/
         private final CoreHtmlNodeRenderer coreRenderer
         private final HtmlNodeRendererContext context
 
