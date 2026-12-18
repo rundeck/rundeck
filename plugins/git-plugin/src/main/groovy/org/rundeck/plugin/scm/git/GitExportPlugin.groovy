@@ -445,14 +445,18 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                         //this handler's source is the newest destination of the job (a later move landed
                         //there): removing it would delete the newest export. Any other source is obsolete
                         //and is removed even when a newer move has already finished.
-                        if (deletedSinceStart(exportReference.id) || isLatestPath(exportReference.id, origfile)) {
-                            return
-                        }
+                        //the guard, the removal and the removal record are one step under the status-map lock
+                        //(which DELETE holds when it records the job's deletion), so a DELETE and a recreated
+                        //job's writer cannot slip in between and then meet a stale removal record
+                        //ponytail: one unlink under the status-map lock; split it if file I/O there ever shows up
                         synchronized (jobStateMap) {
+                            if (deletedSinceStart(exportReference.id) || isLatestPath(exportReference.id, origfile)) {
+                                return
+                            }
                             jobStateMap.remove(exportReference.id)
+                            origfile.delete()
+                            markFileMovedAway(origfile, revision)
                         }
-                        origfile.delete()
-                        markFileMovedAway(origfile, revision)
                     }
                 }
                 try {

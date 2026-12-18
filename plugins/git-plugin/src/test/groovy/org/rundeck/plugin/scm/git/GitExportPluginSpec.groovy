@@ -3751,6 +3751,88 @@ class GitExportPluginSpec extends Specification {
         fileA.text == 'rev3'
     }
 
+    def "a DELETE and recreated writer cannot slip between a rename's guard and its removal record"() {
+        given: "a rename A to B (version 10) that is paused just before it records the removal of A"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def inHook = new java.util.concurrent.CountDownLatch(1)
+        def releaseRename = new java.util.concurrent.CountDownLatch(1)
+        def plugin = new GitExportPlugin(config) {
+            @Override
+            protected void markFileMovedAway(File file, long revision) {
+                if (Thread.currentThread().name == 'rename') {
+                    inHook.countDown(); releaseRename.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                super.markFileMovedAway(file, revision)
+            }
+        }
+        plugin.initialize(Mock(ScmOperationContext))
+        def ref = { String name, long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> name; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        def a9 = ref('a', 9); def b10 = ref('b', 10); def a1 = ref('a', 1)
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        fileA.text = 'old'
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def rename = new Thread({
+            try {
+                plugin.jobChanged(Stub(JobChangeEvent) {
+                    getOriginalJobReference() >> a9
+                    getJobReference() >> b10
+                    getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+                }, b10)
+            } catch (Throwable x) { failures.compareAndSet(null, x) }
+        }, 'rename')
+        rename.start()
+        assert inHook.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        and: "the job is deleted on another thread, as DELETE does under the status-map lock"
+        def deleter = new Thread({
+            try { synchronized (plugin.jobStateMap) { plugin.markJobDeleted('xyz') } } catch (Throwable x) { failures.compareAndSet(null, x) }
+        }, 'deleter')
+        deleter.start()
+        deleter.join(1500)
+
+        and: "a recreated job's writer registers right after the DELETE, when the DELETE could complete"
+        def registered = new java.util.concurrent.CountDownLatch(1)
+        def goWriter = new java.util.concurrent.CountDownLatch(1)
+        def startWriter = {
+            def w = new Thread({
+                try {
+                    plugin.asWriter { registered.countDown(); goWriter.await(30, java.util.concurrent.TimeUnit.SECONDS); plugin.serialize(a1, 'xml', true, false) }
+                } catch (Throwable x) { failures.compareAndSet(null, x) }
+            }, 'writer')
+            w.start()
+            w
+        }
+        def writer = null
+        if (!deleter.alive) {
+            writer = startWriter()
+            assert registered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
+        when: "the rename resumes and everything finishes"
+        releaseRename.countDown()
+        rename.join(30000)
+        deleter.join(30000)
+        if (writer == null) {
+            writer = startWriter()
+            assert registered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        goWriter.countDown()
+        writer.join(30000)
+
+        then: "the recreated job's writer is not rejected by a late removal record"
+        !rename.alive && !deleter.alive && !writer.alive
+        failures.get() == null
+        fileA.text == 'rev1'
+    }
+
     def "latest-move entries are bounded"() {
         given:
         def gitdir = new File(tempdir, 'scm')
