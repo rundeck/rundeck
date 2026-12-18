@@ -349,6 +349,17 @@ class BaseGitPlugin {
     }
 
     /**
+     * True when the job was deleted after the calling thread's {@link #asWriter} registration began.
+     * Call under the {@code jobStateMap} lock for a decision that must be atomic with DELETE.
+     *
+     * @param jobId the job id
+     */
+    protected boolean deletedSinceStart(String jobId) {
+        Long token = ambientWriteToken.get()
+        token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token
+    }
+
+    /**
      * Install a job's LOADING placeholder, used by {@link #publishJobStatusIfCurrent} and
      * {@link #abandonJobStatusRefresh} to detect a newer refresh or deletion.
      */
@@ -356,8 +367,7 @@ class BaseGitPlugin {
         //checked under the status-map lock DELETE records its deletion under, so a request that began
         //before the job was deleted cannot install a fresh marker afterwards
         synchronized (jobStateMap) {
-            Long token = ambientWriteToken.get()
-            if (token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token) {
+            if (deletedSinceStart(jobId)) {
                 return false
             }
             jobStateMap[jobId] = loadingMarker
@@ -865,6 +875,12 @@ class BaseGitPlugin {
      * @param refresh refreshes one job
      */
     protected void refreshEachJob(Collection jobs, Closure refresh) {
+        //the whole batch is one registered writer, so a job deleted while an earlier job is being
+        //refreshed is stale when its own turn comes
+        asWriter { refreshEachJobRegistered(jobs, refresh) }
+    }
+
+    protected void refreshEachJobRegistered(Collection jobs, Closure refresh) {
         Throwable first = null
         jobs.each { job ->
             try {

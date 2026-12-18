@@ -1090,6 +1090,65 @@ class GitImportPluginSpec extends Specification {
         plugin.deletionRecordCount() == 0
     }
 
+    def "a rename handler that began before a DELETE does not re-add the deleted job's mappings"() {
+        given: "a MODIFY_RENAME handler paused in its first path lookup"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def oldRef = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> 'job1'
+            getGroupPath() >> ''
+        }
+        def newRef = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> {
+                if (Thread.currentThread().name == 'stale-rename') {
+                    resolving.countDown()
+                    proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                'job1renamed'
+            }
+            getGroupPath() >> ''
+        }
+        plugin.importTracker.trackJobAtPath(oldRef, 'job1-123.xml')
+        JobChangeEvent renameEvent = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> oldRef
+            getJobReference() >> newRef
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def renamer = new Thread({
+            try {
+                plugin.jobChanged(renameEvent, newRef)
+            } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-rename')
+        renamer.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted completely, then the stale rename resumes"
+        plugin.jobChanged(Stub(JobChangeEvent) {
+            getOriginalJobReference() >> oldRef
+            getJobReference() >> newRef
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }, oldRef)
+        proceed.countDown()
+        renamer.join(30000)
+
+        then:
+        !renamer.alive
+        failures.get() == null
+        plugin.importTracker.trackedPath('123') == null
+        !plugin.importTracker.wasRenamed('job1-123.xml')
+    }
+
     def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
         given:
         def gitdir = new File(tempdir, 'scm')

@@ -695,6 +695,11 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
     }
 
     Map clusterFixJobs(ScmOperationContext context, final List<JobExportReference> jobs, final Map<String, String> originalPaths) {
+        //registered from entry, through the fetch, so a job deleted while it runs is stale for its refresh
+        (Map) asWriter { clusterFixJobsRegistered(context, jobs, originalPaths) }
+    }
+
+    protected Map clusterFixJobsRegistered(ScmOperationContext context, final List<JobExportReference> jobs, final Map<String, String> originalPaths) {
         //force fetch
         fetchFromRemote(context)
 
@@ -781,6 +786,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
     }
 
     def cleanJobStatusCache(Set<JobExportReference> jobs) {
+        asWriter { cleanJobStatusCacheRegistered(jobs) }
+    }
+
+    protected cleanJobStatusCacheRegistered(Set<JobExportReference> jobs) {
         if (!inited) {
             return null
         }
@@ -827,6 +836,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
     @Override
     void refreshJobsStatus(List<JobExportReference> jobs) {
+        asWriter { refreshJobsStatusRegistered(jobs) }
+    }
+
+    protected void refreshJobsStatusRegistered(List<JobExportReference> jobs) {
         //only the exact list initJobsStatus() just saw is the bulk sequence's own matching call -
         //an unrelated call (e.g. ImportJobs.performAction, for a different job subset) must not
         //clear bulkStatusLoading early

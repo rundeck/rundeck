@@ -600,7 +600,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
                 //the old->new rename record
                 synchronized (jobStateMap) {
                     jobStateMap.remove(reference.id)
-                    importTracker.jobRenamed(reference, path, newpath)
+                    //a rename handler that began before the job was deleted must not re-add its mappings
+                    if (!deletedSinceStart(reference.id)) {
+                        importTracker.jobRenamed(reference, path, newpath)
+                    }
                 }
 
             // TODO:
@@ -833,6 +836,11 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
 
 
     Map clusterFixJobs(ScmOperationContext context, List<JobScmReference> jobs, Map<String,String> originalPaths){
+        //registered from entry, through the fetch, so a job deleted while it runs is stale for its refresh
+        (Map) asWriter { clusterFixJobsRegistered(context, jobs, originalPaths) }
+    }
+
+    protected Map clusterFixJobsRegistered(ScmOperationContext context, List<JobScmReference> jobs, Map<String,String> originalPaths){
         //force fetch
         fetchFromRemote(context)
 
@@ -881,6 +889,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
 
     @Override
     void refreshJobsStatus(List<JobScmReference> jobs) {
+        asWriter { refreshJobsStatusRegistered(jobs) }
+    }
+
+    protected void refreshJobsStatusRegistered(List<JobScmReference> jobs) {
         //only the exact list initJobsStatus() just saw is the bulk sequence's own matching call -
         //an unrelated call (e.g. ImportJobs.performAction, for a different job subset) must not
         //clear bulkStatusLoading early
