@@ -3545,6 +3545,75 @@ class GitExportPluginSpec extends Specification {
         plugin.isLatestPath('xyz', fileA)
     }
 
+    def "deleting a job forgets its move ordering so a recreated job's renames are not skipped"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'a'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 10L
+        }
+        plugin.asWriter { plugin.noteLatestPath('xyz', 10L, fileA) }
+
+        when: "the job is deleted"
+        plugin.jobChanged(Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }, jobref)
+
+        then: "its ordering record is gone"
+        plugin.latestMoveEntryCount() == 0
+
+        when: "the recreated job (versions restart at 1) renames away from A"
+        plugin.asWriter { plugin.noteLatestPath('xyz', 1L, new File(gitdir, 'b-xyz.xml')) }
+
+        then: "A is no longer treated as the newest destination, so its source is removed"
+        !plugin.isLatestPath('xyz', fileA)
+    }
+
+    def "a delayed older rename handler does not recreate its obsolete destination after a newer move finished"() {
+        given: "B to C (revision 3) has already completed; A to B (revision 2) only now enters"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def ref = { String name, long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> name; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        def move = { from, to ->
+            Stub(JobChangeEvent) {
+                getOriginalJobReference() >> from
+                getJobReference() >> to
+                getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+            }
+        }
+        def a1 = ref('a', 1); def b2 = ref('b', 2); def c3 = ref('c', 3)
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        def fileB = new File(gitdir, 'b-xyz.xml')
+        def fileC = new File(gitdir, 'c-xyz.xml')
+        fileB.text = 'rev2'
+        fileA.text = 'rev1'
+        plugin.jobChanged(move(b2, c3), c3)
+
+        when: "the delayed older handler runs"
+        plugin.jobChanged(move(a1, b2), b2)
+
+        then: "B is not recreated, the obsolete source A is removed, and C stays"
+        !fileB.exists()
+        !fileA.exists()
+        fileC.text == 'rev3'
+    }
+
     def "latest-move entries are bounded"() {
         given:
         def gitdir = new File(tempdir, 'scm')

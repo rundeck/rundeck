@@ -235,6 +235,10 @@ class BaseGitPlugin {
      * @param jobId the deleted job's id
      */
     protected void markJobDeleted(String jobId) {
+        //a recreated job restarts its version sequence, so its old move ordering no longer applies
+        synchronized (activeWriters) {
+            latestMoves.remove(jobId)
+        }
         markDeleted('job:' + jobId, null)
     }
 
@@ -527,6 +531,21 @@ class BaseGitPlugin {
         return movedAt == null || ((Number) job.version).longValue() <= movedAt.longValue()
     }
 
+    /**
+     * True when the job has since moved to a newer destination than the one this write targets, so a
+     * delayed handler for an older move cannot recreate its obsolete destination even after the removal
+     * record for it was retired.
+     */
+    private boolean supersededByNewerMove(File target, JobExportReference job) {
+        if (job.version == null) {
+            return false
+        }
+        synchronized (activeWriters) {
+            LatestMove latest = latestMoves.get(job.id)
+            latest != null && ((Number) job.version).longValue() < latest.revision && target.absolutePath != latest.path
+        }
+    }
+
     private boolean jobDeletedAfter(String jobId, long startedAt) {
         synchronized (jobStateMap) {
             (deletedAt.get('job:' + jobId) ?: 0L) > startedAt
@@ -630,7 +649,7 @@ class BaseGitPlugin {
             withFileLock(target) {
                 //the job itself may have been deleted (or renamed away) through another path, whose
                 //DELETE took a different stripe: the job-id record covers that case
-                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt)) {
+                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt) || supersededByNewerMove(target, job)) {
                     logger.debug("Not writing ${target}: the job or its file was deleted after this write began")
                     return
                 }
