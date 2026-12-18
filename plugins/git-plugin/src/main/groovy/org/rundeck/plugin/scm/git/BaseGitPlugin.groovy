@@ -179,6 +179,9 @@ class BaseGitPlugin {
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
     /** For a path removed by a rename, the job revision that moved away from it. Cleared with its deletion record. Guarded by {@code activeWriters}. */
     private final Map<String, Long> movedAwayRevision = new HashMap<>()
+    /** Newest move revision noted per job, with its destination path. Cleared when no writer runs. Guarded by {@code activeWriters}. */
+    private final Map<String, Long> latestMoveRevision = new HashMap<>()
+    private final Map<String, String> latestMovePath = new HashMap<>()
     /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
     private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
     /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
@@ -318,6 +321,10 @@ class BaseGitPlugin {
             Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
             eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it); movedAwayRevision.remove(it) } }
             eligible.clear()
+            if (activeWriters.isEmpty()) {
+                latestMoveRevision.clear()
+                latestMovePath.clear()
+            }
         }
     }
 
@@ -443,15 +450,33 @@ class BaseGitPlugin {
      * @param jobId the job id
      */
     /**
-     * True when a rename away from the file, at a revision newer than the given one, is on record.
+     * Note the destination of a job's move at the given revision. Only the newest revision seen is kept,
+     * and only while some writer is running (see {@link #endWrite}).
      *
-     * @param file a rename's destination
-     * @param revision the revision of the handler asking
+     * @param jobId the job
+     * @param revision the job version of the move
+     * @param file the move's destination
      */
-    protected boolean movedAwayAfter(File file, long revision) {
+    protected void noteLatestPath(String jobId, long revision, File file) {
         synchronized (activeWriters) {
-            Long movedAt = movedAwayRevision.get(file.absolutePath)
-            movedAt != null && movedAt.longValue() > revision
+            Long current = latestMoveRevision.get(jobId)
+            if (current == null || revision >= current.longValue()) {
+                latestMoveRevision.put(jobId, revision)
+                latestMovePath.put(jobId, file.absolutePath)
+            }
+        }
+    }
+
+    /**
+     * True when the file is the destination of the newest move noted for the job, so a handler for an
+     * older move must not remove it.
+     *
+     * @param jobId the job
+     * @param file a path a superseded handler is about to remove
+     */
+    protected boolean isLatestPath(String jobId, File file) {
+        synchronized (activeWriters) {
+            file.absolutePath == latestMovePath.get(jobId)
         }
     }
 

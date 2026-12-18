@@ -438,11 +438,12 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                     //same lock, marker invalidation and deletion record as DELETE: a writer still
                     //working on the old path must not restore the file after the rename
                     long revision = ((Number) exportReference.version).longValue()
+                    noteLatestPath(exportReference.id, revision, outfile)
                     withFileLock(origfile) {
-                        //a newer revision already moved the job away from this destination (it was here and
-                        //has gone back to the old path): this handler is superseded, and removing the old
-                        //path now would delete that newer export
-                        if (movedAwayAfter(outfile, revision)) {
+                        //this handler's source is the newest destination of the job (a later move landed
+                        //there): removing it would delete the newest export. Any other source is obsolete
+                        //and is removed even when a newer move has already finished.
+                        if (isLatestPath(exportReference.id, origfile)) {
                             return
                         }
                         synchronized (jobStateMap) {

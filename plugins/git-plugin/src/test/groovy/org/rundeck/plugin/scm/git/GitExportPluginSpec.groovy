@@ -3502,6 +3502,135 @@ class GitExportPluginSpec extends Specification {
         !fileB.exists()
     }
 
+    def "a rename superseded by a longer chain still removes its obsolete source"() {
+        given: "A to B (revision 2) paused at entry while B to C (revision 3) completes"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def entered = [p2: new java.util.concurrent.CountDownLatch(1), p3: new java.util.concurrent.CountDownLatch(1)]
+        def release = [p2: new java.util.concurrent.CountDownLatch(1), p3: new java.util.concurrent.CountDownLatch(1)]
+        def seen = new java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    def n = Thread.currentThread().name
+                    if (entered.containsKey(n) && seen.putIfAbsent(n, true) == null) {
+                        entered[n].countDown(); release[n].await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ref = { String name, long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> name; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        def move = { from, to ->
+            Stub(JobChangeEvent) {
+                getOriginalJobReference() >> from
+                getJobReference() >> to
+                getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+            }
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def run = { String threadName, JobChangeEvent ev, ref2 ->
+            def t = new Thread({ try { plugin.jobChanged(ev, ref2) } catch (Throwable x) { failures.compareAndSet(null, x) } }, threadName)
+            t.start()
+            t
+        }
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        def fileB = new File(gitdir, 'b-xyz.xml')
+        def fileC = new File(gitdir, 'c-xyz.xml')
+        fileA.text = 'rev1'
+        def a1 = ref('a', 1); def b2 = ref('b', 2); def c3 = ref('c', 3)
+        def h2 = run('p2', move(a1, b2), b2)
+        assert entered.p2.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when:
+        plugin.jobChanged(move(b2, c3), c3)
+        release.p2.countDown()
+        h2.join(30000)
+
+        then: "only the newest export remains; the obsolete A is not left behind"
+        !h2.alive
+        failures.get() == null
+        fileC.text == 'rev3'
+        !fileA.exists()
+        !fileB.exists()
+    }
+
+    def "a chain of renames finishing out of order keeps only the newest export"() {
+        given: "A to B (2) and B to C (3) paused at entry while C to A (4) completes"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def entered = [p2: new java.util.concurrent.CountDownLatch(1), p3: new java.util.concurrent.CountDownLatch(1)]
+        def release = [p2: new java.util.concurrent.CountDownLatch(1), p3: new java.util.concurrent.CountDownLatch(1)]
+        def seen = new java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    def n = Thread.currentThread().name
+                    if (entered.containsKey(n) && seen.putIfAbsent(n, true) == null) {
+                        entered[n].countDown(); release[n].await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ref = { String name, long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> name; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        def move = { from, to ->
+            Stub(JobChangeEvent) {
+                getOriginalJobReference() >> from
+                getJobReference() >> to
+                getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+            }
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def run = { String threadName, JobChangeEvent ev, ref2 ->
+            def t = new Thread({ try { plugin.jobChanged(ev, ref2) } catch (Throwable x) { failures.compareAndSet(null, x) } }, threadName)
+            t.start()
+            t
+        }
+        def fileA = new File(gitdir, 'a-xyz.xml')
+        def fileB = new File(gitdir, 'b-xyz.xml')
+        def fileC = new File(gitdir, 'c-xyz.xml')
+        fileA.text = 'rev1'
+        def a1 = ref('a', 1); def b2 = ref('b', 2); def c3 = ref('c', 3); def a4 = ref('a', 4)
+        def h2 = run('p2', move(a1, b2), b2)
+        def h3 = run('p3', move(b2, c3), c3)
+        assert entered.p2.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        assert entered.p3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "revision 4 finishes, then 2, then 3"
+        plugin.jobChanged(move(c3, a4), a4)
+        release.p2.countDown()
+        h2.join(30000)
+        release.p3.countDown()
+        h3.join(30000)
+
+        then: "the newest export at A survives; B and C are obsolete and gone"
+        !h2.alive
+        !h3.alive
+        failures.get() == null
+        fileA.text == 'rev4'
+        !fileB.exists()
+        !fileC.exists()
+    }
+
     def "deleting many jobs retains no deletion records when no older writer is running"() {
         given:
         def gitdir = new File(tempdir, 'scm')
