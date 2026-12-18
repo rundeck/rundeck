@@ -534,6 +534,8 @@ class BaseGitPlugin {
                 //would otherwise leave this file behind
                 if (jobDeletedAfter(job.id, startedAt)) {
                     target.delete()
+                    //the revision this write recorded must not make a later legitimate write here look done
+                    resetFileCounterFor(target)
                 }
             }
         } finally {

@@ -3294,6 +3294,59 @@ class GitExportPluginSpec extends Specification {
         !oldFile.exists()
     }
 
+    def "an old-path writer deleted mid-write does not leave a revision counter that skips a later write"() {
+        given: "a writer to the job's old path paused inside its serializer"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def inside = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def oldFile = new File(gitdir, 'old-xyz.xml')
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args ->
+                if (Thread.currentThread().name == 'old-writer') {
+                    inside.countDown()
+                    proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                args[1].write('data'.bytes)
+            }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'new'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def writer = new Thread({
+            try { plugin.serialize(jobref, 'xml', true, false, oldFile) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'old-writer')
+        writer.start()
+        assert inside.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is recorded deleted (at its new path) while the writer is mid-write, then the writer finishes"
+        plugin.markJobDeleted('xyz')
+        proceed.countDown()
+        writer.join(30000)
+
+        then: "its output is removed and no revision counter is left for the path"
+        !writer.alive
+        failures.get() == null
+        !oldFile.exists()
+        plugin.fileSerializeRevisionCounter[oldFile] == null
+
+        when: "the job is later recreated at the old path with the same version"
+        plugin.serialize(jobref, 'xml', true, false, oldFile)
+
+        then: "the write is not skipped"
+        oldFile.exists()
+    }
+
     def "deleting many jobs retains no deletion records when no older writer is running"() {
         given:
         def gitdir = new File(tempdir, 'scm')
