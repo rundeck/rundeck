@@ -43,4 +43,14 @@ public interface ExecutionFileStorageOptions {
     default boolean getPartialStoreSupported() {
         return false;
     }
+
+    /**
+     * Whether stored files should be deleted when an execution or project is deleted.
+     * When false, callers must not contact the remote store during deletion.
+     *
+     * @return true if remote file deletion is enabled
+     */
+    default boolean getDeleteSupported() {
+        return true;
+    }
 }
