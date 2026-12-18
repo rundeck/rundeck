@@ -103,6 +103,12 @@ class BaseGitPlugin {
      * {@code ImportJobs.performAction} calling {@code refreshJobsStatus} after an import, possibly
      * while the project's own bulk load is still in flight) - only the matching call may clear
      * {@link #bulkStatusLoading}, so an unrelated refresh can't end it early.
+     * <p>
+     * Identity is deliberate: a flag simply cleared in the {@code finally} of whichever refresh runs
+     * first would let that unrelated refresh end the bulk load and release its writer registration
+     * early. If the matching call never comes, the cost is bounded: {@link #beginBulkWrite()} replaces
+     * and releases any earlier registration, so at most one is held, and a failing
+     * {@code initJobsStatus} releases it.
      */
     protected volatile List bulkStatusLoadingJobs = null
 
@@ -345,6 +351,12 @@ class BaseGitPlugin {
      * block is still doing its own lookups, before it reaches {@link #serialize}, still marks it stale.
      * Any {@link #serialize} call made on this thread inside the block uses this registration instead
      * of taking a new one. Nestable.
+     * <p>
+     * Callers wrap a separate {@code protected} method rather than inlining the body in the closure
+     * (for example {@code jobChanged} calls {@code asWriter { handleJobChanged(...) }}). That is
+     * deliberate: a Groovy closure cannot call a private method on an instance of a subclass, such
+     * as the anonymous subclasses the specs use to pause a thread, and a {@code return} inside a
+     * closure leaves only the closure. Keep the body in a protected method.
      *
      * @param block work that may end in a job file write
      * @return the block's result
