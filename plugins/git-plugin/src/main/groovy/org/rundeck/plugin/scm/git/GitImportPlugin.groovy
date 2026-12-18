@@ -582,12 +582,14 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         log.debug("Job event (${event.eventType}), path: ${path}")
         switch (event.eventType) {
             case JobChangeEvent.JobChangeEventType.DELETE:
-                //untrackJob, not untrackPath, to clear every forward mapping the job may hold
+                //untrackJob, not untrackPath, to clear every forward mapping the job may hold; it runs under
+                //the same status-map lock as the deletion record and ifCurrentRefresh, so a recreated job's
+                //refresh cannot track its new path in between and then have this DELETE erase it
                 synchronized (jobStateMap) {
                     jobStateMap.remove(reference.id)
                     markJobDeleted(reference.id)
+                    importTracker.untrackJob(reference.id)
                 }
-                importTracker.untrackJob(reference.id)
 
                 def status = [synch: ImportSynchState.IMPORT_NEEDED]
                 return createJobImportStatus(status, jobActionsForStatus(status))

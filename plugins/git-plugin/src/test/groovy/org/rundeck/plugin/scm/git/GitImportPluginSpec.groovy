@@ -1149,6 +1149,64 @@ class GitImportPluginSpec extends Specification {
         !plugin.importTracker.wasRenamed('job1-123.xml')
     }
 
+    def "a recreated job's tracking is not erased by the older DELETE's untracking"() {
+        given: "a DELETE paused inside untrackJob, after it recorded the deletion"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        def inUntrack = new java.util.concurrent.CountDownLatch(1)
+        def release = new java.util.concurrent.CountDownLatch(1)
+        plugin.importTracker = new ImportTracker() {
+            @Override
+            String untrackJob(String jobId) {
+                if (Thread.currentThread().name == 'deleter') {
+                    inUntrack.countDown(); release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return super.untrackJob(jobId)
+            }
+        }
+        def ref = Stub(JobScmReference) {
+            getId() >> '123'; getJobName() >> 'job1'; getGroupPath() >> ''
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def deleter = new Thread({
+            try {
+                plugin.jobChanged(Stub(JobChangeEvent) {
+                    getOriginalJobReference() >> ref
+                    getJobReference() >> ref
+                    getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+                }, ref)
+            } catch (Throwable x) { failures.compareAndSet(null, x) }
+        }, 'deleter')
+        deleter.start()
+        assert inUntrack.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        and: "the recreated job's refresh tracks its path under the status-map lock, as ifCurrentRefresh does"
+        def recreated = new Thread({
+            try {
+                plugin.asWriter { synchronized (plugin.jobStateMap) { plugin.importTracker.trackJobAtPath(ref, 'job1-123.xml') } }
+            } catch (Throwable x) { failures.compareAndSet(null, x) }
+        }, 'recreated')
+        recreated.start()
+        recreated.join(1500)
+
+        when: "the DELETE finishes its untracking"
+        release.countDown()
+        deleter.join(30000)
+        recreated.join(30000)
+
+        then: "the recreated job stays tracked"
+        !deleter.alive
+        !recreated.alive
+        failures.get() == null
+        plugin.importTracker.trackedPath('123') == 'job1-123.xml'
+    }
+
     def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
         given:
         def gitdir = new File(tempdir, 'scm')
