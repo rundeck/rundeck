@@ -179,11 +179,26 @@ class BaseGitPlugin {
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
     /** For a path removed by a rename, the job revision that moved away from it. Cleared with its deletion record. Guarded by {@code activeWriters}. */
     private final Map<String, Long> movedAwayRevision = new HashMap<>()
-    /** Newest move revision noted per job, with its destination path. Retired with the writers that predate it. Guarded by {@code activeWriters}. */
-    private final Map<String, Long> latestMoveRevision = new HashMap<>()
-    private final Map<String, String> latestMovePath = new HashMap<>()
-    /** Epoch bucket holding each job's latest-move entry (key {@code "move:"+jobId}), so it retires with the older writers. */
-    private final Map<String, Long> latestMoveEpoch = new HashMap<>()
+    /** Most jobs whose newest move is remembered; the least recently noted is dropped beyond this. */
+    public static final int MAX_LATEST_MOVES = 1024
+    /** A job's newest noted move: its revision and destination path. */
+    private static class LatestMove {
+        final long revision
+        final String path
+        LatestMove(long revision, String path) { this.revision = revision; this.path = path }
+    }
+    /**
+     * Newest move noted per job. It cannot be retired by writer activity: a handler for an older move may
+     * register at any later time, and needs this entry to know it is superseded. Bounded instead
+     * (ponytail: LRU of {@link #MAX_LATEST_MOVES} jobs; a superseded handler delayed past that many other
+     * jobs' moves is no longer recognised). Guarded by {@code activeWriters}.
+     */
+    private final Map<String, LatestMove> latestMoves = new LinkedHashMap<String, LatestMove>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, LatestMove> eldest) {
+            return size() > BaseGitPlugin.MAX_LATEST_MOVES
+        }
+    }
     /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
     private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
     /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
@@ -267,7 +282,7 @@ class BaseGitPlugin {
     /** Number of latest-move entries currently retained, for tests. */
     protected int latestMoveEntryCount() {
         synchronized (activeWriters) {
-            latestMoveRevision.size()
+            latestMoves.size()
         }
     }
 
@@ -327,18 +342,6 @@ class BaseGitPlugin {
         }
     }
 
-    /** Drop one retained record; a {@code "move:"} key is a job's latest-move entry. Caller holds the {@code activeWriters} monitor. */
-    private void retire(String key) {
-        deletedAt.remove(key)
-        movedAwayRevision.remove(key)
-        if (key.startsWith('move:')) {
-            String jobId = key.substring(5)
-            latestMoveRevision.remove(jobId)
-            latestMovePath.remove(jobId)
-            latestMoveEpoch.remove(jobId)
-        }
-    }
-
     private void endWrite(long startedAt) {
         synchronized (activeWriters) {
             int left = activeWriters.get(startedAt) - 1
@@ -352,7 +355,7 @@ class BaseGitPlugin {
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
             //only the buckets that became eligible are visited, not every retained record
             Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
-            eligible.values().each { Set<String> keys -> keys.each { retire(it) } }
+            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it); movedAwayRevision.remove(it) } }
             eligible.clear()
         }
     }
@@ -479,8 +482,8 @@ class BaseGitPlugin {
      * @param jobId the job id
      */
     /**
-     * Note the destination of a job's move at the given revision. Only the newest revision seen is kept,
-     * and only while some writer is running (see {@link #endWrite}).
+     * Note the destination of a job's move at the given revision. Only the newest revision seen is kept
+     * (see {@link #latestMoves} for how long).
      *
      * @param jobId the job
      * @param revision the job version of the move
@@ -488,16 +491,9 @@ class BaseGitPlugin {
      */
     protected void noteLatestPath(String jobId, long revision, File file) {
         synchronized (activeWriters) {
-            Long current = latestMoveRevision.get(jobId)
-            if (!activeWriters.isEmpty() && (current == null || revision >= current.longValue())) {
-                latestMoveRevision.put(jobId, revision)
-                latestMovePath.put(jobId, file.absolutePath)
-                //retire with the writers that predate this note, not only when the plugin is idle
-                Long old = latestMoveEpoch.put(jobId, deleteEpoch.incrementAndGet())
-                if (old != null) {
-                    removeFromBucket(old, 'move:' + jobId)
-                }
-                addToBucket(latestMoveEpoch.get(jobId), 'move:' + jobId)
+            LatestMove current = latestMoves.get(jobId)
+            if (current == null || revision >= current.revision) {
+                latestMoves.put(jobId, new LatestMove(revision, file.absolutePath))
             }
         }
     }
@@ -511,7 +507,7 @@ class BaseGitPlugin {
      */
     protected boolean isLatestPath(String jobId, File file) {
         synchronized (activeWriters) {
-            file.absolutePath == latestMovePath.get(jobId)
+            file.absolutePath == latestMoves.get(jobId)?.path
         }
     }
 

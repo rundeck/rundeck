@@ -3504,7 +3504,8 @@ class GitExportPluginSpec extends Specification {
             getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 5L; getJobSerializer() >> ser
         }
         def fileA = new File(gitdir, 'blah-xyz.xml')
-        def t = new Thread({ try { plugin.serialize(job, 'xml', true, false) } catch (Throwable x) { } }, 'rev5')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def t = new Thread({ try { plugin.serialize(job, 'xml', true, false) } catch (Throwable x) { failures.compareAndSet(null, x) } }, 'rev5')
         t.start()
         assert at.await(30, java.util.concurrent.TimeUnit.SECONDS)
 
@@ -3516,45 +3517,50 @@ class GitExportPluginSpec extends Specification {
 
         then: "the deletion still rejects the writer whatever its revision"
         !t.alive
+        failures.get() == null
         !fileA.exists()
     }
 
-    def "latest-move entries retire when the writers older than them finish, without plugin-wide quiescence"() {
-        given: "an older writer running while 50 jobs move"
+    def "the newest-move guard outlives the writers that were running when it was noted"() {
+        given:
         def gitdir = new File(tempdir, 'scm')
         def origindir = new File(tempdir, 'origin')
         Export config = createTestConfig(gitdir, origindir)
         createGit(origindir).close()
         def plugin = new GitExportPlugin(config)
         plugin.initialize(Mock(ScmOperationContext))
-        def hold = { String name ->
-            def up = new java.util.concurrent.CountDownLatch(1)
-            def release = new java.util.concurrent.CountDownLatch(1)
-            def t = new Thread({ plugin.asWriter { up.countDown(); release.await(30, java.util.concurrent.TimeUnit.SECONDS) } }, name)
-            t.start()
-            assert up.await(30, java.util.concurrent.TimeUnit.SECONDS)
-            [thread: t, release: release]
+        def fileA = new File(gitdir, 'a-xyz.xml')
+
+        when: "revision 3's move to A is noted and its writer finishes, leaving the plugin idle"
+        plugin.asWriter { plugin.noteLatestPath('xyz', 3L, fileA) }
+        plugin.asWriter { }
+
+        then: "a handler for an older move that registers now still recognises A as the newest destination"
+        plugin.isLatestPath('xyz', fileA)
+
+        when: "an older move is noted afterwards"
+        plugin.asWriter { plugin.noteLatestPath('xyz', 2L, new File(gitdir, 'b-xyz.xml')) }
+
+        then: "it does not replace the newest"
+        plugin.isLatestPath('xyz', fileA)
+    }
+
+    def "latest-move entries are bounded"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        when:
+        (BaseGitPlugin.MAX_LATEST_MOVES + 50).times { int n ->
+            plugin.noteLatestPath("id${n}".toString(), 2L, new File(gitdir, "f${n}.xml"))
         }
-        def older = hold('older')
-        50.times { int n ->
-            plugin.asWriter { plugin.noteLatestPath("id${n}".toString(), 2L, new File(gitdir, "f${n}.xml")) }
-        }
-        def newer = hold('newer')
 
-        expect: "the older writer still needs the entries"
-        plugin.latestMoveEntryCount() == 50
-
-        when: "the older writer finishes while a newer writer keeps the plugin busy"
-        older.release.countDown()
-        older.thread.join(30000)
-
-        then: "the entries are retired though the plugin never went idle"
-        newer.thread.alive
-        plugin.latestMoveEntryCount() == 0
-
-        cleanup:
-        newer.release.countDown()
-        newer.thread.join(30000)
+        then:
+        plugin.latestMoveEntryCount() == BaseGitPlugin.MAX_LATEST_MOVES
     }
 
     def "a superseded rename handler does not delete the export a newer rename wrote"() {
