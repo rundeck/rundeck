@@ -90,9 +90,11 @@ class AccessControlSpec extends SeleniumBase {
             loginPage.login(TEST_USER, TEST_PASS)
             def aclPage = go AccessControlPage
         when:
+            aclPage.waitForPoliciesCountToBeAtLeast 1
             aclPage.actionDropdown.click()
+            aclPage.waitForElementToBeClickable aclPage.deleteButton
             aclPage.deleteButton.click()
-            aclPage.deleteModal.isDisplayed()
+            aclPage.waitForElementVisible aclPage.deleteModal
             aclPage.deleteButtonConfirm.click()
             aclPage.waitForPoliciesCountToBe(0)
         then:
