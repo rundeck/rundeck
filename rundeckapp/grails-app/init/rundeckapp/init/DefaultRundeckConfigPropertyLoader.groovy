@@ -61,6 +61,9 @@ class DefaultRundeckConfigPropertyLoader implements CoreConfigurationPropertiesL
     /** The driver Rundeck ships for MySQL and MariaDB connectivity. */
     private static final String MARIADB_DRIVER = "org.mariadb.jdbc.Driver"
 
+    /** Driver class of the AWS JDBC wrapper. It unwraps its URL and then asks DriverManager for a target driver. */
+    private static final String AWS_WRAPPER_DRIVER = "software.amazon.jdbc.Driver"
+
     /** Connection parameter that makes the MariaDB 3.x driver accept jdbc:mysql: URLs again. */
     private static final String PERMIT_MYSQL_SCHEME = "permitMysqlScheme"
 
@@ -75,10 +78,15 @@ class DefaultRundeckConfigPropertyLoader implements CoreConfigurationPropertiesL
      *   java.sql.SQLException: Driver:org.mariadb.jdbc.Driver@2a9b482d returned null for
      *   URL:jdbc:mysql://host/rundeck
      *
+     * The same rejection hits <code>jdbc:aws-wrapper:mysql:</code>. The wrapper strips its prefix
+     * and asks DriverManager who accepts the remaining <code>jdbc:mysql:</code> url. MariaDB 3.x
+     * refuses it, and the wrapper then tries to load Connector/J, which Rundeck does not ship.
+     * The configured driver for that url is the AWS wrapper, not the MariaDB class.
+     *
      * Appending the parameter here keeps every existing deployment working untouched, which matters
      * because rundeck-config is the only file they can edit. Only urls that are actually going to be
-     * opened by the MariaDB driver are touched, so anyone supplying their own MySQL driver keeps the
-     * url they wrote.
+     * opened by the MariaDB driver, directly or through the AWS wrapper, are touched, so anyone
+     * supplying their own MySQL driver keeps the url they wrote.
      *
      * @return the configured url, with permitMysqlScheme appended where required, or null
      */
@@ -108,13 +116,12 @@ class DefaultRundeckConfigPropertyLoader implements CoreConfigurationPropertiesL
      * @return the url unchanged, or with the parameter appended where the driver requires it
      */
     static String permitMysqlScheme(String url, String driverClassName) {
-        if (!url || !url.startsWith("jdbc:mysql:")) {
+        if (!url || url.contains(PERMIT_MYSQL_SCHEME)) {
             return url
         }
-        if (driverClassName != MARIADB_DRIVER) {
-            return url
-        }
-        if (url.contains(PERMIT_MYSQL_SCHEME)) {
+        boolean plainMysql = url.startsWith("jdbc:mysql:") && driverClassName == MARIADB_DRIVER
+        boolean wrapperMysql = url.startsWith("jdbc:aws-wrapper:mysql:") && driverClassName == AWS_WRAPPER_DRIVER
+        if (!plainMysql && !wrapperMysql) {
             return url
         }
         String separator = url.contains("?") ? "&" : "?"
@@ -124,8 +131,8 @@ class DefaultRundeckConfigPropertyLoader implements CoreConfigurationPropertiesL
             // initialised, so a logger call here is silently dropped (verified). stderr is what the
             // prebootstrap phase already uses, and it reaches service.log where operators look.
             System.err.println(
-                    "Added ${PERMIT_MYSQL_SCHEME} to dataSource.url: ${MARIADB_DRIVER} 3.x rejects the " +
-                    "jdbc:mysql: scheme without it. Configure a jdbc:mariadb: url to avoid this."
+                    "Added ${PERMIT_MYSQL_SCHEME} to dataSource.url: ${MARIADB_DRIVER} 3.x rejects a " +
+                    "mysql scheme without it. Configure a mariadb scheme url to avoid this."
             )
         }
         return "${url}${separator}${PERMIT_MYSQL_SCHEME}"

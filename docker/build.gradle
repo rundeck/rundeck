@@ -123,6 +123,13 @@ tasks.register('officialPush') {
     def buildOps = project.objects.newInstance(InjectedBuildOps)
 
     doLast {
+        // officialBuild rebuilds the image. Check that result before any tag is pushed.
+        if (dockerTags) {
+            def checkScript = new File(project.rootProject.projectDir, "scripts/circleci/assert-revoked-ca-roots.sh")
+            buildOps.execOps.exec {
+                commandLine "bash", checkScript.absolutePath, "${dockerRepository}:${dockerTags[0]}"
+            }
+        }
         for (tag in dockerTags) {
             buildOps.execOps.exec {
                 commandLine "docker", "push", "${dockerRepository}:$tag"
