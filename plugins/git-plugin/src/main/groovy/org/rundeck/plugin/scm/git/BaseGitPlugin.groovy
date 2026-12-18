@@ -177,6 +177,8 @@ class BaseGitPlugin {
     private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
     /** Delete-epoch at which each in-flight {@link #serialize} call began, with a count per epoch. */
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
+    /** For a path removed by a rename, the job revision that moved away from it. Cleared with its deletion record. Guarded by {@code activeWriters}. */
+    private final Map<String, Long> movedAwayRevision = new HashMap<>()
     /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
     private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
     /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
@@ -190,7 +192,20 @@ class BaseGitPlugin {
      * @param file the deleted job file
      */
     protected void markFileDeleted(File file) {
-        markDeleted(file.absolutePath)
+        markDeleted(file.absolutePath, null)
+    }
+
+    /**
+     * Record that a job's file was removed because the job moved to another path at the given revision
+     * (not because the job was deleted). A writer for that revision or an older one that began before
+     * this point is stale and rejected; a writer for a newer revision is not, since the job may have
+     * moved back to this path.
+     *
+     * @param file the job's old file
+     * @param revision the job version of the rename that removed it
+     */
+    protected void markFileMovedAway(File file, long revision) {
+        markDeleted(file.absolutePath, revision)
     }
 
     /**
@@ -200,12 +215,17 @@ class BaseGitPlugin {
      * @param jobId the deleted job's id
      */
     protected void markJobDeleted(String jobId) {
-        markDeleted('job:' + jobId)
+        markDeleted('job:' + jobId, null)
     }
 
-    private void markDeleted(String key) {
+    private void markDeleted(String key, Long revision) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
+            if (revision != null && !activeWriters.isEmpty()) {
+                movedAwayRevision.put(key, revision)
+            } else {
+                movedAwayRevision.remove(key)
+            }
             Long previous = activeWriters.isEmpty() ? deletedAt.remove(key) : deletedAt.put(key, epoch)
             if (previous != null) {
                 Set<String> old = deletionBuckets.get(previous)
@@ -296,7 +316,7 @@ class BaseGitPlugin {
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
             //only the buckets that became eligible are visited, not every retained record
             Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
-            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it) } }
+            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it); movedAwayRevision.remove(it) } }
             eligible.clear()
         }
     }
@@ -422,6 +442,22 @@ class BaseGitPlugin {
      *
      * @param jobId the job id
      */
+    /**
+     * True when the file's deletion record is newer than the writer's start, unless the record came from a
+     * rename away from this path at an older revision than the one being written.
+     */
+    private boolean fileDeletedAfter(File target, JobExportReference job, long startedAt) {
+        String key = target.absolutePath
+        if ((deletedAt.get(key) ?: 0L) <= startedAt) {
+            return false
+        }
+        Long movedAt
+        synchronized (activeWriters) {
+            movedAt = movedAwayRevision.get(key)
+        }
+        return movedAt == null || ((Number) job.version).longValue() <= movedAt.longValue()
+    }
+
     private boolean jobDeletedAfter(String jobId, long startedAt) {
         synchronized (jobStateMap) {
             (deletedAt.get('job:' + jobId) ?: 0L) > startedAt
@@ -525,7 +561,7 @@ class BaseGitPlugin {
             withFileLock(target) {
                 //the job itself may have been deleted (or renamed away) through another path, whose
                 //DELETE took a different stripe: the job-id record covers that case
-                if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt || jobDeletedAfter(job.id, startedAt)) {
+                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt)) {
                     logger.debug("Not writing ${target}: the job or its file was deleted after this write began")
                     return
                 }

@@ -3377,6 +3377,66 @@ class GitExportPluginSpec extends Specification {
         oldFile.exists()
     }
 
+    def "a rename away from a path rejects an older revision's writer but not a newer revision's"() {
+        given: "writers for revisions 2 and 3 of one job, both paused before the file lock on the same path"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def at2 = new java.util.concurrent.CountDownLatch(1)
+        def at3 = new java.util.concurrent.CountDownLatch(1)
+        def go2 = new java.util.concurrent.CountDownLatch(1)
+        def go3 = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'rev2') {
+                        at2.countDown(); go2.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    } else if (Thread.currentThread().name == 'rev3') {
+                        at3.countDown(); go3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ser2 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev2'.bytes) } }
+        def ser3 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev3'.bytes) } }
+        def job2 = Stub(JobScmReference) {
+            getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 2L; getJobSerializer() >> ser2
+        }
+        def job3 = Stub(JobScmReference) {
+            getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 3L; getJobSerializer() >> ser3
+        }
+        def fileA = new File(gitdir, 'blah-xyz.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def t2 = new Thread({ try { plugin.serialize(job2, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) } }, 'rev2')
+        def t3 = new Thread({ try { plugin.serialize(job3, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) } }, 'rev3')
+        t2.start(); t3.start()
+        assert at2.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        assert at3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "revision 2 moves the job away from this path while both writers wait"
+        plugin.markFileMovedAway(fileA, 2L)
+        go2.countDown()
+        t2.join(30000)
+
+        then: "the revision 2 writer is stale and writes nothing"
+        !t2.alive
+        !fileA.exists()
+
+        when: "the revision 3 writer (the job moved back) resumes"
+        go3.countDown()
+        t3.join(30000)
+
+        then: "it is not rejected by the rename's record"
+        !t3.alive
+        failures.get() == null
+        fileA.text == 'rev3'
+    }
+
     def "deleting many jobs retains no deletion records when no older writer is running"() {
         given:
         def gitdir = new File(tempdir, 'scm')

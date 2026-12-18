@@ -442,7 +442,7 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                             jobStateMap.remove(exportReference.id)
                         }
                         origfile.delete()
-                        markFileDeleted(origfile)
+                        markFileMovedAway(origfile, ((Number) exportReference.version).longValue())
                     }
                 }
                 try {
