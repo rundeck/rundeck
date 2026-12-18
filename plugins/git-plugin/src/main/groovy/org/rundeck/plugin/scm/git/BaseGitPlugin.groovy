@@ -179,9 +179,11 @@ class BaseGitPlugin {
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
     /** For a path removed by a rename, the job revision that moved away from it. Cleared with its deletion record. Guarded by {@code activeWriters}. */
     private final Map<String, Long> movedAwayRevision = new HashMap<>()
-    /** Newest move revision noted per job, with its destination path. Cleared when no writer runs. Guarded by {@code activeWriters}. */
+    /** Newest move revision noted per job, with its destination path. Retired with the writers that predate it. Guarded by {@code activeWriters}. */
     private final Map<String, Long> latestMoveRevision = new HashMap<>()
     private final Map<String, String> latestMovePath = new HashMap<>()
+    /** Epoch bucket holding each job's latest-move entry (key {@code "move:"+jobId}), so it retires with the older writers. */
+    private final Map<String, Long> latestMoveEpoch = new HashMap<>()
     /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
     private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
     /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
@@ -224,29 +226,48 @@ class BaseGitPlugin {
     private void markDeleted(String key, Long revision) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
-            if (revision != null && !activeWriters.isEmpty()) {
-                movedAwayRevision.put(key, revision)
-            } else {
+            if (activeWriters.isEmpty() || revision == null) {
                 movedAwayRevision.remove(key)
+            } else if (!deletedAt.containsKey(key)) {
+                movedAwayRevision.put(key, revision)
+            } else if (movedAwayRevision.containsKey(key)) {
+                //an older rename finishing late must not lower the strongest retained removal revision
+                movedAwayRevision.put(key, Math.max(movedAwayRevision.get(key), revision))
             }
+            //else a plain deletion is retained: a rename never weakens it
             Long previous = activeWriters.isEmpty() ? deletedAt.remove(key) : deletedAt.put(key, epoch)
             if (previous != null) {
-                Set<String> old = deletionBuckets.get(previous)
-                if (old != null) {
-                    old.remove(key)
-                    if (old.isEmpty()) {
-                        deletionBuckets.remove(previous)
-                    }
-                }
+                removeFromBucket(previous, key)
             }
             if (!activeWriters.isEmpty()) {
-                Set<String> bucket = deletionBuckets.get(epoch)
-                if (bucket == null) {
-                    bucket = new HashSet<String>()
-                    deletionBuckets.put(epoch, bucket)
-                }
-                bucket.add(key)
+                addToBucket(epoch, key)
             }
+        }
+    }
+
+    private void removeFromBucket(long epoch, String key) {
+        Set<String> old = deletionBuckets.get(epoch)
+        if (old != null) {
+            old.remove(key)
+            if (old.isEmpty()) {
+                deletionBuckets.remove(epoch)
+            }
+        }
+    }
+
+    private void addToBucket(long epoch, String key) {
+        Set<String> bucket = deletionBuckets.get(epoch)
+        if (bucket == null) {
+            bucket = new HashSet<String>()
+            deletionBuckets.put(epoch, bucket)
+        }
+        bucket.add(key)
+    }
+
+    /** Number of latest-move entries currently retained, for tests. */
+    protected int latestMoveEntryCount() {
+        synchronized (activeWriters) {
+            latestMoveRevision.size()
         }
     }
 
@@ -306,6 +327,18 @@ class BaseGitPlugin {
         }
     }
 
+    /** Drop one retained record; a {@code "move:"} key is a job's latest-move entry. Caller holds the {@code activeWriters} monitor. */
+    private void retire(String key) {
+        deletedAt.remove(key)
+        movedAwayRevision.remove(key)
+        if (key.startsWith('move:')) {
+            String jobId = key.substring(5)
+            latestMoveRevision.remove(jobId)
+            latestMovePath.remove(jobId)
+            latestMoveEpoch.remove(jobId)
+        }
+    }
+
     private void endWrite(long startedAt) {
         synchronized (activeWriters) {
             int left = activeWriters.get(startedAt) - 1
@@ -319,12 +352,8 @@ class BaseGitPlugin {
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
             //only the buckets that became eligible are visited, not every retained record
             Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
-            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it); movedAwayRevision.remove(it) } }
+            eligible.values().each { Set<String> keys -> keys.each { retire(it) } }
             eligible.clear()
-            if (activeWriters.isEmpty()) {
-                latestMoveRevision.clear()
-                latestMovePath.clear()
-            }
         }
     }
 
@@ -460,9 +489,15 @@ class BaseGitPlugin {
     protected void noteLatestPath(String jobId, long revision, File file) {
         synchronized (activeWriters) {
             Long current = latestMoveRevision.get(jobId)
-            if (current == null || revision >= current.longValue()) {
+            if (!activeWriters.isEmpty() && (current == null || revision >= current.longValue())) {
                 latestMoveRevision.put(jobId, revision)
                 latestMovePath.put(jobId, file.absolutePath)
+                //retire with the writers that predate this note, not only when the plugin is idle
+                Long old = latestMoveEpoch.put(jobId, deleteEpoch.incrementAndGet())
+                if (old != null) {
+                    removeFromBucket(old, 'move:' + jobId)
+                }
+                addToBucket(latestMoveEpoch.get(jobId), 'move:' + jobId)
             }
         }
     }

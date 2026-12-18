@@ -3437,6 +3437,126 @@ class GitExportPluginSpec extends Specification {
         fileA.text == 'rev3'
     }
 
+    def "an older rename finishing late does not lower the retained removal revision"() {
+        given: "revision 3's writer paused before the lock while moves away from A are recorded as 4 then 2"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def at3 = new java.util.concurrent.CountDownLatch(1)
+        def go3 = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'rev3') {
+                        at3.countDown(); go3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ser3 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev3'.bytes) } }
+        def job3 = Stub(JobScmReference) {
+            getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 3L; getJobSerializer() >> ser3
+        }
+        def fileA = new File(gitdir, 'blah-xyz.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def t3 = new Thread({ try { plugin.serialize(job3, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) } }, 'rev3')
+        t3.start()
+        assert at3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "revision 4 moves away first, then the older revision 2 finishes"
+        plugin.markFileMovedAway(fileA, 4L)
+        plugin.markFileMovedAway(fileA, 2L)
+        go3.countDown()
+        t3.join(30000)
+
+        then: "revision 3 is still older than the strongest removal (4) and writes nothing"
+        !t3.alive
+        failures.get() == null
+        !fileA.exists()
+    }
+
+    def "a plain deletion is not weakened by a later rename record"() {
+        given: "revision 5's writer paused before the lock"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def at = new java.util.concurrent.CountDownLatch(1)
+        def go = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'rev5') {
+                        at.countDown(); go.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev5'.bytes) } }
+        def job = Stub(JobScmReference) {
+            getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 5L; getJobSerializer() >> ser
+        }
+        def fileA = new File(gitdir, 'blah-xyz.xml')
+        def t = new Thread({ try { plugin.serialize(job, 'xml', true, false) } catch (Throwable x) { } }, 'rev5')
+        t.start()
+        assert at.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the file is deleted, then an older rename records a move away"
+        plugin.markFileDeleted(fileA)
+        plugin.markFileMovedAway(fileA, 2L)
+        go.countDown()
+        t.join(30000)
+
+        then: "the deletion still rejects the writer whatever its revision"
+        !t.alive
+        !fileA.exists()
+    }
+
+    def "latest-move entries retire when the writers older than them finish, without plugin-wide quiescence"() {
+        given: "an older writer running while 50 jobs move"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def hold = { String name ->
+            def up = new java.util.concurrent.CountDownLatch(1)
+            def release = new java.util.concurrent.CountDownLatch(1)
+            def t = new Thread({ plugin.asWriter { up.countDown(); release.await(30, java.util.concurrent.TimeUnit.SECONDS) } }, name)
+            t.start()
+            assert up.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            [thread: t, release: release]
+        }
+        def older = hold('older')
+        50.times { int n ->
+            plugin.asWriter { plugin.noteLatestPath("id${n}".toString(), 2L, new File(gitdir, "f${n}.xml")) }
+        }
+        def newer = hold('newer')
+
+        expect: "the older writer still needs the entries"
+        plugin.latestMoveEntryCount() == 50
+
+        when: "the older writer finishes while a newer writer keeps the plugin busy"
+        older.release.countDown()
+        older.thread.join(30000)
+
+        then: "the entries are retired though the plugin never went idle"
+        newer.thread.alive
+        plugin.latestMoveEntryCount() == 0
+
+        cleanup:
+        newer.release.countDown()
+        newer.thread.join(30000)
+    }
+
     def "a superseded rename handler does not delete the export a newer rename wrote"() {
         given: "rename A to B (revision 2) paused at entry, while rename B back to A (revision 3) runs"
         def gitdir = new File(tempdir, 'scm')
