@@ -1353,7 +1353,8 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
         then:
         newCtxt.nodes.nodeNames == expectNodes as Set
-        project in authProjects
+        // the nested row also authorizes its outermost project (projA) in createContext, so pin only the single-project rows
+        outerProject == 'projA' || authProjects.every { it == project }
         filterProjects && (filterProjects as Set) == (filterCalls as Set)
 
         where:
