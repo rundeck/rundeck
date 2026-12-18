@@ -3237,6 +3237,63 @@ class GitExportPluginSpec extends Specification {
         localfile.exists()
     }
 
+    def "a writer targeting a job's old path does not recreate it after the job was deleted at its new path"() {
+        given: "a writer paused while it resolves the job's old path, as after a rename"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        def oldFile = new File(gitdir, 'old-xyz.xml')
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'stale-writer') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                        return oldFile
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'new'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent event = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def writer = new Thread({
+            try { plugin.serialize(jobref, 'xml', true, false) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-writer')
+        writer.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted at its current path, then the writer resumes on the old one"
+        plugin.jobChanged(event, jobref)
+        proceed.countDown()
+        writer.join(30000)
+
+        then: "the old path is not recreated"
+        !writer.alive
+        failures.get() == null
+        !oldFile.exists()
+    }
+
     def "deleting many jobs retains no deletion records when no older writer is running"() {
         given:
         def gitdir = new File(tempdir, 'scm')

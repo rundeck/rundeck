@@ -422,6 +422,12 @@ class BaseGitPlugin {
      *
      * @param jobId the job id
      */
+    private boolean jobDeletedAfter(String jobId, long startedAt) {
+        synchronized (jobStateMap) {
+            (deletedAt.get('job:' + jobId) ?: 0L) > startedAt
+        }
+    }
+
     protected boolean deletedSinceStart(String jobId) {
         Long token = ambientWriteToken.get()
         token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token
@@ -517,11 +523,18 @@ class BaseGitPlugin {
             //revision-counter monitor below, never after
             File target = outfile
             withFileLock(target) {
-                if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt) {
-                    logger.debug("Not writing ${target}: the job file was deleted after this write began")
+                //the job itself may have been deleted (or renamed away) through another path, whose
+                //DELETE took a different stripe: the job-id record covers that case
+                if ((deletedAt.get(target.absolutePath) ?: 0L) > startedAt || jobDeletedAfter(job.id, startedAt)) {
+                    logger.debug("Not writing ${target}: the job or its file was deleted after this write began")
                     return
                 }
                 serializeLocked(job, format, preserveId, useSourceId, target)
+                //a DELETE of the job that completed during the write (under another path's lock)
+                //would otherwise leave this file behind
+                if (jobDeletedAfter(job.id, startedAt)) {
+                    target.delete()
+                }
             }
         } finally {
             if (ambient == null) {
