@@ -4314,7 +4314,6 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
 
         if (nodeFilter || nodeIntersect) {
             // frameworkProject is the outermost execution's project; the parent job's project is in the job data context
-            def parentProject = executionContext.dataContext?.job?.project ?: executionContext.frameworkProject
             newContext = overrideJobReferenceNodeFilter(
                     node,
                     executionContext,
@@ -4325,7 +4324,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                     nodeRankAttribute,
                     nodeRankOrderAscending,
                     nodeIntersect,
-                    useChildNodes && se.project != parentProject ? se.project : null
+                    useChildNodes && se.project != (executionContext.dataContext?.job?.project ?: executionContext.frameworkProject) ? se.project : null
             )
         }
         if(dovalidate){
