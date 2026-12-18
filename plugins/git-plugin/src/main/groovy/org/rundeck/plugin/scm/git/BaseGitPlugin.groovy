@@ -186,12 +186,26 @@ class BaseGitPlugin {
      * @param file the deleted job file
      */
     protected void markFileDeleted(File file) {
+        markDeleted(file.absolutePath)
+    }
+
+    /**
+     * Record, under the job's status-map lock, that a job was deleted, so a status request that began
+     * before this point is recognised as stale (see {@link #beginJobStatusRefresh}).
+     *
+     * @param jobId the deleted job's id
+     */
+    protected void markJobDeleted(String jobId) {
+        markDeleted('job:' + jobId)
+    }
+
+    private void markDeleted(String key) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
             if (activeWriters.isEmpty()) {
-                deletedAt.remove(file.absolutePath)
+                deletedAt.remove(key)
             } else {
-                deletedAt.put(file.absolutePath, epoch)
+                deletedAt.put(key, epoch)
             }
         }
     }
@@ -223,9 +237,25 @@ class BaseGitPlugin {
         try {
             return block.call()
         } finally {
+            //the registration in force now, which restartWriter() may have replaced
+            long current = ambientWriteToken.get()
             ambientWriteToken.remove()
-            endWrite(token)
+            endWrite(current)
         }
+    }
+
+    /**
+     * Replace this thread's {@link #asWriter} registration with a fresh one taken now. For a handler
+     * that has itself just recorded a deletion and then needs to refresh state afterwards: that
+     * later work is not stale with respect to its own deletion.
+     */
+    protected void restartWriter() {
+        Long old = ambientWriteToken.get()
+        if (old == null) {
+            return
+        }
+        ambientWriteToken.set(beginWrite())
+        endWrite(old.longValue())
     }
 
     private long beginWrite() {
@@ -322,8 +352,17 @@ class BaseGitPlugin {
      * Install a job's LOADING placeholder, used by {@link #publishJobStatusIfCurrent} and
      * {@link #abandonJobStatusRefresh} to detect a newer refresh or deletion.
      */
-    protected void beginJobStatusRefresh(String jobId, Map loadingMarker) {
-        jobStateMap[jobId] = loadingMarker
+    protected boolean beginJobStatusRefresh(String jobId, Map loadingMarker) {
+        //checked under the status-map lock DELETE records its deletion under, so a request that began
+        //before the job was deleted cannot install a fresh marker afterwards
+        synchronized (jobStateMap) {
+            Long token = ambientWriteToken.get()
+            if (token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token) {
+                return false
+            }
+            jobStateMap[jobId] = loadingMarker
+            return true
+        }
     }
 
     /**

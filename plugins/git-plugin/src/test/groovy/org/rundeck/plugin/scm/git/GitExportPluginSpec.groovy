@@ -3208,8 +3208,8 @@ class GitExportPluginSpec extends Specification {
 
         when: "the job is deleted completely, then the stale writer resumes"
         plugin.jobChanged(event, jobref)
-        //kept while a writer older than the DELETE is still running
-        assert plugin.deletionRecordCount() == 1
+        //kept while a writer older than the DELETE is still running: one record for the file, one for the job
+        assert plugin.deletionRecordCount() == 2
         //another writer (for a different job) that began after the DELETE finishes while the stale one waits;
         //the record must survive it, including when the stale writer began at epoch zero
         def other = Stub(JobScmReference) {
@@ -3220,7 +3220,7 @@ class GitExportPluginSpec extends Specification {
             getJobSerializer() >> serializer
         }
         plugin.serialize(other, 'xml', true, false)
-        assert plugin.deletionRecordCount() == 1
+        assert plugin.deletionRecordCount() == 2
         proceed.countDown()
         writer.join(30000)
 
@@ -3392,5 +3392,63 @@ class GitExportPluginSpec extends Specification {
         failures.get() == null
         !oldfile.exists()
         newfile.exists()
+    }
+
+    def "a status request that began before a DELETE does not recreate the file or re-cache the job once the DELETE has finished"() {
+        given: "a status request paused in its outer path lookup, before the refresh installs its marker"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j -> real.fileForJob(j) },
+                pathForJob: { r ->
+                    if (Thread.currentThread().name == 'stale-status') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.pathForJob(r)
+                }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobref = Stub(JobScmReference) {
+            getJobName() >> 'blah'
+            getGroupPath() >> ''
+            getId() >> 'xyz'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent delete = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobref
+            getJobReference() >> jobref
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def localfile = new File(gitdir, 'blah-xyz.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def requester = new Thread({
+            try { plugin.getJobStatus(jobref) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-status')
+        requester.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted completely, then the stale request resumes"
+        plugin.jobChanged(delete, jobref)
+        proceed.countDown()
+        requester.join(30000)
+
+        then:
+        !requester.alive
+        failures.get() == null
+        !localfile.exists()
+        plugin.jobStateMap['xyz'] == null
+        plugin.deletionRecordCount() == 0
     }
 }

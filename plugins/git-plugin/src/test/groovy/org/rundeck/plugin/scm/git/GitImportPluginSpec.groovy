@@ -1039,6 +1039,57 @@ class GitImportPluginSpec extends Specification {
         plugin.jobStateMap['123'] == null
     }
 
+    def "a status request that began before a DELETE does not re-track or re-cache the job once the DELETE has finished"() {
+        given: "a status request paused in its outer path lookup, before the refresh installs its marker"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Import config = createTestConfig(gitdir, origindir)
+        Git git = GitExportPluginSpec.createGit(origindir)
+        def commit = GitExportPluginSpec.addCommitFile(origindir, git, 'job1-123.xml', 'blah')
+        git.close()
+        def plugin = new GitImportPlugin(config, [])
+        plugin.initialize(Mock(ScmOperationContext) { getFrameworkProject() >> 'GitImportPluginSpec' })
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        JobScmReference job = null
+        job = Stub(JobScmReference) {
+            getId() >> '123'
+            getJobName() >> {
+                if (Thread.currentThread().name == 'stale-status') {
+                    resolving.countDown()
+                    proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                'job1'
+            }
+            getGroupPath() >> ''
+            getVersion() >> 1L
+            getScmImportMetadata() >> [commitId: commit.name]
+        }
+        plugin.importTracker.trackJobAtPath(job, 'job1-123.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def requester = new Thread({
+            try { plugin.getJobStatus(job, null) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'stale-status')
+        requester.start()
+        assert resolving.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the job is deleted completely, then the stale request resumes"
+        plugin.jobChanged(Stub(JobChangeEvent) {
+            getOriginalJobReference() >> job
+            getJobReference() >> job
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }, job)
+        proceed.countDown()
+        requester.join(30000)
+
+        then:
+        !requester.alive
+        failures.get() == null
+        plugin.importTracker.trackedPath('123') == null
+        plugin.jobStateMap['123'] == null
+        plugin.deletionRecordCount() == 0
+    }
+
     def "a MODIFY_RENAME event invalidates the job's in-flight status refresh marker"() {
         given:
         def gitdir = new File(tempdir, 'scm')

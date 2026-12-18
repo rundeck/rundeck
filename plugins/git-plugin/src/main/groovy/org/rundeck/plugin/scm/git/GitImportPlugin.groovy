@@ -359,7 +359,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         // invalidates this whole refresh, instead of it installing a fresh marker afterwards that
         // passes every ownership check and re-tracks/re-caches the deleted job
         Map loadingMarker = initJobStatus(job)
-        beginJobStatusRefresh(job.id, loadingMarker)
+        if (!beginJobStatusRefresh(job.id, loadingMarker)) {
+            //the job was deleted after this request began: nothing to refresh, track or publish
+            return loadingMarker
+        }
 
         try {
             def previousImportCommit = job.scmImportMetadata?.commitId ? GitUtil.getCommit(
@@ -524,6 +527,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
 
     @Override
     JobImportState getJobStatus(final JobScmReference job, String originalPath) {
+        (JobImportState) asWriter { jobStatus(job, originalPath) }
+    }
+
+    protected JobImportState jobStatus(final JobScmReference job, String originalPath) {
         log.debug("getJobStatus(${job.id},${originalPath})")
         def path = getRelativePathForJob(job)
         if (null == originalPath) {
@@ -562,6 +569,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
 
     @Override
     JobImportState jobChanged(JobChangeEvent event, JobScmReference reference) {
+        (JobImportState) asWriter { handleJobChanged(event, reference) }
+    }
+
+    protected JobImportState handleJobChanged(JobChangeEvent event, JobScmReference reference) {
         def path = getRelativePathForJob(event.originalJobReference)
         def newpath = relativePath(reference)
         if (!isTrackedPath(path) && !isTrackedPath(newpath)) {
@@ -572,7 +583,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         switch (event.eventType) {
             case JobChangeEvent.JobChangeEventType.DELETE:
                 //untrackJob, not untrackPath, to clear every forward mapping the job may hold
-                jobStateMap.remove(reference.id)
+                synchronized (jobStateMap) {
+                    jobStateMap.remove(reference.id)
+                    markJobDeleted(reference.id)
+                }
                 importTracker.untrackJob(reference.id)
 
                 def status = [synch: ImportSynchState.IMPORT_NEEDED]

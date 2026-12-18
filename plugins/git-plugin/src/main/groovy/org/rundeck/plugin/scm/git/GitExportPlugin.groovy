@@ -384,10 +384,13 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                 withFileLock(origfile) {
                     synchronized (jobStateMap) {
                         jobStateMap.remove(exportReference.id)
+                        markJobDeleted(exportReference.id)
                     }
                     deleteFailed = origfile.exists() && !origfile.delete()
                     markFileDeleted(origfile)
                 }
+                //what follows refreshes the status of the job just deleted: not stale by its own deletion
+                restartWriter()
                 if (deleteFailed) {
                     //log, don't throw: the Rundeck job and its DB record are already gone by the
                     //time this runs (ScmService.ExportChangeListener.jobChangeEvent calls
@@ -494,7 +497,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
         //refresh, instead of it installing a fresh marker afterwards that passes every ownership
         //check and recreates the deleted job's file and status
         Map loadingMarker = initJobStatus(job)
-        beginJobStatusRefresh(job.id, loadingMarker)
+        if (!beginJobStatusRefresh(job.id, loadingMarker)) {
+            //the job was deleted after this request began: nothing to refresh, write or publish
+            return loadingMarker
+        }
 
         try {
             def path = relativePath(job)
@@ -626,6 +632,10 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
 
     @Override
     JobState getJobStatus(final JobExportReference job, final String originalPath, final boolean serialize) {
+        (JobState) asWriter { jobStatus(job, originalPath, serialize) }
+    }
+
+    protected JobState jobStatus(final JobExportReference job, final String originalPath, final boolean serialize) {
         if (!inited) {
             return null
         }
