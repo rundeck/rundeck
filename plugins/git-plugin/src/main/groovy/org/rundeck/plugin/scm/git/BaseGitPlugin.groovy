@@ -181,7 +181,9 @@ class BaseGitPlugin {
     private static class MovedAway {
         final long epoch
         final long revision
-        MovedAway(long epoch, long revision) { this.epoch = epoch; this.revision = revision }
+        /** The moved job, or null when unknown; scopes the retained revision to that job's lifecycle. */
+        final String jobId
+        MovedAway(long epoch, long revision, String jobId) { this.epoch = epoch; this.revision = revision; this.jobId = jobId }
     }
     /** Key prefix, in the epoch buckets, of a {@link MovedAway} record. */
     private static final String MOVED_PREFIX = 'mv:'
@@ -223,7 +225,7 @@ class BaseGitPlugin {
      * @param file the deleted job file
      */
     protected void markFileDeleted(File file) {
-        markDeleted(file.absolutePath, null)
+        markDeleted(file.absolutePath, null, null)
     }
 
     /**
@@ -236,7 +238,20 @@ class BaseGitPlugin {
      * @param revision the job version of the rename that removed it
      */
     protected void markFileMovedAway(File file, long revision) {
-        markDeleted(file.absolutePath, revision)
+        markFileMovedAway(file, revision, null)
+    }
+
+    /**
+     * As {@link #markFileMovedAway(File, long)}, naming the moved job. A retained revision is kept only
+     * for the same job and only until that job is deleted: a recreated job restarts its version sequence,
+     * so an older lifecycle's higher revision must not block it.
+     *
+     * @param file the job's old file
+     * @param revision the job version of the rename that removed it
+     * @param jobId the moved job's id, or null if unknown
+     */
+    protected void markFileMovedAway(File file, long revision, String jobId) {
+        markDeleted(file.absolutePath, revision, jobId)
     }
 
     /**
@@ -250,10 +265,10 @@ class BaseGitPlugin {
         synchronized (activeWriters) {
             latestMoves.remove(jobId)
         }
-        markDeleted('job:' + jobId, null)
+        markDeleted('job:' + jobId, null, null)
     }
 
-    private void markDeleted(String key, Long revision) {
+    private void markDeleted(String key, Long revision, String jobId) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
             boolean retain = !activeWriters.isEmpty()
@@ -271,7 +286,10 @@ class BaseGitPlugin {
                 //an older rename finishing late must not lower the strongest retained revision
                 MovedAway old = movedAway.get(key)
                 dropMovedAway(key)
-                movedAway.put(key, new MovedAway(epoch, old == null ? revision : Math.max(old.revision, revision)))
+                //keep the old revision only within one job lifecycle: not across another job, nor past this job's DELETE
+                boolean sameLifecycle = old != null && (old.jobId == null || jobId == null ||
+                        (old.jobId == jobId && (deletedAt.get('job:' + jobId) ?: 0L) <= old.epoch))
+                movedAway.put(key, new MovedAway(epoch, sameLifecycle ? Math.max(old.revision, revision) : revision, jobId))
                 addToBucket(epoch, MOVED_PREFIX + key)
             } else {
                 dropMovedAway(key)
