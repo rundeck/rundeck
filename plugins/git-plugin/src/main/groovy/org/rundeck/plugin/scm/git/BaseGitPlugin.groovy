@@ -177,8 +177,19 @@ class BaseGitPlugin {
     private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
     /** Delete-epoch at which each in-flight {@link #serialize} call began, with a count per epoch. */
     private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
-    /** For a path removed by a rename, the job revision that moved away from it. Cleared with its deletion record. Guarded by {@code activeWriters}. */
-    private final Map<String, Long> movedAwayRevision = new HashMap<>()
+    /** A rename away from a path: when it happened and the highest job revision that moved away. */
+    private static class MovedAway {
+        final long epoch
+        final long revision
+        MovedAway(long epoch, long revision) { this.epoch = epoch; this.revision = revision }
+    }
+    /** Key prefix, in the epoch buckets, of a {@link MovedAway} record. */
+    private static final String MOVED_PREFIX = 'mv:'
+    /**
+     * For a path removed by a rename, the rename record. Kept apart from {@link #deletedAt}, which holds
+     * only genuine deletions, so a rename never changes when a retained DELETE happened. Guarded by {@code activeWriters}.
+     */
+    private final Map<String, MovedAway> movedAway = new HashMap<>()
     /** Most jobs whose newest move is remembered; the least recently noted is dropped beyond this. */
     public static final int MAX_LATEST_MOVES = 1024
     /** A job's newest noted move: its revision and destination path. */
@@ -245,22 +256,42 @@ class BaseGitPlugin {
     private void markDeleted(String key, Long revision) {
         synchronized (activeWriters) {
             long epoch = deleteEpoch.incrementAndGet()
-            if (activeWriters.isEmpty() || revision == null) {
-                movedAwayRevision.remove(key)
-            } else if (!deletedAt.containsKey(key)) {
-                movedAwayRevision.put(key, revision)
-            } else if (movedAwayRevision.containsKey(key)) {
-                //an older rename finishing late must not lower the strongest retained removal revision
-                movedAwayRevision.put(key, Math.max(movedAwayRevision.get(key), revision))
+            boolean retain = !activeWriters.isEmpty()
+            if (revision == null) {
+                //a genuine deletion rejects every earlier writer whatever its revision, so any rename record is redundant
+                dropMovedAway(key)
+                Long previous = retain ? deletedAt.put(key, epoch) : deletedAt.remove(key)
+                if (previous != null) {
+                    removeFromBucket(previous, key)
+                }
+                if (retain) {
+                    addToBucket(epoch, key)
+                }
+            } else if (retain) {
+                //an older rename finishing late must not lower the strongest retained revision
+                MovedAway old = movedAway.get(key)
+                dropMovedAway(key)
+                movedAway.put(key, new MovedAway(epoch, old == null ? revision : Math.max(old.revision, revision)))
+                addToBucket(epoch, MOVED_PREFIX + key)
+            } else {
+                dropMovedAway(key)
             }
-            //else a plain deletion is retained: a rename never weakens it
-            Long previous = activeWriters.isEmpty() ? deletedAt.remove(key) : deletedAt.put(key, epoch)
-            if (previous != null) {
-                removeFromBucket(previous, key)
-            }
-            if (!activeWriters.isEmpty()) {
-                addToBucket(epoch, key)
-            }
+        }
+    }
+
+    private void dropMovedAway(String key) {
+        MovedAway old = movedAway.remove(key)
+        if (old != null) {
+            removeFromBucket(old.epoch, MOVED_PREFIX + key)
+        }
+    }
+
+    /** Drop one retained record. Caller holds the {@code activeWriters} monitor. */
+    private void retire(String key) {
+        if (key.startsWith(MOVED_PREFIX)) {
+            movedAway.remove(key.substring(MOVED_PREFIX.length()))
+        } else {
+            deletedAt.remove(key)
         }
     }
 
@@ -292,7 +323,9 @@ class BaseGitPlugin {
 
     /** Number of deletion records currently retained, for tests. */
     protected int deletionRecordCount() {
-        deletedAt.size()
+        synchronized (activeWriters) {
+            deletedAt.size() + movedAway.size()
+        }
     }
 
     /** Token of the writer registration held by the current thread's {@link #asWriter} call, if any. */
@@ -359,7 +392,7 @@ class BaseGitPlugin {
             Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
             //only the buckets that became eligible are visited, not every retained record
             Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
-            eligible.values().each { Set<String> keys -> keys.each { deletedAt.remove(it); movedAwayRevision.remove(it) } }
+            eligible.values().each { Set<String> keys -> keys.each { retire(it) } }
             eligible.clear()
         }
     }
@@ -525,33 +558,33 @@ class BaseGitPlugin {
     }
 
     /**
-     * True when the file's deletion record is newer than the writer's start, unless the record came from a
-     * rename away from this path at an older revision than the one being written.
+     * True when the file was deleted after the writer began, or the job's revision being written is the same
+     * as or older than one that moved away from this path after the writer began.
      */
     private boolean fileDeletedAfter(File target, JobExportReference job, long startedAt) {
         String key = target.absolutePath
-        if ((deletedAt.get(key) ?: 0L) <= startedAt) {
-            return false
+        if ((deletedAt.get(key) ?: 0L) > startedAt) {
+            return true
         }
-        Long movedAt
+        MovedAway moved
         synchronized (activeWriters) {
-            movedAt = movedAwayRevision.get(key)
+            moved = movedAway.get(key)
         }
-        return movedAt == null || ((Number) job.version).longValue() <= movedAt.longValue()
+        return moved != null && moved.epoch > startedAt && ((Number) job.version).longValue() <= moved.revision
     }
 
     /**
-     * True when the job has since moved to a newer destination than the one this write targets, so a
-     * delayed handler for an older move cannot recreate its obsolete destination even after the removal
-     * record for it was retired.
+     * True when the job's revision being written is older than its newest noted move, wherever the write
+     * lands: a delayed handler or writer for an older revision cannot recreate an obsolete destination or
+     * overwrite the newest export, even after the removal records for them were retired.
      */
-    private boolean supersededByNewerMove(File target, JobExportReference job) {
+    private boolean supersededByNewerMove(JobExportReference job) {
         if (job.version == null) {
             return false
         }
         synchronized (activeWriters) {
             LatestMove latest = latestMoves.get(job.id)
-            latest != null && ((Number) job.version).longValue() < latest.revision && target.absolutePath != latest.path
+            latest != null && ((Number) job.version).longValue() < latest.revision
         }
     }
 
@@ -658,7 +691,7 @@ class BaseGitPlugin {
             withFileLock(target) {
                 //the job itself may have been deleted (or renamed away) through another path, whose
                 //DELETE took a different stripe: the job-id record covers that case
-                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt) || supersededByNewerMove(target, job)) {
+                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt) || supersededByNewerMove(job)) {
                     logger.debug("Not writing ${target}: the job or its file was deleted after this write began")
                     return
                 }

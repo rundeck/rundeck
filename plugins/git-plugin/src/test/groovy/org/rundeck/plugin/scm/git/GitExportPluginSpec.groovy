@@ -3669,6 +3669,88 @@ class GitExportPluginSpec extends Specification {
         plugin.latestMoveEntryCount() == 0
     }
 
+    def "a rename record does not advance a retained DELETE record, so a newer revision written after the recreation is not blocked"() {
+        given: "an older writer keeps A's deletion record retained, and a revision 3 writer began after the recreation"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def holding = new java.util.concurrent.CountDownLatch(1)
+        def releaseHolder = new java.util.concurrent.CountDownLatch(1)
+        def holder = new Thread({ plugin.asWriter { holding.countDown(); releaseHolder.await(30, java.util.concurrent.TimeUnit.SECONDS) } }, 'holder')
+        holder.start()
+        assert holding.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        def fileA = new File(gitdir, 'blah-xyz.xml')
+        plugin.markFileDeleted(fileA)
+
+        def at3 = new java.util.concurrent.CountDownLatch(1)
+        def go3 = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'rev3') {
+                        at3.countDown(); go3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ser3 = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write('rev3'.bytes) } }
+        def job3 = Stub(JobScmReference) {
+            getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> 3L; getJobSerializer() >> ser3
+        }
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def t3 = new Thread({ try { plugin.serialize(job3, 'xml', true, false) } catch (Throwable x) { failures.compareAndSet(null, x) } }, 'rev3')
+        t3.start()
+        assert at3.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "revision 2's rename away from A is recorded after the revision 3 writer began, then it resumes"
+        plugin.markFileMovedAway(fileA, 2L)
+        go3.countDown()
+        t3.join(30000)
+
+        then: "the revision 3 write is accepted: only a rename at revision 3 or later could block it"
+        !t3.alive
+        failures.get() == null
+        fileA.text == 'rev3'
+
+        cleanup:
+        releaseHolder.countDown()
+        holder.join(30000)
+    }
+
+    def "a writer older than the newest move is rejected even at the newest destination"() {
+        given:
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def fileA = new File(gitdir, 'blah-xyz.xml')
+        def ref = { long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> 'blah'; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        plugin.asWriter { plugin.noteLatestPath('xyz', 3L, fileA) }
+
+        when: "an older revision writes to the newest destination"
+        plugin.serialize(ref(1L), 'xml', true, false)
+
+        then: "it is rejected"
+        !fileA.exists()
+
+        when: "the newest revision writes there"
+        plugin.serialize(ref(3L), 'xml', true, false)
+
+        then: "it is accepted"
+        fileA.text == 'rev3'
+    }
+
     def "latest-move entries are bounded"() {
         given:
         def gitdir = new File(tempdir, 'scm')
