@@ -3614,6 +3614,61 @@ class GitExportPluginSpec extends Specification {
         fileC.text == 'rev3'
     }
 
+    def "a rename paused before a DELETE and recreation does not remove the recreated job's file or restore its move record"() {
+        given: "a rename A to B (version 10) paused in its first file lookup"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def entered = new java.util.concurrent.CountDownLatch(1)
+        def release = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j ->
+                    if (Thread.currentThread().name == 'stale-rename') {
+                        entered.countDown(); release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.fileForJob(j)
+                },
+                pathForJob: { r -> real.pathForJob(r) }
+        ] as JobFileMapper
+        def ref = { String name, long ver ->
+            def ser = Stub(JobSerializer) { serialize(_, _, _, _) >> { args -> args[1].write("rev${ver}".bytes) } }
+            Stub(JobScmReference) {
+                getJobName() >> name; getGroupPath() >> ''; getId() >> 'xyz'; getVersion() >> ver; getJobSerializer() >> ser
+            }
+        }
+        def a9 = ref('a', 9); def b10 = ref('b', 10)
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def rename = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> a9
+            getJobReference() >> b10
+            getEventType() >> JobChangeEvent.JobChangeEventType.MODIFY_RENAME
+        }
+        def t = new Thread({ try { plugin.jobChanged(rename, b10) } catch (Throwable x) { failures.compareAndSet(null, x) } }, 'stale-rename')
+        t.start()
+        assert entered.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        def fileA = new File(gitdir, 'a-xyz.xml')
+
+        when: "the job is deleted and recreated at A (versions restart), then the stale rename resumes"
+        plugin.jobChanged(Stub(JobChangeEvent) {
+            getOriginalJobReference() >> a9
+            getJobReference() >> a9
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }, a9)
+        fileA.text = 'recreated'
+        release.countDown()
+        t.join(30000)
+
+        then: "the recreated job's file is untouched and no stale move record survives"
+        !t.alive
+        failures.get() == null
+        fileA.text == 'recreated'
+        plugin.latestMoveEntryCount() == 0
+    }
+
     def "latest-move entries are bounded"() {
         given:
         def gitdir = new File(tempdir, 'scm')

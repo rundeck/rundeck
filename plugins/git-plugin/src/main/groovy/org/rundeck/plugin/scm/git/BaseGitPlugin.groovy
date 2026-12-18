@@ -492,13 +492,22 @@ class BaseGitPlugin {
      * @param jobId the job
      * @param revision the job version of the move
      * @param file the move's destination
+     * @return false, recording nothing, when the job was deleted after the calling writer began
      */
-    protected void noteLatestPath(String jobId, long revision, File file) {
-        synchronized (activeWriters) {
-            LatestMove current = latestMoves.get(jobId)
-            if (current == null || revision >= current.revision) {
-                latestMoves.put(jobId, new LatestMove(revision, file.absolutePath))
+    protected boolean noteLatestPath(String jobId, long revision, File file) {
+        //the status-map lock, as DELETE holds while it records the deletion and drops the record, so a
+        //handler that began before the DELETE cannot restore a record the DELETE just removed
+        synchronized (jobStateMap) {
+            if (deletedSinceStart(jobId)) {
+                return false
             }
+            synchronized (activeWriters) {
+                LatestMove current = latestMoves.get(jobId)
+                if (current == null || revision >= current.revision) {
+                    latestMoves.put(jobId, new LatestMove(revision, file.absolutePath))
+                }
+            }
+            return true
         }
     }
 
