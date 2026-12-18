@@ -484,7 +484,8 @@ class BaseGitPlugin {
      */
     protected void initializeJobStatusIfAbsent(String jobId, Map initialStatus) {
         synchronized (jobStateMap) {
-            if (!jobStateMap.containsKey(jobId)) {
+            //a job deleted after the calling bulk registration began must not get its placeholder back
+            if (!jobStateMap.containsKey(jobId) && !deletedSinceStart(jobId)) {
                 jobStateMap[jobId] = initialStatus
             }
         }

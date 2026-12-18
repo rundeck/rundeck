@@ -3578,6 +3578,82 @@ class GitExportPluginSpec extends Specification {
         !fileB.exists()
     }
 
+    def "a bulk status load does not restore the placeholder of a job deleted while init was constructing it"() {
+        given: "a bulk load whose init is paused while building the second job's placeholder"
+        def gitdir = new File(tempdir, 'scm')
+        def origindir = new File(tempdir, 'origin')
+        Export config = createTestConfig(gitdir, origindir)
+        createGit(origindir).close()
+        def plugin = new GitExportPlugin(config)
+        plugin.initialize(Mock(ScmOperationContext))
+        def resolving = new java.util.concurrent.CountDownLatch(1)
+        def proceed = new java.util.concurrent.CountDownLatch(1)
+        def real = plugin.mapper
+        plugin.mapper = [
+                fileForJob: { j -> real.fileForJob(j) },
+                pathForJob: { r ->
+                    if (Thread.currentThread().name == 'batch' && r.id == 'aaa') {
+                        resolving.countDown()
+                        proceed.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    real.pathForJob(r)
+                }
+        ] as JobFileMapper
+        def serializer = Stub(JobSerializer) {
+            serialize(_, _, _, _) >> { args -> args[1].write('data'.bytes) }
+        }
+        def jobA = Stub(JobScmReference) {
+            getJobName() >> 'first'
+            getGroupPath() >> ''
+            getId() >> 'aaa'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        def jobB = Stub(JobScmReference) {
+            getJobName() >> 'second'
+            getGroupPath() >> ''
+            getId() >> 'bbb'
+            getVersion() >> 1
+            getJobSerializer() >> serializer
+        }
+        JobChangeEvent delete = Stub(JobChangeEvent) {
+            getOriginalJobReference() >> jobB
+            getJobReference() >> jobB
+            getEventType() >> JobChangeEvent.JobChangeEventType.DELETE
+        }
+        def fileB = new File(gitdir, 'second-bbb.xml')
+        def failures = new java.util.concurrent.atomic.AtomicReference<Throwable>()
+        def jobs = [jobA, jobB]
+        def initing = new java.util.concurrent.CountDownLatch(1)
+        def go = new java.util.concurrent.CountDownLatch(1)
+        def slowB = Stub(JobScmReference) {
+            getJobName() >> 'second'
+            getGroupPath() >> ''
+            getId() >> 'bbb'
+            getVersion() >> { if (Thread.currentThread().name == 'batch') { initing.countDown(); go.await(30, java.util.concurrent.TimeUnit.SECONDS) }; 1 }
+            getJobSerializer() >> serializer
+        }
+        def slowJobs = [jobA, slowB]
+        def init = new Thread({
+            try { plugin.initJobsStatus(slowJobs) } catch (Throwable t) { failures.compareAndSet(null, t) }
+        }, 'batch')
+        init.start()
+        assert initing.await(30, java.util.concurrent.TimeUnit.SECONDS)
+
+        when: "the second job is deleted while its placeholder is being built, then init resumes and the refresh runs"
+        plugin.jobChanged(delete, jobB)
+        go.countDown()
+        init.join(30000)
+        plugin.refreshJobsStatus(slowJobs)
+
+        then: "no placeholder or file for the deleted job remains"
+        !init.alive
+        failures.get() == null
+        plugin.jobStateMap['bbb'] == null
+        !fileB.exists()
+        plugin.deletionRecordCount() == 0
+    }
+
     def "a bulk status load does not recreate a job deleted between init and its refresh"() {
         given: "a bulk load whose init has run"
         def gitdir = new File(tempdir, 'scm')

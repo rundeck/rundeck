@@ -866,8 +866,10 @@ class GitImportPlugin extends BaseGitPlugin implements ScmImportPlugin {
         bulkStatusLoadingJobs = jobs
         beginBulkWrite()
         try {
-            jobs.each { job ->
-                initializeJobStatusIfAbsent(job.id, initJobStatus(job))
+            asBulkWriter {
+                jobs.each { job ->
+                    initializeJobStatusIfAbsent(job.id, initJobStatus(job))
+                }
             }
         } catch (Throwable t) {
             //don't leave the project stuck LOADING forever if the bulk sequence never reaches
