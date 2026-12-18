@@ -205,6 +205,62 @@ class MarkdownCodecSpec extends Specification {
         rendered.contains('more')
     }
 
+    def "br inside a table cell renders as a line break"() {
+        given:
+        String md = '| A | B |\n|---|---|\n| one<br/>two | x<br />y<BR>z |'
+
+        when:
+        String rendered = MarkdownCodec.decodeStr(md)
+
+        then:
+        rendered.contains('one<br />two')
+        rendered.contains('x<br />y<br />z')
+        !rendered.contains('&lt;br')
+    }
+
+    def "br outside a table renders as a line break"() {
+        when:
+        String inline = MarkdownCodec.decodeStr('line one<br>line two')
+        String block = MarkdownCodec.decodeStr('para\n\n<br/>\n\nnext')
+
+        then:
+        inline.contains('line one<br />line two')
+        block.contains('<br />')
+        !inline.contains('&lt;br')
+        !block.contains('&lt;br')
+    }
+
+    /**
+     * Scope: only a tag that is the whole HTML literal -- inline in a table cell or paragraph, or
+     * alone in its own block -- becomes a line break. A br inside a larger multi-line HTML block (no blank
+     * line separating it from adjacent text) is deliberately out of scope and stays escaped, like any other
+     * raw HTML. Authors separate such a br from surrounding text with a blank line.
+     */
+    def "br inside a larger multi-line HTML block is out of scope and stays escaped"() {
+        when:
+        String rendered = MarkdownCodec.decodeStr(input)
+
+        then:
+        rendered.contains('&lt;br')
+        !rendered.contains('<br />')
+
+        where:
+        input << ['<br/>\ntext', 'text\n\n<br/>\nmore text', '<br/>\none<br/>two']
+    }
+
+    @Unroll
+    def "br variant #literal is still escaped in a paragraph and in a table cell"() {
+        expect:
+        ['a %s b', '| A |\n|---|\n| x %s y |'].each { String wrapper ->
+            String rendered = MarkdownCodec.decodeStr(wrapper.replace('%s', literal))
+            assert rendered.contains('&lt;br')
+            assert !rendered.contains('<br />')
+        }
+
+        where:
+        literal << ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>', '<br  />', '<br\t>', '<br >']
+    }
+
     @Unroll
     def "isCommentOnly returns #expected for literal #literal"() {
         expect:
