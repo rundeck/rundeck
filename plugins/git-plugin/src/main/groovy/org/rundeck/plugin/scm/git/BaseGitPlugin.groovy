@@ -30,6 +30,8 @@ import org.eclipse.jgit.api.RebaseResult
 import org.eclipse.jgit.api.Status
 import org.eclipse.jgit.api.TransportCommand
 import org.eclipse.jgit.api.TransportConfigCallback
+import org.eclipse.jgit.api.errors.GitAPIException
+import org.eclipse.jgit.api.errors.JGitInternalException
 import org.eclipse.jgit.errors.TransportException
 import org.eclipse.jgit.diff.RawTextComparator
 import org.eclipse.jgit.lib.BranchConfig
@@ -156,17 +158,6 @@ class BaseGitPlugin {
      */
     private final Object[] fileLocks = (0..<FILE_LOCK_STRIPES).collect { new Object() } as Object[]
 
-    /**
-     * Run a block while holding the lock stripe for a job file, so a caller can make a decision and
-     * the file change that depends on it one atomic step with respect to other callers locking the
-     * same file (for example a refresh's ownership check plus write, and a DELETE). Reentrant. Lock
-     * order: this stripe lock first, then any revision-counter monitor taken inside
-     * {@link #serialize}, never the reverse.
-     *
-     * @param file the job file
-     * @param block work to run under the lock
-     * @return the block's result
-     */
     /** Bumped on every file deletion; a writer captures it before it starts and compares under the lock. */
     private final AtomicLong deleteEpoch = new AtomicLong()
     /**
@@ -463,6 +454,17 @@ class BaseGitPlugin {
         }
     }
 
+    /**
+     * Run a block while holding the lock stripe for a job file, so a caller can make a decision and
+     * the file change that depends on it one atomic step with respect to other callers locking the
+     * same file (for example a refresh's ownership check plus write, and a DELETE). Reentrant. Lock
+     * order: this stripe lock first, then any revision-counter monitor taken inside
+     * {@link #serialize}, never the reverse.
+     *
+     * @param file the job file
+     * @param block work to run under the lock
+     * @return the block's result
+     */
     protected Object withFileLock(File file, Closure block) {
         synchronized (fileLocks[(file.hashCode() & Integer.MAX_VALUE) % FILE_LOCK_STRIPES]) {
             return block.call()
@@ -530,12 +532,6 @@ class BaseGitPlugin {
         }
     }
 
-    /**
-     * True when the job was deleted after the calling thread's {@link #asWriter} registration began.
-     * Call under the {@code jobStateMap} lock for a decision that must be atomic with DELETE.
-     *
-     * @param jobId the job id
-     */
     /**
      * Note the destination of a job's move at the given revision. Only the newest revision seen is kept
      * (see {@link #latestMoves} for how long).
@@ -606,12 +602,24 @@ class BaseGitPlugin {
         }
     }
 
+    /**
+     * True when the job was deleted after a writer that began at {@code startedAt}.
+     *
+     * @param jobId the job id
+     * @param startedAt the delete epoch the writer captured when it began
+     */
     private boolean jobDeletedAfter(String jobId, long startedAt) {
         synchronized (jobStateMap) {
             (deletedAt.get('job:' + jobId) ?: 0L) > startedAt
         }
     }
 
+    /**
+     * True when the job was deleted after the calling thread's {@link #asWriter} registration began.
+     * Call under the {@code jobStateMap} lock for a decision that must be atomic with DELETE.
+     *
+     * @param jobId the job id
+     */
     protected boolean deletedSinceStart(String jobId) {
         Long token = ambientWriteToken.get()
         token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token
@@ -1594,6 +1602,11 @@ class BaseGitPlugin {
             if (type.isInstance(current)) {
                 return true
             }
+            //a redacted failure no longer has the original cause, but remembers what it was
+            if (current instanceof GitFailureException &&
+                    ((GitFailureException) current).causeTypes.any { type.isAssignableFrom(it) }) {
+                return true
+            }
             current = current.cause
         }
         return false
@@ -1637,64 +1650,81 @@ class BaseGitPlugin {
         return false
     }
 
+    /** Git failure types a caller classifies a wrapped failure by; see {@link GitFailureException}. */
+    private static final List<Class<? extends Throwable>> CLASSIFIED_CAUSES = [
+            JGitInternalException, GitAPIException, TransportException
+    ]
+
     /**
-     * Rebuilds {@code original} as a new instance of its exact runtime class, but with
-     * {@code redactedMessage} instead of its own (possibly credential-bearing) message - so
-     * {@link #causedBy} can still classify this cause's type (JGit's own exception classes - e.g.
-     * {@code TransportException}, {@code JGitInternalException} - all expose a {@code (String)}
-     * constructor for this), as {@code clusterFixJobs()}/{@code keepClusterPullFailure()} need to,
-     * without the original message (or its own further causes) surviving. Returns {@code null}
-     * when the type can't be safely reconstructed this way; a lost cause is still safer than a
-     * leaked credential.
-     * <p>
-     * Copies {@code original}'s stack trace onto the rebuilt instance - a fresh exception would
-     * otherwise carry this method's own call stack instead of pointing at the real failure site,
-     * which is exactly what cluster-fix failures need to be diagnosable. This is safe to copy
-     * unredacted: a {@code StackTraceElement} is class/method/file/line only, never message text,
-     * so it can't carry the credential the rest of this method exists to strip. The original's own
-     * further {@link Throwable#getCause() cause} is deliberately left behind rather than chained
-     * on, since it wasn't redacted and may itself still carry the credential.
+     * A failure wrapper that records which of {@link #CLASSIFIED_CAUSES} its original cause was, so
+     * {@link #causedBy} can still classify it after the cause was replaced by a {@link RedactedCause}.
+     * Only those types are preserved, which are the ones callers ask about.
      */
-    private static Throwable redactedCauseOf(Throwable original, String redactedMessage) {
-        if (original == null) {
-            return null
+    static class GitFailureException extends ScmPluginException {
+        final Set<Class<? extends Throwable>> causeTypes
+
+        GitFailureException(String message, Throwable cause, Set<Class<? extends Throwable>> causeTypes) {
+            super(message, cause)
+            this.causeTypes = causeTypes
         }
-        try {
-            Throwable rebuilt = original.class.getDeclaredConstructor(String).newInstance(redactedMessage)
-            rebuilt.setStackTrace(original.stackTrace)
-            return rebuilt
-        } catch (Throwable ignored) {
-            return null
+    }
+
+    /**
+     * Stands in for a cause whose own message carried a credential: keeps the original's type name and
+     * stack trace (a stack trace holds class, method, file and line only, never message text) but not
+     * its message or its own causes.
+     */
+    static class RedactedCause extends Exception {
+        RedactedCause(String message, StackTraceElement[] stackTrace) {
+            super(message, null, false, true)
+            setStackTrace(stackTrace)
+        }
+    }
+
+    /** Result of {@link #redact}: the safe text, whether anything was redacted, and the cause to keep. */
+    private static class Redaction {
+        String actionText
+        String detail
+        boolean redacted
+        Throwable cause
+        Set<Class<? extends Throwable>> causeTypes
+
+        String getLine() {
+            "${actionText}: ${detail}"
+        }
+    }
+
+    /**
+     * Redact URL user info from an action and its failure. When anything anywhere in the failure's
+     * cause/suppressed graph carried it, the original throwable must not be logged or retained (its
+     * message or stack trace would print the credential), so a {@link RedactedCause} replaces it.
+     */
+    private static Redaction redact(String action, Exception error) {
+        Redaction r = new Redaction(actionText: redactUserInfo(action), detail: redactUserInfo(error?.message))
+        r.redacted = r.actionText != action || r.detail != error?.message || carriesUserInfo(error)
+        r.causeTypes = CLASSIFIED_CAUSES.findAll { causedBy(error, it) } as Set
+        r.cause = !r.redacted || error == null ? error :
+                new RedactedCause("${error.class.name}: ${r.detail}", error.stackTrace)
+        return r
+    }
+
+    /**
+     * Log a failure line, passing the throwable only when nothing was redacted: otherwise its own
+     * (unredacted) message or stack trace would print the credential the line just hid.
+     */
+    private void logFailure(boolean warn, Redaction r, Exception error) {
+        if (warn) {
+            r.redacted ? logger.warn(r.line) : logger.warn(r.line, error)
+        } else {
+            r.redacted ? logger.debug(r.line) : logger.debug(r.line, error)
         }
     }
 
     ScmPluginException remoteAccessFailure(String action, Exception error, String branchName = branch) {
         String safe = GitTransportErrors.userFacing(error, branchName)
-        String actionText = redactUserInfo(action)
-        String detail = redactUserInfo(error?.message)
-        String line = "${actionText}: ${detail}"
-        boolean redacted = actionText != action || detail != error?.message || carriesUserInfo(error)
-        //same reason as the logger split below: an unredacted cause survives on this exception
-        //even when its own message is clean - any caller logging it with log.error(msg, e) prints
-        //the cause's own message via the stack trace's "Caused by:" line, undoing the redaction.
-        //reconstruct the same type with the redacted message rather than dropping it outright, so
-        //clusterFixJobs()/keepClusterPullFailure()'s causedBy(e, JGitInternalException/
-        //GitAPIException/TransportException) checks still work on a redacted failure
-        Throwable cause = redacted ? redactedCauseOf(error, detail) : error
-        if (safe != null) {
-            if (redacted) {
-                logger.warn(line)
-            } else {
-                logger.warn(line, error)
-            }
-            return new ScmPluginException(safe, cause)
-        }
-        if (redacted) {
-            logger.debug(line)
-        } else {
-            logger.debug(line, error)
-        }
-        return new ScmPluginException("${actionText}: ${detail}", cause)
+        Redaction r = redact(action, error)
+        logFailure(safe != null, r, error)
+        return new GitFailureException(safe ?: r.line, r.cause, r.causeTypes)
     }
 
     /**
@@ -1705,19 +1735,9 @@ class BaseGitPlugin {
      * it as a remote-access problem to the user.
      */
     ScmPluginException localIoFailure(String action, Exception error) {
-        String actionText = redactUserInfo(action)
-        String detail = redactUserInfo(error?.message)
-        String line = "${actionText}: ${detail}"
-        //only pass the throwable to the logger when nothing was actually redacted - otherwise its
-        //own (unredacted) message/stack trace would print the very credentials line just hid
-        boolean redacted = actionText != action || detail != error?.message || carriesUserInfo(error)
-        if (redacted) {
-            logger.warn(line)
-        } else {
-            logger.warn(line, error)
-        }
-        //same reason, and same reconstruct-don't-drop approach, as remoteAccessFailure above
-        return new ScmPluginException(line, redacted ? redactedCauseOf(error, detail) : error)
+        Redaction r = redact(action, error)
+        logFailure(true, r, error)
+        return new GitFailureException(r.line, r.cause, r.causeTypes)
     }
 
     /**

@@ -17,7 +17,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Bounded soak/concurrency checks for the plugin repository lifecycle (RUN-4881), run against a
+ * Bounded soak/concurrency checks for the plugin repository lifecycle, run against a
  * local repository used as the remote. They assert that repeatedly creating, using and cleaning up
  * a plugin does not leak file descriptors, and that concurrent status reads do not fail or hang.
  * Real SSH remotes and multi-hour heap soaks cannot run in a unit test and stay manual validation.

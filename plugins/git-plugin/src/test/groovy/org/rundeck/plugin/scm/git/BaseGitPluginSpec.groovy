@@ -945,10 +945,10 @@ class BaseGitPluginSpec extends Specification {
         ]
     }
 
-    def "remoteAccessFailure reconstructs a sensitive-transport error's cause with the credential redacted"() {
+    def "remoteAccessFailure replaces a sensitive-transport error's cause with a redacted one and keeps its classification"() {
         given: "the exception's own message is already safe (GitTransportErrors' generic message)," +
-                " but its cause must not leak the credential either - while still being the same" +
-                " exception type, since clusterFixJobs()/keepClusterPullFailure() classify a pull" +
+                " but its cause must not leak the credential either - while causedBy() can still" +
+                " classify it, since clusterFixJobs()/keepClusterPullFailure() classify a pull" +
                 " failure by walking causedBy(e, JGitInternalException/GitAPIException) on this chain"
         def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
         plugin.branch = 'main'
@@ -962,17 +962,19 @@ class BaseGitPluginSpec extends Specification {
         then:
         failure.message == GitTransportErrors.GENERIC_ACCESS_MESSAGE
         failure.cause != null
-        failure.cause.class == leaked.class
         !failure.cause.is(leaked)
+        failure.cause.message.startsWith(leaked.class.name)
         !failure.cause.message.contains('secret')
-        //the real failure site, not wherever the reconstruction itself happened to run
+        //the real failure site, not wherever the redaction itself happened to run
         failure.cause.stackTrace == leaked.stackTrace
+        BaseGitPlugin.causedBy(failure, org.eclipse.jgit.errors.TransportException)
+        BaseGitPlugin.causedBy(failure, org.eclipse.jgit.api.errors.GitAPIException) == false
     }
 
-    def "remoteAccessFailure reconstructs a non-transport error's cause with the credential redacted"() {
+    def "remoteAccessFailure replaces a non-transport error's cause with a redacted one"() {
         given: "a failure GitTransportErrors doesn't replace (safe == null), so the exception's own" +
-                " message is the redacted one built here - the cause must match it, and stay the" +
-                " same exception type, rather than carrying the raw text or being dropped entirely"
+                " message is the redacted one built here - the cause must match it, rather than" +
+                " carrying the raw text or being dropped entirely"
         def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
         plugin.branch = 'main'
         def leaked = new Exception('fatal: repository https://user:secret@example.com/repo.git not found')
@@ -983,15 +985,14 @@ class BaseGitPluginSpec extends Specification {
         then:
         !failure.message.contains('secret')
         failure.cause != null
-        failure.cause.class == leaked.class
         !failure.cause.is(leaked)
         !failure.cause.message.contains('secret')
         failure.cause.stackTrace == leaked.stackTrace
     }
 
-    def "remoteAccessFailure drops the cause when its type has no (String) constructor to redact it with"() {
-        given: "an exception type that can't be rebuilt with a redacted message - dropping the" +
-                " cause entirely is still safer than keeping the credential-bearing original"
+    def "remoteAccessFailure redacts the cause whatever its type, with no constructor needed"() {
+        given: "an exception type with no (String) constructor: the redacted cause does not depend on" +
+                " rebuilding the original, so it is still replaced and never the credential-bearing original"
         def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
         plugin.branch = 'main'
         def leaked = new NoStringCtorException()
@@ -1001,7 +1002,9 @@ class BaseGitPluginSpec extends Specification {
 
         then:
         !failure.message.contains('secret')
-        failure.cause == null
+        failure.cause != null
+        !failure.cause.is(leaked)
+        !failure.cause.message.contains('secret')
     }
 
     def "a clone whose config.save() fails closes the repository, clears state and keeps the I/O error"() {
@@ -1046,7 +1049,7 @@ class BaseGitPluginSpec extends Specification {
         base.deleteDir()
     }
 
-    def "localIoFailure reconstructs the cause with the credential redacted"() {
+    def "localIoFailure replaces the cause with a redacted one"() {
         given:
         def plugin = new BaseGitPlugin(new Common(rawInput: [:]))
         def leaked = new java.io.IOException('fatal: repository https://user:secret@example.com/repo.git not found')
@@ -1057,7 +1060,6 @@ class BaseGitPluginSpec extends Specification {
         then:
         !failure.message.contains('secret')
         failure.cause != null
-        failure.cause.class == leaked.class
         !failure.cause.is(leaked)
         !failure.cause.message.contains('secret')
         failure.cause.stackTrace == leaked.stackTrace

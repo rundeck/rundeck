@@ -441,21 +441,23 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                     //a job deleted after this handler began (and maybe recreated since) has nothing to move: the
                     //recreated job's source file must not be removed by this stale rename
                     boolean live = noteLatestPath(exportReference.id, revision, outfile)
-                    if (live) withFileLock(origfile) {
-                        //this handler's source is the newest destination of the job (a later move landed
-                        //there): removing it would delete the newest export. Any other source is obsolete
-                        //and is removed even when a newer move has already finished.
-                        //the guard, the removal and the removal record are one step under the status-map lock
-                        //(which DELETE holds when it records the job's deletion), so a DELETE and a recreated
-                        //job's writer cannot slip in between and then meet a stale removal record
-                        //ponytail: one unlink under the status-map lock; split it if file I/O there ever shows up
-                        synchronized (jobStateMap) {
-                            if (deletedSinceStart(exportReference.id) || isLatestPath(exportReference.id, origfile)) {
-                                return
+                    if (live) {
+                        withFileLock(origfile) {
+                            //this handler's source is the newest destination of the job (a later move landed
+                            //there): removing it would delete the newest export. Any other source is obsolete
+                            //and is removed even when a newer move has already finished.
+                            //the guard, the removal and the removal record are one step under the status-map lock
+                            //(which DELETE holds when it records the job's deletion), so a DELETE and a recreated
+                            //job's writer cannot slip in between and then meet a stale removal record
+                            //ponytail: one unlink under the status-map lock; split it if file I/O there ever shows up
+                            synchronized (jobStateMap) {
+                                if (deletedSinceStart(exportReference.id) || isLatestPath(exportReference.id, origfile)) {
+                                    return
+                                }
+                                jobStateMap.remove(exportReference.id)
+                                origfile.delete()
+                                markFileMovedAway(origfile, revision, exportReference.id)
                             }
-                            jobStateMap.remove(exportReference.id)
-                            origfile.delete()
-                            markFileMovedAway(origfile, revision, exportReference.id)
                         }
                     }
                 }
@@ -737,23 +739,23 @@ class GitExportPlugin extends BaseGitPlugin implements ScmExportPlugin {
                 withFileLock(mapper.fileForJob(job)) {
                     if (deletedSinceStart(job.id)) {
                         return
-                }
-                def storedCommitId = ((JobScmReference)job).scmImportMetadata?.commitId
-                def path = getRelativePathForJob(job)
-                def commitId = lastCommitForPath(path)
-
-                if (storedCommitId != null && commitId == null) {
-                    //file to delete-pull
-                    git.rm().addFilepattern(path).call()
-                    retSt.deleted.add(path)
-                    refreshJobCache.add(job)
-                } else if (storedCommitId != null && commitId?.name != storedCommitId) {
-                    if (toPull) {
-                        git.checkout().addPath(path).call()
                     }
-                    retSt.restored.add(job)
-                    refreshJobCache.add(job)
-                }
+                    def storedCommitId = ((JobScmReference)job).scmImportMetadata?.commitId
+                    def path = getRelativePathForJob(job)
+                    def commitId = lastCommitForPath(path)
+
+                    if (storedCommitId != null && commitId == null) {
+                        //file to delete-pull
+                        git.rm().addFilepattern(path).call()
+                        retSt.deleted.add(path)
+                        refreshJobCache.add(job)
+                    } else if (storedCommitId != null && commitId?.name != storedCommitId) {
+                        if (toPull) {
+                            git.checkout().addPath(path).call()
+                        }
+                        retSt.restored.add(job)
+                        refreshJobCache.add(job)
+                    }
                 }
             }
 
