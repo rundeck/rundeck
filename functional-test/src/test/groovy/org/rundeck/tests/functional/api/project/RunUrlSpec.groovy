@@ -23,7 +23,7 @@ class RunUrlSpec extends BaseContainer{
         def mapper = new ObjectMapper()
 
         when: "should fail with no url param"
-        def noParamsResponse = client.doGetAcceptAll("/project/$projectName/run/url")
+        def noParamsResponse = client.doPost("/project/$projectName/run/url")
         def parsedNoParamsResponse = mapper.readValue(noParamsResponse.body().string(), Object.class)
 
         then: "should fail with no url param"
@@ -35,7 +35,7 @@ class RunUrlSpec extends BaseContainer{
         when:
         def scriptLocation = "/home/rundeck/simpleScript.sh"
         def scriptArg = "file:$scriptLocation"
-        def scriptExecArgsResponse = client.doGetAcceptAll("/project/$projectName/run/url?scriptURL=$scriptArg")
+        def scriptExecArgsResponse = client.doPost("/project/$projectName/run/url?scriptURL=$scriptArg")
         def parsedScriptExecArgs = mapper.readValue(scriptExecArgsResponse.body().string(), RunCommand.class)
         def scriptExecId = parsedScriptExecArgs.execution.id
 
@@ -52,6 +52,21 @@ class RunUrlSpec extends BaseContainer{
 
         then:
         succeededExec.status == ExecutionStatus.SUCCEEDED.state
+    }
+
+    def "run-url-rejects-GET-to-prevent-cross-site-execution"(){
+        given:
+        def projectName = PROJECT_NAME
+        def client = getClient()
+        def scriptArg = "file:/home/rundeck/simpleScript.sh"
+
+        when: "the run/url endpoint is called with GET"
+        def response = client.doGetAcceptAll("/project/$projectName/run/url?scriptURL=$scriptArg")
+        def body = response.body().string()
+
+        then: "the request is rejected as method not allowed and no execution is created"
+        response.code() == 405
+        !body.contains('"execution"')
     }
 
 }

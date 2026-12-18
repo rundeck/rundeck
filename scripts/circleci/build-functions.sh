@@ -43,10 +43,11 @@ rundeck_docker_build() {
     #Build image
     ./gradlew ${GRADLE_BASE_OPTS} cleanOfficialBuild officialBuild -Penvironment=${ENV} -PdockerRepository=${DOCKER_REPO} -PdockerTags=latest,SNAPSHOT -PjreVersion=${jreVersion}
 
-    # Append -j25 suffix to tags when JRE version contains 25
+    # Only the JRE 21 image is published today, on unsuffixed tags. The suffix is kept so that
+    # reintroducing an older-JRE variant tags it distinctly instead of overwriting the main image.
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
 
     docker tag "${DOCKER_REPO}:latest" "${DOCKER_CI_REPO}:${DOCKER_IMAGE_BUILD_TAG}${TAG_SUFFIX}"
@@ -59,11 +60,18 @@ rundeck_docker_build() {
 
 }
 
+# Fail the job when the image still trusts a CA root listed in revoked-ca-roots.txt.
+# Checks the OS bundle and the JVM keystore inside the image, before that image is pushed.
+rundeck_assert_no_revoked_ca_roots() {
+    local image="${1:?image reference required}"
+    bash "${RUNDECK_CORE_DIR}/scripts/circleci/assert-revoked-ca-roots.sh" "$image"
+}
+
 rundeck_docker_push() {
     local jreVersion=${1}
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
 
     docker_login
@@ -84,14 +92,15 @@ rundeck_docker_push() {
 # Builds the test images once per pipeline and pushes them with per-pipeline tags, so the test
 # jobs pull them instead of running "docker build" (and apt) on every job. Images are built with
 # --no-cache so no layer from another pipeline can influence test results.
-#   <repo>:ci-build-N-rdtest            (jre independent, built only when jreVersion is not 25)
-#   <repo>:ci-build-N-rundeckansible    (jre independent, built only when jreVersion is not 25)
-#   <repo>:ci-build-N[-j25]-oss         (functional-test image on top of the rundeck CI image)
+#   <repo>:ci-build-N-rdtest            (jre independent, built only when jreVersion is not 17)
+#   <repo>:ci-build-N-rundeckansible    (jre independent, built only when jreVersion is not 17)
+#   <repo>:ci-build-N[-j17]-oss         (functional-test image on top of the rundeck CI image)
+# The suffix must match rundeck_docker_build: JRE 21 is the main image and carries no suffix.
 rundeck_test_images_build_push() {
     local jreVersion=${1:-}
     local TAG_SUFFIX=""
-    if [[ "${jreVersion}" == *"25"* ]]; then
-        TAG_SUFFIX="-j25"
+    if [[ "${jreVersion}" == *"-17-"* ]]; then
+        TAG_SUFFIX="-j17"
     fi
     local baseTag="${DOCKER_CI_REPO}:${DOCKER_IMAGE_BUILD_TAG}"
 
@@ -131,7 +140,43 @@ rundeck_verify_build() {
         verifyBuild
 }
 
+# Tasks whose compose file builds gitea and ssh-node FROM a registry image.
+# pluginBlocklistTest, ldapTest and jdbcTest use other compose files.
+rundeck_prepare_functional_compose_images() {
+    case "${GRADLE_TASK:-}" in
+        apiTest|apiTestNodeExecutorSecureInput|seleniumCoreTest|alphaUiSeleniumCoreTest|nextUiModeSeleniumCoreTest)
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+
+    local compose_file="functional-test/src/test/resources/docker/compose/oss/docker-compose.yml"
+    # Docker layer caching can keep a lazy BuildKit ref for the base image after its
+    # snapshot is gone. The next COPY then fails with "unlazy requires an applier",
+    # and Testcontainers only reports that compose up exited 1.
+    # Build these images first. On failure, prune the BuildKit cache and retry once.
+    # The build runs in a subshell outside any if/|| so errexit still applies inside it.
+    echo "Building functional-test images gitea and ssh-node"
+    local errexit=0
+    case $- in
+        *e*) errexit=1 ;;
+    esac
+    set +e
+    (set -e; docker compose -f "${compose_file}" build gitea ssh-node)
+    local rc=$?
+    if [ "${errexit}" -eq 1 ]; then
+        set -e
+    fi
+    if [ "${rc}" -ne 0 ]; then
+        echo "Compose build failed; pruning BuildKit cache and retrying once"
+        docker builder prune -af || true
+        docker compose -f "${compose_file}" build gitea ssh-node
+    fi
+}
+
 rundeck_gradle_functional_tests() {
+    rundeck_prepare_functional_compose_images
     local test_files_args=()
     if [[ -n "${TEST_FILES:-}" ]]; then
         test_files_args=(-PtestFiles="${TEST_FILES}")

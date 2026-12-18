@@ -37,6 +37,7 @@ import com.dtolabs.rundeck.plugins.scm.ScmPluginException
 import com.dtolabs.rundeck.server.AuthContextEvaluatorCacheManager
 import grails.converters.JSON
 import grails.gorm.transactions.Transactional
+import grails.validation.Validateable
 import groovy.transform.CompileStatic
 import groovy.transform.PackageScope
 import io.micronaut.http.MediaType
@@ -71,6 +72,7 @@ import org.rundeck.core.auth.web.RdAuthorizeSystem
 import org.rundeck.util.Sizes
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationContextAware
+import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.multipart.MultipartHttpServletRequest
 import rundeck.*
 import rundeck.data.util.OptionsParserUtil
@@ -80,10 +82,28 @@ import javax.security.auth.Subject
 import jakarta.servlet.http.HttpServletResponse
 import java.lang.management.ManagementFactory
 import java.util.concurrent.TimeUnit
+import org.springframework.web.multipart.MultipartFile
 
 @Controller
 @Transactional
 class MenuController extends ControllerBase implements ApplicationContextAware{
+    /**
+     * The file uploaded under the given part name, or null when there is none.
+     *
+     * params first: on Grails 8 the request a controller holds is Spring Security's wrapper and
+     * DispatcherServlet adds the multipart request around it afterwards, so an instanceof check on
+     * the request is false for a real upload. The request is still consulted as a fallback, because
+     * controller unit tests drive a mock request that genuinely is one and does not fill params.
+     *
+     * See .claude/rules/grails-multipart.md.
+     */
+    private MultipartFile uploadedFile(String name) {
+        if (params[name] instanceof MultipartFile) {
+            return (MultipartFile) params[name]
+        }
+        request instanceof MultipartHttpServletRequest ? ((MultipartHttpServletRequest) request).getFile(name) : null
+    }
+
 
     FrameworkService frameworkService
     MenuService menuService
@@ -102,6 +122,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     StorageService storageService
 
     def configurationService
+    UploadSizeLimitService uploadSizeLimitService
     ScmService scmService
     def quartzScheduler
     ContextACLManager<AppACLContext> aclFileManagerService
@@ -122,7 +143,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
             ajaxSystemAclMeta              : 'POST',
     ]
 
-    static final enum ConfigAccess{
+    static enum ConfigAccess{
         app_admin,
         ops_admin
     }
@@ -235,7 +256,33 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     def clearJobsFilter(ScheduledExecutionQuery query){
         return redirect(action: 'jobs', params: [project: params.project])
     }
+    /**
+     * Fill URL mapping variables into a command object from {@code params} when it did not receive
+     * them. A command object can be bound from the servlet parameter map, which lacks URL mapping
+     * variables; {@code params} still holds them. Only String values are taken, and the object is
+     * re-validated so a stale error does not survive.
+     * @param command the bound command object
+     * @param names the property names that come from URL mapping variables
+     */
+    private void bindUrlVariablesFromParams(Validateable command, String... names) {
+        if (command == null) {
+            return
+        }
+        boolean filled = false
+        for (String name : names) {
+            if (!command[name] && params[name] instanceof String) {
+                command[name] = (String) params[name]
+                filled = true
+            }
+        }
+        if (filled) {
+            command.clearErrors()
+            command.validate()
+        }
+    }
+
     def jobs (ScheduledExecutionQuery query ){
+        bindUrlVariablesFromParams(query, 'groupPath')
 
         def RdUser u = userService.findOrCreateUser(session.user)
         if(!params.project){
@@ -1095,6 +1142,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def editProjectAclFile(ProjAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         AuthContext authContext = rundeckAuthContextProcessor.getAuthContextForSubject(session.subject)
 
         def project = params.project
@@ -1147,6 +1195,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def deleteProjectAclFile(ProjAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         if (params.cancel) {
             return redirect(controller: 'menu', action: 'projectAcls', params: [project: params.project])
         }
@@ -1229,15 +1278,8 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
                     ] + model
             )
         }
-        if (input.upload) {
-            if(request instanceof MultipartHttpServletRequest){
-                def file = request.getFile('uploadFile')
-                input.fileText = new String(file.bytes)
-            }
-            else {
-                response.status = HttpServletResponse.SC_BAD_REQUEST
-                return renderErrorView("Expected multipart file upload request")
-            }
+        if (input.upload && !acceptAclUpload(input, 'projectAcls', [project: params.project])) {
+            return
         }
         input.validate()
         if(!input.id && !input.name) {
@@ -1434,6 +1476,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def editSystemAclFile(SysAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         input.validate()
         if(!input.id) {
             input.errors.rejectValue('id', 'blank',['id'].toArray(),null)
@@ -1491,6 +1534,44 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
         ]
     }
 
+    /**
+     * Reads an uploaded ACL policy into {@code input}, enforcing the configured size limit.
+     *
+     * @param input save command
+     * @param redirectAction action to redirect to when the file is too large
+     * @param redirectParams redirect parameters
+     * @return false when the response was already rendered or redirected
+     */
+    private boolean acceptAclUpload(def input, String redirectAction, Map redirectParams) {
+        MultipartFile file = uploadedFile('uploadFile')
+        if (file == null) {
+            response.status = HttpServletResponse.SC_BAD_REQUEST
+            renderErrorView("Expected multipart file upload request")
+            return false
+        }
+        if (rejectOversizedAclUpload(file)) {
+            redirect(controller: 'menu', action: redirectAction, params: redirectParams)
+            return false
+        }
+        input.fileText = new String(file.bytes)
+        return true
+    }
+
+    /**
+     * Records a flash error when the uploaded policy exceeds the Access Control limit.
+     *
+     * @param file uploaded policy file
+     * @return true when the upload was rejected
+     */
+    private boolean rejectOversizedAclUpload(MultipartFile file) {
+        if (file == null || file.size <= UploadSizeLimitService.resolveAclMaxBytes(uploadSizeLimitService)) {
+            return false
+        }
+        flash.errorCode = UploadSizeLimitService.ERROR_CODE
+        flash.errorArgs = [UploadSizeLimitService.resolveAclMaxSizeLabel(uploadSizeLimitService)]
+        return true
+    }
+
     def saveSystemAclFile(SaveSysAclFile input) {
         if (params.cancel) {
             return redirect(controller: 'menu', action: 'acls')
@@ -1514,16 +1595,8 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
             )
         }
 
-        if (input.upload) {
-            if(request instanceof MultipartHttpServletRequest){
-                def file = request.getFile('uploadFile')
-                input.fileText = new String(file.bytes)
-            }
-            else {
-                response.status = HttpServletResponse.SC_BAD_REQUEST
-                return renderErrorView("Expected multipart file upload request")
-            }
-
+        if (input.upload && !acceptAclUpload(input, 'acls', [:])) {
+            return
         }
         input.validate()
         if (!input.id && !input.name) {
@@ -1602,6 +1675,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
     }
 
     def deleteSystemAclFile(SysAclFile input) {
+        bindUrlVariablesFromParams(input, 'id')
         if (params.cancel) {
             return redirect(controller: 'menu', action: 'acls')
         }
@@ -1670,7 +1744,7 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
 
         Date nowDate = new Date();
         String nodeName = servletContext.getAttribute("FRAMEWORK_NODE")
-        String appVersion = grailsApplication.metadata['info.app.version']
+        String appVersion = grailsApplication.metadata.getProperty('info.app.version', String, null)
         double load = ManagementFactory.getOperatingSystemMXBean().systemLoadAverage
         int processorsCount = ManagementFactory.getOperatingSystemMXBean().availableProcessors
         String osName = ManagementFactory.getOperatingSystemMXBean().name
@@ -1684,8 +1758,8 @@ class MenuController extends ControllerBase implements ApplicationContextAware{
         long durationTime = ManagementFactory.getRuntimeMXBean().uptime
         Date startupDate = new Date(nowDate.getTime() - durationTime)
         int threadActiveCount = Thread.activeCount()
-        def build = grailsApplication.metadata['build.ident']
-        def buildGit = grailsApplication.metadata['build.core.git.description']
+        def build = grailsApplication.metadata.getProperty('build.ident', String, null)
+        def buildGit = grailsApplication.metadata.getProperty('build.core.git.description', String, null)
         def base = servletContext.getAttribute("RDECK_BASE")
         boolean executionModeActive=configurationService.executionModeActive
         String apiVersion = ApiVersions.API_CURRENT_VERSION
@@ -2424,10 +2498,10 @@ Fields:
         withFormat {
             '*' {
                 apiService.renderSuccessJson(response) {
-                    enabled = data.pluginName ? true : false
-                    pluginName = data.pluginName
+                    enabled(data.pluginName ? true : false)
+                    pluginName(data.pluginName)
                     for (String name : propnames) {
-                        delegate.setProperty(name, data[name])
+                        delegate."$name"(data[name])
                     }
                 }
             }
@@ -2562,10 +2636,10 @@ Since: V17''',
         withFormat {
             '*' {
                 apiService.renderSuccessJson(response) {
-                    delegate.'total' = total
-                    max = query.max ?: 20
-                    offset = query.offset ?: 0
-                    executions = list.collect { LogFileStorageRequest req ->
+                    delegate.total(total)
+                    max(query.max ?: 20)
+                    offset(query.offset ?: 0)
+                    executions(list.collect { LogFileStorageRequest req ->
                         def data=exportRequestMap(
                                 req,
                                 retryIds.contains(req.id) || queuedIds.contains(req.id) || queuedIncompleteIds.contains(req.id),
@@ -2586,7 +2660,7 @@ Since: V17''',
                                 ],
                                 errors:data.messages
                         ]
-                    }
+                    })
                 }
             }
             if(controller.isAllowXml()) {
@@ -2666,7 +2740,7 @@ Since: V17''',
         withFormat {
             '*'  {
                 apiService.renderSuccessJson(response) {
-                    resumed=true
+                    resumed(true)
                 }
             }
             if(controller.isAllowXml()) {
@@ -3097,27 +3171,26 @@ Format is a string like `2d1h4n5s` using the following characters for time units
                 }
             }
             '*'  {
-                return apiService.renderSuccessJson(response) {
-                    results.each { ScheduledExecution se ->
-                        def jobparams = [id         : se.extid,
-                                         name       : (se.jobName),
-                                         group      : (se.groupPath),
-                                         project    : (se.project),
-                                         description: (se.description),
-                                         href       : apiService.apiHrefForJob(se),
-                                         permalink  : apiService.guiHrefForJob(se)]
-                        if (request.api_version >= ApiVersions.V17) {
-                            jobparams.scheduled = se.scheduled
-                            jobparams.scheduleEnabled = se.scheduleEnabled
-                            jobparams.enabled = se.executionEnabled
-                            if (clusterModeEnabled && se.scheduled) {
-                                jobparams.serverNodeUUID = se.serverNodeUUID
-                                jobparams.serverOwner = jobparams.serverNodeUUID == serverNodeUUID
-                            }
+                def jobList = results.collect { ScheduledExecution se ->
+                    def jobparams = [id         : se.extid,
+                                     name       : (se.jobName),
+                                     group      : (se.groupPath),
+                                     project    : (se.project),
+                                     description: (se.description),
+                                     href       : apiService.apiHrefForJob(se),
+                                     permalink  : apiService.guiHrefForJob(se)]
+                    if (request.api_version >= ApiVersions.V17) {
+                        jobparams.scheduled = se.scheduled
+                        jobparams.scheduleEnabled = se.scheduleEnabled
+                        jobparams.enabled = se.executionEnabled
+                        if (clusterModeEnabled && se.scheduled) {
+                            jobparams.serverNodeUUID = se.serverNodeUUID
+                            jobparams.serverOwner = jobparams.serverNodeUUID == serverNodeUUID
                         }
-                        element(jobparams)
                     }
+                    jobparams
                 }
+                return apiService.renderSuccessJsonArray(response, jobList)
             }
             if(controller.isAllowXml()) {
                 xml xmlresponse

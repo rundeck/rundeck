@@ -256,6 +256,12 @@ class LogFileStorageServiceTests extends Specification implements DataTest, Serv
     public static class testOptionsStoragePlugin extends testStoragePlugin implements ExecutionFileStorageOptions{
         boolean retrieveSupported
         boolean storeSupported
+        boolean deleteFilesEnabled = true
+
+        @Override
+        boolean getDeleteSupported() {
+            return deleteFilesEnabled
+        }
     }
     public static class testMultiStoragePlugin extends testStoragePlugin implements ExecutionMultiFileStorage{
         Map<String,Boolean> storeMultipleResponseSet=[:]
@@ -756,10 +762,15 @@ class LogFileStorageServiceTests extends Specification implements DataTest, Serv
 
         def emock = new Expando()
         emock.executeCalled=false
-        emock.execute={Closure cls->
+        // R9 changed the production call from executorService.execute(saveTask) -- a Closure --
+        // to execute(new Runnable(){...}), because in Groovy 5 a Closure already implements
+        // Runnable and `as Runnable` was a no-op that picked the wrong overload. A Closure-typed
+        // parameter here no longer matches the argument. Left untyped so it accepts either, and
+        // dispatched via run() which both a Runnable and a Closure respond to.
+        emock.execute={ task ->
             emock.executeCalled=true
-            assertNotNull(cls)
-            cls.call()
+            assertNotNull(task)
+            task.run()
         }
         service.frameworkService = fmock
         service.pluginService = pmock
@@ -1412,6 +1423,43 @@ class LogFileStorageServiceTests extends Specification implements DataTest, Serv
         expect:
         // asserts validate test
         1 == 1
+    }
+
+    void testRemoveWhenRemoteAvailabilityFails(){
+        grailsApplication.config.clear()
+        grailsApplication.config.rundeck.execution.logs.fileStoragePlugin = "test1"
+
+        def test = new testStoragePluginWithDelete()
+        test.available = true
+        test.availableException = true
+        assertTrue(testLogFile1.exists())
+
+        when:
+        Map remove = performDeleteStorage(test, "rdlog", createExecution(), testLogFile1, [:])
+
+        then:
+        !remove.started
+        remove.error == "Failed to remove remote log file: testStoragePlugin.available"
+        testLogFile1.exists()
+    }
+
+    void testRemoveSkipsRemoteWhenDeleteNotSupported(){
+        grailsApplication.config.clear()
+        grailsApplication.config.rundeck.execution.logs.fileStoragePlugin = "test1"
+
+        def test = new testOptionsStoragePlugin()
+        test.deleteFilesEnabled = false
+        test.available = true
+        test.availableException = true
+
+        when:
+        Map remove = performDeleteStorage(test, "rdlog", createExecution(), testLogFile1, [:])
+
+        then:
+        !remove.started
+        remove.error == "Remote file deletion is not enabled"
+        test.availableFiletype == null
+        testLogFile1.exists()
     }
 
 }

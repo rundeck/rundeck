@@ -29,6 +29,7 @@ import rundeck.services.ApiService
 import rundeck.services.ConfigurationService
 import rundeck.services.FrameworkService
 import rundeck.services.StorageService
+import rundeck.services.UploadSizeLimitService
 import rundeck.services.feature.FeatureService
 import spock.lang.Ignore
 import spock.lang.Specification
@@ -47,6 +48,10 @@ class StorageControllerSpec extends Specification implements ControllerUnitTest<
     }
     def setup(){
         controller.featureService = Mock(FeatureService)
+        // A feature asserts 0 * controller.apiService._(*_), but apiService was never assigned, so
+        // the target was null and the assertion verified nothing. Spock's MockitoMockMaker now NPEs
+        // on a null target instead of passing vacuously.
+        controller.apiService = Mock(ApiService)
     }
 
     def "key storage access no params"() {
@@ -397,6 +402,69 @@ class StorageControllerSpec extends Specification implements ControllerUnitTest<
         }
         1 * controller.storageService.listDir(_, '/keys/') >> ([] as Set)
 
+    }
+
+    def "api keys GET reads resourcePath from params when the command object lacks it"() {
+        given:
+        controller.frameworkService = Mock(FrameworkService)
+        controller.rundeckAuthContextProvider = Mock(AuthContextProvider)
+        controller.storageService = Mock(StorageService)
+        params.resourcePath = 'folder/key1'
+
+        when:
+        request.method = 'GET'
+        controller.apiKeys(new StorageParams())
+
+        then:
+        response.status == 200
+        _ * controller.apiService.requireApi(*_) >> true
+        1 * controller.storageService.hasPath(_, '/keys/folder/key1') >> true
+        1 * controller.storageService.getResource(_, '/keys/folder/key1') >> Mock(Resource) {
+            isDirectory() >> true
+            getPath() >> Mock(Path)
+        }
+        1 * controller.storageService.listDir(_, '/keys/folder/key1') >> ([] as Set)
+    }
+
+    def "incubator GET reads resourcePath from params when the command object lacks it"() {
+        given:
+        controller.frameworkService = Mock(FrameworkService)
+        controller.rundeckAuthContextProvider = Mock(AuthContextProvider)
+        controller.storageService = Mock(StorageService)
+        params.resourcePath = 'keys/folder'
+
+        when:
+        controller.apiGetResource(new StorageParams())
+
+        then:
+        response.status == 200
+        _ * controller.apiService.requireApi(*_) >> true
+        1 * controller.storageService.hasPath(_, 'keys/folder') >> true
+        1 * controller.storageService.getResource(_, 'keys/folder') >> Mock(Resource) {
+            isDirectory() >> true
+            getPath() >> Mock(Path)
+        }
+        1 * controller.storageService.listDir(_, 'keys/folder') >> ([] as Set)
+    }
+
+    def "key storage access prefers params resourcePath over relativePath"() {
+        given:
+        controller.frameworkService = Mock(FrameworkService)
+        controller.rundeckAuthContextProvider = Mock(AuthContextProvider)
+        controller.storageService = Mock(StorageService)
+        params.resourcePath = 'keys/folder'
+
+        when:
+        controller.keyStorageAccess(new StorageParams(relativePath: 'other'))
+
+        then:
+        response.status == 200
+        1 * controller.storageService.hasPath(_, 'keys/folder') >> true
+        1 * controller.storageService.getResource(_, 'keys/folder') >> Mock(Resource) {
+            isDirectory() >> true
+            getPath() >> Mock(Path)
+        }
+        1 * controller.storageService.listDir(_, 'keys/folder') >> ([] as Set)
     }
 
     def "validate storage params"() {
@@ -947,5 +1015,66 @@ class StorageControllerSpec extends Specification implements ControllerUnitTest<
             params.resourcePath = 'keys/monkey/ bonanza'
         expect:
             assertFalse(params.validate())
+    }
+
+    def "apiPostResource rejects a body over the key storage limit"() {
+        given:
+            controller.rundeckAuthContextProvider = Mock(AuthContextProvider) {
+                1 * getAuthContextForSubject(_)
+            }
+            controller.storageService = Mock(StorageService) {
+                1 * getProjectPath(_) >> null
+                1 * hasResource(_, _) >> false
+                1 * hasPath(_, _) >> false
+                0 * createResource(_, _, _, _)
+            }
+            controller.uploadSizeLimitService = Stub(UploadSizeLimitService) {
+                keyStorageMaxBytes() >> 4L
+                keyStorageMaxSizeLabel() >> '4B'
+            }
+            controller.apiService = Mock(ApiService) {
+                1 * requireApi(_, _) >> true
+                1 * renderErrorFormat(_, _) >> { args ->
+                    assertEquals(413, args[1].status)
+                    assertEquals(UploadSizeLimitService.ERROR_CODE, args[1].code)
+                    assertEquals(['4B'], args[1].args)
+                    args[0].status = args[1].status
+                }
+            }
+            params.resourcePath = '/keys/abc'
+            request.content = 'too-big'.bytes
+            request.contentType = 'application/octet-stream'
+        when:
+            controller.apiPostResource()
+        then:
+            assertEquals(413, response.status)
+    }
+
+    def "keyStorageUpload rejects text over the key storage limit"() {
+        given:
+            controller.rundeckAuthContextProvider = Mock(AuthContextProvider) {
+                1 * getAuthContextForSubject(_)
+            }
+            controller.storageService = Mock(StorageService) {
+                1 * getProjectPath(_) >> null
+                0 * createResource(_, _, _, _)
+                0 * updateResource(_, _, _, _)
+            }
+            controller.uploadSizeLimitService = Stub(UploadSizeLimitService) {
+                keyStorageMaxBytes() >> 4L
+                keyStorageMaxSizeLabel() >> '4B'
+            }
+            params.uploadKeyType = 'private'
+            params.inputType = 'text'
+            params.fileName = 'monkey'
+            params.uploadText = 'too-big'
+            setupFormTokens(controller)
+            request.method = 'POST'
+        when:
+            controller.keyStorageUpload()
+        then:
+            assertEquals(302, response.status)
+            flash.errorCode == UploadSizeLimitService.ERROR_CODE
+            flash.errorArgs == ['4B']
     }
 }

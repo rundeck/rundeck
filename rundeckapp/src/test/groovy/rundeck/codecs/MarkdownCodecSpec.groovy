@@ -242,7 +242,7 @@ class MarkdownCodecSpec extends Specification {
         'messages_ja.properties',
         'messages_nl.properties',
         'messages_pt_BR.properties',
-        'messages_zh_cn.properties'
+        'messages_zh_CN.properties'
     ].asImmutable()
 
     /**

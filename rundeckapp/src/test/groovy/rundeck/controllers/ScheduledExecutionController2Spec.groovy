@@ -1177,26 +1177,70 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         }
         sec.metaClass.message = { params2 -> params2?.code ?: 'messageCodeMissing' }
         def succeeded = false
+        def errorRendered = false
         def svcMock = new MockFor(ApiService, true)
         svcMock.demand.requireApi { req, resp ->
             true
         }
 
         svcMock.demand.renderErrorFormat { response, Map error ->
+            errorRendered = true
             assert error.status == 400
             assert error.code == 'api.error.invalid.request'
         }
 
         sec.apiService = svcMock.proxyInstance()
 
+        request.method = 'POST'
         def result = sec.apiRunCommandv14(new ApiRunAdhocRequest(exec: 'blah'))
 
         then:
+        assert errorRendered
         assert !succeeded
         assert null == view
         assertNull(response.redirectedUrl)
         assert null==sec.flash.error
         assert !sec.chainModel
+    }
+
+    def "api run command reads project from params when the command object lacks it"() {
+        given:
+        controller.apiService = Mock(ApiService)
+        controller.frameworkService = Mock(FrameworkService)
+        params.project = 'urlProject'
+        def cmd = new ApiRunAdhocRequest(exec: 'blah')
+
+        when:
+        request.method = 'POST'
+        controller.apiRunCommandv14(cmd)
+
+        then:
+        1 * controller.apiService.requireApi(*_) >> true
+        0 * controller.apiService.renderErrorFormat(_, { it.code == 'api.error.invalid.request' })
+        1 * controller.frameworkService.existsFrameworkProject('urlProject') >> false
+        1 * controller.apiService.requireExists(_, false, ['project', 'urlProject']) >> false
+        cmd.project == 'urlProject'
+        !cmd.hasErrors()
+    }
+
+    def "run adhoc inline api reads project from params when the command object lacks it"() {
+        given:
+        controller.apiService = Mock(ApiService)
+        controller.rundeckAuthContextProcessor = Mock(AppAuthContextProcessor)
+        params.project = 'urlProject'
+        def cmd = new ApiRunAdhocRequest(exec: 'blah')
+
+        when:
+        request.method = 'POST'
+        controller.runAdhocInlineApi(cmd)
+
+        then:
+        1 * controller.apiService.requireApi(*_) >> true
+        1 * controller.rundeckAuthContextProcessor.getAuthContextForSubjectAndProject(_, 'urlProject') >> {
+            throw new IllegalStateException('stop here')
+        }
+        thrown(IllegalStateException)
+        cmd.project == 'urlProject'
     }
 
     public void testApiBulkJobDeleteRequest_validation() {
@@ -1361,6 +1405,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
                 return true
             }
         }
+        request.method = 'POST'
         def result=sec.apiRunScriptUrlv14(new ApiRunAdhocRequest(url: 'blah',project: 'test'))
         then:
         assert succeeded
@@ -1451,12 +1496,21 @@ class ScheduledExecutionController2Spec extends Specification implements Control
                 return true
             }
         }
+        request.method = 'POST'
         def result=sec.apiRunCommandv14(new ApiRunAdhocRequest(exec:'blah',project: 'test'))
         then:
         assert succeeded
         assert null==view
         assertNull(response.redirectedUrl)
         assert !model
+    }
+    public void "runAdhocInlineApi rejects GET to prevent cross-site execution"() {
+        when: "the inline api run endpoint is called with GET"
+        request.method = 'GET'
+        controller.runAdhocInlineApi(new ApiRunAdhocRequest(exec: 'blah', project: 'test'))
+
+        then: "the request is rejected as method not allowed"
+        response.status == 405
     }
     public void testApiRunCommand_executionModePassive() {
         when:
@@ -1521,6 +1575,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         }
         sec.metaClass.message = { params2 -> params2?.code ?: 'messageCodeMissing' }
         def succeeded=false
+        def errorRendered=false
         def svcMock = new MockFor(ApiService, true)
         svcMock.demand.requireApi { req, resp ->
             true
@@ -1530,12 +1585,15 @@ class ScheduledExecutionController2Spec extends Specification implements Control
             return true
         }
         svcMock.demand.renderErrorFormat { response, data ->
+            errorRendered=true
             assertEquals(500,data.status)
             assertEquals(['disabled.execution.run'],data.args)
         }
         sec.apiService = svcMock.proxyInstance()
+        request.method = 'POST'
         def result=sec.apiRunCommandv14(new ApiRunAdhocRequest(exec:'blah',project: 'test'))
         then:
+        assert errorRendered
         assert !succeeded
         assert null==view
         assertNull(response.redirectedUrl)
@@ -1616,6 +1674,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
         }
         sec.apiService = svcMock.proxyInstance()
         sec.response.format='json'
+        request.method = 'POST'
         def result=sec.apiRunCommandv14(new ApiRunAdhocRequest(exec:'blah',project: 'test'))
 
         then:
@@ -1707,6 +1766,7 @@ class ScheduledExecutionController2Spec extends Specification implements Control
             },_,['project','exec'])>>true
         }
         when:
+        request.method = 'POST'
         def result = sec.apiRunCommandv14()
 
         then:
