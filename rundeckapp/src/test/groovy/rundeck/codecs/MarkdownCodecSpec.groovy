@@ -249,19 +249,16 @@ class MarkdownCodecSpec extends Specification {
     }
 
     @Unroll
-    def "br variant #literal in #where_ is still escaped"() {
-        when:
-        String rendered = MarkdownCodec.decodeStr(wrapper.replace('%s', literal))
-
-        then:
-        rendered.contains('&lt;br')
-        !rendered.contains('<br />')
+    def "br variant #literal is still escaped in a paragraph and in a table cell"() {
+        expect:
+        ['a %s b', '| A |\n|---|\n| x %s y |'].each { String wrapper ->
+            String rendered = MarkdownCodec.decodeStr(wrapper.replace('%s', literal))
+            assert rendered.contains('&lt;br')
+            assert !rendered.contains('<br />')
+        }
 
         where:
-        [literal, where_, wrapper] << [
-                ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>', '<br  />', '<br\t>', '<br >'],
-                [['paragraph', 'a %s b'], ['table cell', '| A |\n|---|\n| x %s y |']]
-        ].combinations().collect { [it[0], it[1][0], it[1][1]] }
+        literal << ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>', '<br  />', '<br\t>', '<br >']
     }
 
     @Unroll
