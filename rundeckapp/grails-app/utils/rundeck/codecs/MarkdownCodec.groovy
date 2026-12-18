@@ -71,7 +71,7 @@ class MarkdownCodec {
      */
     @groovy.transform.CompileStatic
     static class HtmlCommentStrippingRenderer implements NodeRenderer {
-        private static final Pattern BARE_BR = ~/(?i)<br\s*\/?>/
+        private static final Pattern BARE_BR = ~/(?i)<br(\/| \/)?>/
         private final CoreHtmlNodeRenderer coreRenderer
         private final HtmlNodeRendererContext context
 

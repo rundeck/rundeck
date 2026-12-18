@@ -259,7 +259,7 @@ class MarkdownCodecSpec extends Specification {
 
         where:
         [literal, where_, wrapper] << [
-                ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>'],
+                ['<br onclick=alert(1)>', '<br style="x:y"/>', '<brx>', '<br  />', '<br\t>', '<br >'],
                 [['paragraph', 'a %s b'], ['table cell', '| A |\n|---|\n| x %s y |']]
         ].combinations().collect { [it[0], it[1][0], it[1][1]] }
     }
