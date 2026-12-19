@@ -18,6 +18,7 @@ package rundeck.controllers
 
 
 import com.dtolabs.rundeck.app.api.project.sources.Resources
+import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import com.dtolabs.rundeck.app.api.project.sources.Source
 import com.dtolabs.rundeck.app.api.project.sources.Sources
 import com.dtolabs.rundeck.app.api.tag.TagForNodes
@@ -2431,7 +2432,7 @@ List of config values, each value contains:
             log.warn("Node source path validation failed for ${sourceDesc}: ${e.message}")
             emptydata = true
             if (providerType != 'file') {
-                warning = e.message
+                warning = ClientErrorMessages.publicMessage(e)
             }
 
         } catch (ResourceModelSourceException e) {
@@ -2515,7 +2516,7 @@ List of config values, each value contains:
             )
         } catch (com.dtolabs.rundeck.core.plugins.configuration.ConfigurationException e) {
             log.warn("Node source path validation failed for save operation: ${e.message}")
-            flash.error = e.message
+            flash.error = ClientErrorMessages.publicMessage(e)
             return redirect(
                 controller: 'framework',
                 action: 'projectNodeSources',
@@ -4126,7 +4127,7 @@ Since: v52''',
             [
                 status: HttpServletResponse.SC_BAD_REQUEST,
                 code  : 'api.error.invalid.request',
-                args  : [e.message]
+                args  : [ClientErrorMessages.publicMessage(e)]
             ]
         )
     }
@@ -4194,14 +4195,16 @@ Since: v52''',
         try {
             generator.generateDocument(nodes, baos)
         } catch (ResourceFormatGeneratorException e) {
+            log.error("Failed to generate resource document", e)
             return apiService.renderErrorFormat(
                 response, [status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                           code  : 'api.error.resource.format.generator', args: [e.message]]
+                           code  : 'api.error.resource.format.generator', args: [ClientErrorMessages.publicMessage(e)]]
             )
         } catch (IOException e) {
+            log.error("Failed to generate resource document", e)
             return apiService.renderErrorFormat(
                 response, [status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                           code  : 'api.error.resource.format.generator', args: [e.message]]
+                           code  : 'api.error.resource.format.generator', args: [ClientErrorMessages.publicMessage(e)]]
             )
         }
         final types = generator.getMIMETypes() as List
@@ -4704,7 +4707,8 @@ by:
             } catch (UploadTooLargeException ignored) {
                 return renderAclUploadTooLarge(respFormat)
             } catch (Throwable e) {
-                error = e.message
+                log.error("Failed to read system ACL request body", e)
+                error = ClientErrorMessages.publicMessage(e)
             }
         }else{
             def bounded
