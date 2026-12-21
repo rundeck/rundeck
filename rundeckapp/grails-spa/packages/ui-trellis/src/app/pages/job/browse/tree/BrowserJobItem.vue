@@ -30,6 +30,7 @@
       v-else
       class="btn-link link-quiet"
       :data-job-id="job.uuid"
+      data-testid="browser-job-select"
       @click.prevent="handleJobSelection"
     >
       {{ job.jobName }}
@@ -76,6 +77,13 @@ export default defineComponent({
     showJobsAsLinks: {
       type: Boolean,
       default: true,
+    },
+    /**
+     * Set by the Job Reference form that opened this browser.
+     * Absent on the job list page, which keeps the global selection event.
+     */
+    jobSelectionScope: {
+      default: null,
     },
   },
   props: {
@@ -165,7 +173,11 @@ export default defineComponent({
       }
     },
     async handleJobSelection() {
-      eventBus.emit(`browser-job-item-selection`, this.job);
+      const scope = this.jobSelectionScope;
+      const eventName = scope
+        ? `browser-job-item-selection:${scope}`
+        : "browser-job-item-selection";
+      eventBus.emit(eventName, this.job);
     },
   },
 });

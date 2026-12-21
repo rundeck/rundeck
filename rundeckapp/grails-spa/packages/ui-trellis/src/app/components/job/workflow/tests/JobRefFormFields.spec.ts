@@ -442,7 +442,7 @@ describe("JobRefFormFields", () => {
       await flushPromises();
 
       expect(mockEventBusOn).toHaveBeenCalledWith(
-        "browser-job-item-selection",
+        expect.stringMatching(/^browser-job-item-selection:r_.+_$/),
         expect.any(Function),
       );
       expect(mockEventBusOn).toHaveBeenCalledWith(
@@ -458,7 +458,7 @@ describe("JobRefFormFields", () => {
       wrapper.unmount();
 
       expect(mockEventBusOff).toHaveBeenCalledWith(
-        "browser-job-item-selection",
+        expect.stringMatching(/^browser-job-item-selection:r_.+_$/),
         expect.any(Function),
       );
       expect(mockEventBusOff).toHaveBeenCalledWith(
@@ -500,8 +500,8 @@ describe("JobRefFormFields", () => {
         groupPath: "my/group",
       };
 
-      const selectionHandler = mockEventBusOn.mock.calls.find(
-        ([event]) => event === "browser-job-item-selection",
+      const selectionHandler = mockEventBusOn.mock.calls.find(([event]) =>
+        String(event).startsWith("browser-job-item-selection:"),
       )?.[1];
       selectionHandler(job);
       await flushPromises();
@@ -515,6 +515,56 @@ describe("JobRefFormFields", () => {
       );
       expect(modelValue.uuid).toBe("");
       expect((wrapper.vm as any).openJobSelectionModal).toBe(false);
+    });
+
+    it("applies a job chosen for one form without changing a second open form", async () => {
+      const startingJob = {
+        ...baseModelValue,
+        name: "testA",
+        uuid: "id-a",
+        group: "",
+      };
+      const first = createWrapper({ modelValue: { ...startingJob } });
+      await flushPromises();
+      const firstSelection = mockEventBusOn.mock.calls
+        .map(([event]) => event)
+        .find((event) =>
+          String(event).startsWith("browser-job-item-selection"),
+        );
+
+      const callsBeforeSecond = mockEventBusOn.mock.calls.length;
+      const second = createWrapper({ modelValue: { ...startingJob } });
+      await flushPromises();
+      const secondSelection = mockEventBusOn.mock.calls
+        .slice(callsBeforeSecond)
+        .map(([event]) => event)
+        .find((event) =>
+          String(event).startsWith("browser-job-item-selection"),
+        );
+
+      expect(firstSelection).toEqual(
+        expect.stringMatching(/^browser-job-item-selection:r_.+_$/),
+      );
+      expect(secondSelection).toEqual(
+        expect.stringMatching(/^browser-job-item-selection:r_.+_$/),
+      );
+      expect(firstSelection).not.toBe(secondSelection);
+
+      const handler = mockEventBusOn.mock.calls.find(
+        ([event]) => event === firstSelection,
+      )?.[1];
+      handler({ id: "id-b", jobName: "testB", groupPath: "ops" });
+      await flushPromises();
+
+      expect(lastEmittedModel(first)).toEqual(
+        expect.objectContaining({
+          uuid: "id-b",
+          name: "testB",
+          group: "ops",
+        }),
+      );
+      expect(second.emitted("update:modelValue")).toBeUndefined();
+      second.unmount();
     });
   });
 
