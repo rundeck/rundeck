@@ -142,4 +142,38 @@ describe("PtModal", () => {
       expect(findInBody(".p-dialog-footer")).toBeNull();
     });
   });
+  describe("dragging", () => {
+    const pressHeader = () => {
+      const header = findInBody(".p-dialog-header");
+      if (!header) {
+        throw new Error("Modal header not rendered");
+      }
+      header.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    };
+    const container = () => {
+      const dialog = findInBody(".p-dialog");
+      if (!(dialog instanceof HTMLElement)) {
+        throw new Error("Modal not rendered");
+      }
+      return dialog;
+    };
+
+    it("keeps the modal in place when the header is dragged", async () => {
+      await createWrapper();
+
+      pressHeader();
+
+      expect(container().style.margin).toBe("");
+    });
+
+    it("lets the modal be dragged when draggable is set", async () => {
+      await createWrapper({ draggable: true });
+
+      pressHeader();
+
+      expect(container().style.margin).toBe("0px");
+    });
+  });
 });

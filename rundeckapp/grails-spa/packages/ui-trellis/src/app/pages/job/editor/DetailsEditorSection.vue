@@ -3,6 +3,7 @@
     v-if="updatedData"
     v-model="updatedData"
     :allow-html="allowHtml"
+    :focus-name="focusJobName"
   />
   <json-embed :output-data="updatedData" field-name="jobDetailsJson" />
 </template>
@@ -30,6 +31,10 @@ export default defineComponent({
       eventBus,
       updatedData: null,
       outputData: null,
+      /** Set by callers such as Save as Job via `?focusJobName=true`. */
+      focusJobName:
+        new URLSearchParams(window.location.search).get("focusJobName") ===
+        "true",
     };
   },
   watch: {

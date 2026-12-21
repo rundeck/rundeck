@@ -1,0 +1,59 @@
+import {
+  Meta,
+  Subtitle,
+  Title,
+  Canvas,
+  Controls,
+  Description,
+  Stories,
+} from "@storybook/blocks";
+import * as PtToastStories from "./PtToast.stories";
+
+<Meta of={PtToastStories} />
+
+<Title />
+
+<Subtitle />
+[Component reference on primevue](https://v4.primevue.org/toast/)
+
+## Import
+
+There is nothing to set up. Don't import or place `PtToast`: every page using the base layout
+already has one, mounted by the `central` bundle. Call `showToast()` from any component on those
+pages, including Pro widgets. Pages without the base layout (login, error pages) have no toast
+area, so `showToast()` does nothing there.
+
+```ts
+import { showToast } from "@rundeck/ui-trellis/src/library/components/primeVue/PtToast/showToast";
+
+showToast({ severity: "success", summary: "Step discarded" });
+showToast({
+  severity: "error",
+  summary: "Failed to discard step",
+  detail: "Something went wrong. Please try again.",
+});
+```
+
+## Playground
+
+{/* Make sure your stories file has an export for playground, otherwise storybook will break */}
+
+<Canvas of={PtToastStories.Playground} sourceState="shown" />
+<Controls of={PtToastStories.Playground} />
+
+## How to use
+
+Each toast is rendered with the Rundeck-styled PrimeVue `Message` (no toast-specific look):
+`success` is the compact one-line Message, `error` shows a bold `summary` followed by the `detail`.
+Both have the close button. Success closes itself after 3 seconds; other severities stay until
+closed unless a `life` (ms) is passed. `showToast()` travels on the shared Rundeck event bus, so the
+one toast region per page serves every bundle. Use `group` only if a page mounts a second `PtToast`.
+
+<Description of={PtToastStories} />
+
+<Stories title="" includePrimary={false} />
+
+## Accessibility
+
+PrimeVue renders each toast with `role="alert"` and `aria-live="assertive"`, so screen readers
+announce it. Error toasts stay until closed, so they can be read at the reader's pace.
