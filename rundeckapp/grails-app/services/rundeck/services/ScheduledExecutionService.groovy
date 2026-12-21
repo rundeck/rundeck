@@ -997,8 +997,14 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
                 def nexttime = null
                 def nextExecNode = null
                 (nexttime, nextExecNode) = scheduleJob(se, null, null, true)
-                succeededJobs << [job: se, nextscheduled: nexttime]
-                log.info("rescheduled job in project ${se.project}: ${se.extid}")
+                if (nexttime != null) {
+                    succeededJobs << [job: se, nextscheduled: nexttime]
+                    log.info("rescheduled job in project ${se.project}: ${se.extid}")
+                } else {
+                    String error = 'No next execution time was returned'
+                    failedJobs << [job: se, error: error]
+                    log.warn("Job not rescheduled in project ${se.project}: ${se.extid}: ${error}")
+                }
             } catch (Exception e) {
                 failedJobs << [job: se, error: e.message]
                 log.error("Job not rescheduled in project ${se.project}: ${se.extid}: ${e.message}", e)
@@ -1535,6 +1541,16 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
                 AuthConstants.ACTION_RUN,se.project)
     }
 
+    /**
+     * Schedule a recurring job locally or assign it to another cluster member.
+     *
+     * @param se scheduled job definition
+     * @param oldJobName previous Quartz job name when the job was renamed
+     * @param oldGroupName previous Quartz group name when the job was renamed
+     * @param forceLocal whether to bypass remote cluster assignment
+     * @param remoteAssigned whether the job was already assigned remotely
+     * @return the next execution time and assigned server UUID, or null values when scheduling was skipped
+     */
     def scheduleJob(ScheduledExecution se, String oldJobName, String oldGroupName, boolean forceLocal=false, boolean remoteAssigned = false) {
         def jobid = "${se.generateFullName()} [${se.extid}]"
         def jobDesc = "Attempt to schedule job $jobid in project $se.project"
@@ -1585,7 +1601,11 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
             nextTime = result? result.nextTime: null
         }
 
-        log.info("scheduled job ${se.extid}. next run: " + nextTime.toString())
+        if (nextTime != null) {
+            log.info("scheduled job ${se.extid}. next run: ${nextTime}")
+        } else {
+            log.warn("Job ${se.extid} was not scheduled: no next execution time was returned")
+        }
         return [nextTime, jobDetail?.getJobDataMap()?.get("serverUUID")]
     }
 

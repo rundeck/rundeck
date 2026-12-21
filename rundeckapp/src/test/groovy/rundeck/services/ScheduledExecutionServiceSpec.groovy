@@ -36,6 +36,11 @@ import grails.testing.web.GrailsWebUnitTest
 import org.grails.plugins.codecs.JSONCodec
 import org.grails.web.json.JSONObject
 import org.grails.spring.beans.factory.InstanceFactoryBean
+import org.apache.logging.log4j.Level
+import org.apache.logging.log4j.LogManager
+import org.apache.logging.log4j.core.LoggerContext
+import org.apache.logging.log4j.core.appender.WriterAppender
+import org.apache.logging.log4j.core.layout.PatternLayout
 import org.quartz.SchedulerException
 import org.rundeck.app.authorization.AppAuthContextProcessor
 import org.rundeck.app.components.RundeckJobDefinitionManager
@@ -3343,6 +3348,7 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
     def "reschedule scheduled jobs"() {
         given:
         def job1 = new ScheduledExecution(createJobParams(userRoleList: 'a,b', user: 'bob')).save()
+        Date nextTime = new Date() + 1
         service.executionServiceBean = Mock(ExecutionService)
         service.quartzScheduler = Mock(Scheduler)
         service.quartzJobSpecifier = new ExecutionJobQuartzJobSpecifier()
@@ -3361,11 +3367,94 @@ class ScheduledExecutionServiceSpec extends Specification implements ServiceUnit
 
         then:
         job1.shouldScheduleExecution()
+        result.jobs == [[job: job1, nextscheduled: nextTime]]
+        result.failedJobs == []
         1 * service.executionServiceBean.getExecutionsAreActive() >> true
         1 * service.frameworkService.getRundeckBase() >> ''
         1 * service.frameworkService.isClusterModeEnabled() >> false
         1 * service.quartzScheduler.checkExists(*_) >> false
-        1 * service.jobSchedulesService.handleScheduleDefinitions(_, _) >> new Date()
+        1 * service.jobSchedulesService.handleScheduleDefinitions(_, _) >> [nextTime: nextTime]
+    }
+
+    def "reschedule updates an existing Quartz trigger exactly once"() {
+        given:
+        def job1 = new ScheduledExecution(createJobParams(userRoleList: 'a,b', user: 'bob')).save()
+        Date nextTime = new Date() + 1
+        service.executionServiceBean = Mock(ExecutionService)
+        service.quartzScheduler = Mock(Scheduler)
+        service.quartzJobSpecifier = new ExecutionJobQuartzJobSpecifier()
+        def projectMock = Mock(IRundeckProject) {
+            getProjectProperties() >> [:]
+        }
+        service.frameworkService = Mock(FrameworkService) {
+            getFrameworkProject(_) >> projectMock
+        }
+        service.jobSchedulesService = Mock(JobSchedulesService) {
+            getAllScheduled(_, _) >> [job1]
+            shouldScheduleExecution(_) >> job1.shouldScheduleExecution()
+        }
+
+        when:
+        def result = service.rescheduleJobs(null)
+
+        then:
+        result.jobs == [[job: job1, nextscheduled: nextTime]]
+        result.failedJobs == []
+        1 * service.executionServiceBean.getExecutionsAreActive() >> true
+        1 * service.frameworkService.getRundeckBase() >> ''
+        1 * service.frameworkService.isClusterModeEnabled() >> false
+        1 * service.quartzScheduler.checkExists(*_) >> true
+        1 * service.jobSchedulesService.handleScheduleDefinitions(job1.uuid, true) >> [nextTime: nextTime]
+    }
+
+    def "reschedule marks a job failed when scheduling is skipped"() {
+        given:
+        def job1 = new ScheduledExecution(createJobParams(userRoleList: 'a,b', user: 'bob')).save()
+        service.executionServiceBean = Mock(ExecutionService)
+        service.jobSchedulesService = Mock(JobSchedulesService) {
+            getAllScheduled(_, _) >> [job1]
+        }
+        def logOutput = new StringWriter()
+        def context = (LoggerContext) LogManager.getContext(false)
+        def config = context.configuration
+        Level rootLevel = config.rootLogger.level
+        def appender = WriterAppender.newBuilder()
+                .setConfiguration(config)
+                .setName('ScheduledExecutionServiceSpecCapture')
+                .setTarget(logOutput)
+                .setLayout(
+                        PatternLayout.newBuilder()
+                                .withPattern('[%level] %msg%n')
+                                .withConfiguration(config)
+                                .build()
+                )
+                .build()
+        appender.start()
+        config.rootLogger.level = Level.INFO
+        config.rootLogger.addAppender(appender, Level.INFO, null)
+        context.updateLoggers()
+
+        when:
+        def result = service.rescheduleJobs(null)
+
+        then:
+        result.jobs == []
+        result.failedJobs == [[job: job1, error: 'No next execution time was returned']]
+        1 * service.executionServiceBean.getExecutionsAreActive() >> false
+        0 * service.jobSchedulesService.handleScheduleDefinitions(_, _)
+        logOutput.toString().contains(
+                "[WARN] Job not rescheduled in project ${job1.project}: ${job1.extid}: " +
+                        'No next execution time was returned'
+        )
+        !logOutput.toString().contains(
+                "[INFO] rescheduled job in project ${job1.project}: ${job1.extid}"
+        )
+
+        cleanup:
+        config.rootLogger.removeAppender('ScheduledExecutionServiceSpecCapture')
+        config.rootLogger.level = rootLevel
+        appender.stop()
+        context.updateLoggers()
     }
 
     def "reschedule adhoc executions"() {
