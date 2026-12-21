@@ -87,6 +87,8 @@ describe("ActivityList next UI table", () => {
     ]);
     expect(table.props("showRelativeDate")).toBe(true);
     expect(table.props("legacyRowClasses")).toBe(true);
+    expect(table.props("middleClickOpensTab")).toBe(true);
+    expect(table.props("executionLinkTarget")).toBe("_self");
     expect(wrapper.find('[data-testid="page-info"]').exists()).toBe(false);
     expect(table.props("showToolbar")).toBe(false);
     expect(table.props("selectable")).toBe(false);
@@ -96,6 +98,18 @@ describe("ActivityList next UI table", () => {
       wrapper.find('[data-testid="activity-list-history-rows"]').exists(),
     ).toBe(false);
     expect(wrapper.findComponent(OffsetPagination).exists()).toBe(false);
+  });
+
+  it("navigates to the execution permalink when a row is clicked in the next UI", async () => {
+    const wrapper = await mountActivityList("next");
+    const permalink = "/project/aaa/execution/show/42";
+
+    await wrapper
+      .findComponent(ActivityListEaTable)
+      .vm.$emit("row-click", { ...cloneDeep(mockReports[0]), permalink });
+    await flushPromises();
+
+    expect(window.location.pathname).toBe(permalink);
   });
 
   it("renders the columns a page asks for", async () => {
