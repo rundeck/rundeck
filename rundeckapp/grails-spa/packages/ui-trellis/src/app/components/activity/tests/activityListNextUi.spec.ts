@@ -164,6 +164,27 @@ describe("ActivityList next UI table", () => {
     );
   });
 
+  it("feeds the table selection into the existing bulk delete flow", async () => {
+    const wrapper = await mountActivityList("next");
+
+    await wrapper
+      .find('[data-testid="activity-list-bulk-delete"]')
+      .trigger("click");
+    const table = wrapper.findComponent(ActivityListEaTable);
+    expect(table.props("selectable")).toBe(true);
+
+    await table.vm.$emit("update:selectedIds", [42]);
+
+    expect(
+      wrapper.findComponent(ActivityListEaTable).props("selectedIds"),
+    ).toEqual([42]);
+    expect(
+      wrapper
+        .find('[data-testid="delete-selected-executions"]')
+        .attributes("disabled"),
+    ).toBeUndefined();
+  });
+
   it("ignores a superseded history response", async () => {
     const wrapper = await mountActivityList("next");
     let resolveOlder: (value: unknown) => void = () => undefined;
@@ -368,5 +389,30 @@ describe("ActivityList next UI table", () => {
     expect(
       wrapper.findComponent(ActivityListEaTable).props("hasActiveFilters"),
     ).toBe(true);
+  });
+
+  it("ignores clicks on pinned active rows while in bulk edit mode", async () => {
+    mockQueryRunning.mockResolvedValue({
+      results: [
+        { ...cloneDeep(mockReports[0]), id: "501", status: "running" },
+        { ...cloneDeep(mockReports[0]), id: "502", status: "queued" },
+        { ...cloneDeep(mockReports[0]), id: "503", status: "scheduled" },
+      ],
+      paging: { max: 20, offset: 0, total: 3, count: 3 },
+    });
+    const wrapper = await mountActivityList("next");
+    await wrapper
+      .find('[data-testid="activity-list-bulk-delete"]')
+      .trigger("click");
+
+    const table = wrapper.findComponent(ActivityListEaTable);
+    expect(table.props("selectable")).toBe(true);
+    await table.vm.$emit("row-click", { id: "501", status: "running" });
+    await table.vm.$emit("row-click", { id: "502", status: "queued" });
+    await table.vm.$emit("row-click", { id: "503", status: "scheduled" });
+    await table.vm.$emit("row-click", { id: "42", status: "succeeded" });
+    await wrapper.vm.$nextTick();
+
+    expect(table.props("selectedIds")).toEqual([42]);
   });
 });
