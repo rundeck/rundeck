@@ -30,6 +30,7 @@
             :aria-selected="i === activeTab"
             tabindex="0"
             data-test-id="tabs-title-button"
+            data-testid="tabs-title-button"
             @click="selectTab(i)"
             @keydown="(ev) => handleKeypress(ev, tab)"
           >
