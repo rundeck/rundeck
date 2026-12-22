@@ -106,6 +106,17 @@ This option has no effect when "Match Substrings" is disabled.''',
     )
     Boolean allowMultipleMatches
 
+    /**
+     * When false, only NORMAL lines are captured. ERROR lines from local script stderr stay in the log and are ignored.
+     */
+    @PluginProperty(
+            title = "Include ERROR level",
+            description = '''If true, also capture matching lines logged at ERROR. Default is false, so only NORMAL lines are captured.
+
+Enable this on a step that prints RUNDECK:DATA to stderr. The line stays at ERROR in the log and is also stored in the data context when it matches the pattern.''',
+            defaultValue = 'false'
+    )
+    Boolean includeErrorLevel
 
     @PluginProperty(
             title = "Invalid Character Pattern",
@@ -209,7 +220,7 @@ This option has no effect when "Match Substrings" is disabled.''',
 
     @Override
     void handleEvent(final PluginLoggingContext context, final LogEventControl event) {
-        if (event.eventType == 'log' && event.loglevel == LogLevel.NORMAL && event.message?.length() > 0) {
+        if (event.eventType == 'log' && acceptsLevel(event.loglevel) && event.message?.length() > 0) {
             Matcher match = dataPattern.matcher(event.message)
             if (matchSubstrings && allowMultipleMatches) {
                 // Find all matches in the line
@@ -224,6 +235,13 @@ This option has no effect when "Match Substrings" is disabled.''',
                 }
             }
         }
+    }
+
+    /**
+     * NORMAL is always captured. ERROR is captured only when {@link #includeErrorLevel} is true.
+     */
+    private boolean acceptsLevel(LogLevel level) {
+        level == LogLevel.NORMAL || (includeErrorLevel && level == LogLevel.ERROR)
     }
 
     private void processMatch(final PluginLoggingContext context, final Matcher match) {

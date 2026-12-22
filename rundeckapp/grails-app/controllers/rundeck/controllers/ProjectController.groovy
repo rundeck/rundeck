@@ -22,6 +22,7 @@ import com.dtolabs.rundeck.app.support.ExecutionCleanerConfigImpl
 import com.dtolabs.rundeck.app.support.ProjectArchiveExportRequest
 import com.dtolabs.rundeck.app.support.ProjectArchiveParams
 import com.dtolabs.rundeck.core.authorization.AuthContext
+import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import com.dtolabs.rundeck.core.authorization.Validation
 import com.dtolabs.rundeck.core.common.FrameworkResource
 import com.dtolabs.rundeck.core.common.IFramework
@@ -60,6 +61,15 @@ import org.rundeck.core.auth.web.RdAuthorizeApplicationType
 import org.rundeck.core.auth.web.RdAuthorizeProject
 import rundeck.services.ApiService
 import rundeck.services.ArchiveOptions
+import rundeck.services.ConfigurationService
+import rundeck.services.ExecutionService
+import rundeck.services.FrameworkService
+import rundeck.services.PluginService
+import rundeck.services.ProjectService
+import rundeck.services.ProjectServiceException
+import rundeck.services.ScheduledExecutionService
+import rundeck.services.UploadSizeLimitService
+import rundeck.services.UploadTooLargeException
 import com.dtolabs.rundeck.util.JsonUtil
 import rundeck.services.ConfigurationService
 import rundeck.services.ExecutionService
@@ -157,6 +167,7 @@ class ProjectController extends ControllerBase{
     PluginService pluginService
     ContextACLManager<AppACLContext> aclFileManagerService
     ConfigurationService configurationService
+    UploadSizeLimitService uploadSizeLimitService
     AsyncImportService asyncImportService
 
     def static allowedMethods = [
@@ -424,7 +435,8 @@ class ProjectController extends ControllerBase{
                     Streams.copy(instream, response.outputStream, false)
                 }
             } catch (Exception e) {
-                throw new ProjectServiceException("Failed to deliver export file: ${e.message}", e)
+                log.error("Failed to deliver project export file for ${params.project}", e)
+                throw new ProjectServiceException("Failed to deliver export file: ${ClientErrorMessages.publicMessage(e)}", e)
             } finally {
                 projectService.releasePromise(session.user, token)
             }
@@ -1789,6 +1801,18 @@ Since: v14""",
      * @param create if true, attempt to create, if false update existing
      * @return
      */
+    /**
+     * @param respFormat response format
+     * @return 413 response for an Access Control upload over the configured limit
+     */
+    private def renderAclUploadTooLarge(String respFormat) {
+        Map<String, Object> error = UploadSizeLimitService.tooLargeError(
+                UploadSizeLimitService.resolveAclMaxSizeLabel(uploadSizeLimitService)
+        )
+        error.format = respFormat
+        return apiService.renderErrorFormat(response, error)
+    }
+
     private def apiProjectAclsPutResource(IRundeckProject project, String projectFilePath, boolean create) {
         def respFormat = apiService.extractResponseFormat(request, response, ['xml','json','yaml','text'],request.format)
         def exists = aclFileManagerService.existsPolicyFile(AppACLContext.project(project.name), projectFilePath)
@@ -1813,14 +1837,27 @@ Since: v14""",
 
         def error = null
         String text = null
+        long maxBytes = UploadSizeLimitService.resolveAclMaxBytes(uploadSizeLimitService)
+        if (UploadSizeLimitService.declaredLengthExceeds(request.getContentLengthLong(), maxBytes)) {
+            return renderAclUploadTooLarge(respFormat)
+        }
         if (request.format in ['yaml','text']) {
             try {
-                text = request.inputStream.text
+                text = UploadSizeLimitService.readText(request, maxBytes)
+            } catch (UploadTooLargeException ignored) {
+                return renderAclUploadTooLarge(respFormat)
             } catch (Throwable e) {
-                error = e.message
+                log.error("Failed to read project ACL request body", e)
+                error = ClientErrorMessages.publicMessage(e)
             }
         }else{
-            def succeeded = apiService.parseJsonXmlWith(request,response,[
+            def bounded
+            try {
+                bounded = UploadSizeLimitService.boundedRequest(request, maxBytes)
+            } catch (UploadTooLargeException ignored) {
+                return renderAclUploadTooLarge(respFormat)
+            }
+            def succeeded = apiService.parseJsonXmlWith(bounded,response,[
                     xml:{xml->
                         if(xml?.name()=='contents'){
                             text=xml?.text()
@@ -1851,6 +1888,9 @@ Since: v14""",
                     message: "No content",
                     format: respFormat
             ])
+        }
+        if (UploadSizeLimitService.textExceeds(text, maxBytes)) {
+            return renderAclUploadTooLarge(respFormat)
         }
 
         //validate input
@@ -2133,7 +2173,8 @@ Authorization required: `configure` access for `project` resource type or `admin
             try {
                 text = request.inputStream.text
             } catch (Throwable e) {
-                error = e.message
+                log.error("Failed to read project file request body", e)
+                error = ClientErrorMessages.publicMessage(e)
             }
         }else{
             def succeeded = apiService.parseJsonXmlWith(request,response,[
@@ -3649,7 +3690,8 @@ Since: v19""",
                 Streams.copy(instream, response.outputStream, false)
             }
         } catch (Exception e) {
-            throw new ProjectServiceException("Failed to deliver export file: ${e.message}", e)
+            log.error("Failed to deliver project export file for ${params.project}", e)
+            throw new ProjectServiceException("Failed to deliver export file: ${ClientErrorMessages.publicMessage(e)}", e)
         } finally {
             projectService.releasePromise(session.user, token)
         }
@@ -3959,20 +4001,21 @@ Note: `other_errors` included since API v35""",
     @RdAuthorizeProject(RundeckAccess.Project.AUTH_APP_IMPORT)
     def apiProjectAsyncImportStatus(){
         def statusFileContent
+        def projectName = params.project as String
         try{
-            if( !params.project ){
+            if( !projectName ){
                 return apiService.renderErrorFormat(response,[
                         status: HttpServletResponse.SC_BAD_REQUEST,
                         code: 'api.error.async.import.projectName.param.missing',
                 ])
             }
-            def projectName = params.project as String
             statusFileContent = projectService.getAsyncImportStatusFileForProject(projectName)
         }catch(Exception e){
+            log.error("Failed to read async import status for project ${projectName}", e)
             return apiService.renderErrorFormat(response,[
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
                     code: 'api.error.async.import.status.file.retrieval.error',
-                    args: [e.message]
+                    args: [ClientErrorMessages.publicMessage(e)]
             ])
         }
         render(

@@ -29,7 +29,7 @@ const messages = {
   },
   message_communityNews: "Noticias de la Comunidad",
   message_connectionError:
-    "It appears an error occured when connecting to Community News.",
+    "It appears an error occurred when connecting to Community News.",
   message_readMore: "Read More",
   message_refresh: "Please refresh the page or visit us at",
   message_delete: "Borrar el campo",

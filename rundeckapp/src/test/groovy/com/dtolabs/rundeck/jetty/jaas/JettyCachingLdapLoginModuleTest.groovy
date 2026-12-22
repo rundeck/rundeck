@@ -15,6 +15,7 @@
  */
 package com.dtolabs.rundeck.jetty.jaas
 
+import org.rundeck.jaas.SharedLoginCreds
 import org.rundeck.jaas.PasswordCredential
 import org.rundeck.jaas.RundeckPrincipal
 import org.rundeck.jaas.RundeckRole
@@ -757,7 +758,7 @@ class JettyCachingLdapLoginModuleTest extends Specification {
 
         when:
         boolean result = module.login()
-        def cacheToken = PasswordCredential.md5Digest(username + ":" + passwordvalue)
+        def cacheToken = module.userInfoCacheKey(username, passwordvalue)
         def cached = JettyCachingLdapLoginModule.USERINFOCACHE.get(cacheToken)
 
         then:
@@ -768,6 +769,150 @@ class JettyCachingLdapLoginModuleTest extends Specification {
         where:
         username             | passwordvalue
         'credentialcacheuser' | 'credentialcachepassword'
+    }
+
+    /**
+     * Builds a caching module whose role search under {@code roleBaseDn} returns {@code roles}.
+     */
+    private JettyCachingLdapLoginModule cachingModule(String username, String passwordvalue, String roleBaseDn, List<String> roles,
+                                                      JettyCachingLdapLoginModule module = new JettyCachingLdapLoginModule()) {
+        module._cacheDuration = Integer.MAX_VALUE
+        module._forceBindingLogin = true
+        module._contextFactory = "notnull"
+        module._providerUrl = "notnull"
+        module._roleBaseDn = roleBaseDn
+        module.rolePagination = false
+        module._roleUsernameMemberAttribute = 'roleUsernameMemberAttribute'
+        module.setCallbackHandler(Mock(CallbackHandler) {
+            handle(_) >> { it[0][0].name = username; it[0][1].object = passwordvalue }
+        })
+        def found = [Mock(SearchResult) {
+            getNameInNamespace() >> "cn=$username,dc=test,dc=com"
+            getAttributes() >> new BasicAttributes()
+        }]
+        module._rootContext = Mock(DirContext) {
+            search(_, JettyCachingLdapLoginModule.OBJECT_CLASS_FILTER, _, _) >> { new EnumImpl<SearchResult>(found) }
+        }
+        def foundRoles = [Mock(SearchResult) {
+            getAttributes() >> Mock(Attributes) {
+                get(module._roleNameAttribute) >> Mock(Attribute) {
+                    getAll() >> { new EnumImpl<String>(roles) }
+                }
+            }
+        }]
+        module.userBindDirContextCreator = { String user, Object pass ->
+            Mock(DirContext) {
+                search(roleBaseDn, JettyCachingLdapLoginModule.OBJECT_CLASS_FILTER, _, _) >> { new EnumImpl<SearchResult>(foundRoles) }
+            }
+        }
+        module
+    }
+
+    def "cache key differs when only roleBaseDn differs"() {
+        given:
+        def a = cachingModule('keyuser', 'pw', 'ou=approles', ['r1'])
+        def b = cachingModule('keyuser', 'pw', 'ou=platformroles', ['r2'])
+
+        expect:
+        a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
+    }
+
+    def "cache key distinguishes an unset rolePrefix from the literal prefix null"() {
+        given:
+        def unset = new JettyCachingLdapLoginModule()
+        def literal = new JettyCachingLdapLoginModule()
+        unset._rolePrefix = null
+        literal._rolePrefix = 'null'
+
+        expect:
+        unset.userInfoCacheKey('u', 'p') != literal.userInfoCacheKey('u', 'p')
+    }
+
+    def "cache key distinguishes credentials that join to the same string"() {
+        given:
+        def module = new JettyCachingLdapLoginModule()
+
+        expect:
+        module.userInfoCacheKey('a:b', 'c') != module.userInfoCacheKey('a', 'b:c')
+    }
+
+    def "cache key differs when only bindDn differs"() {
+        given:
+        def a = cachingModule('keyuser', 'pw', 'ou=roles', ['r1'])
+        def b = cachingModule('keyuser', 'pw', 'ou=roles', ['r1'])
+        a._bindDn = 'cn=svc-a'
+        b._bindDn = 'cn=svc-b'
+
+        expect:
+        a.userInfoCacheKey('keyuser', 'pw') != b.userInfoCacheKey('keyuser', 'pw')
+    }
+
+    def "cache key differs between base and combined modules and by ignoreRoles"() {
+        given:
+        def base = new JettyCachingLdapLoginModule()
+        def combined = new JettyCombinedLdapLoginModule()
+        def ignoring = new JettyCombinedLdapLoginModule()
+        ignoring._ignoreRoles = true
+
+        expect:
+        [base, combined, ignoring]*.userInfoCacheKey('u', 'p').unique().size() == 3
+    }
+
+    def "combined modules differing only in ignoreRoles do not share cached roles (#firstIgnores first)"() {
+        given:
+        def first = cachingModule('ignuser', 'ignpw', 'ou=roles', ['ldap_role'], new JettyCombinedLdapLoginModule())
+        def second = cachingModule('ignuser', 'ignpw', 'ou=roles', ['ldap_role'], new JettyCombinedLdapLoginModule())
+        first._ignoreRoles = firstIgnores
+        second._ignoreRoles = !firstIgnores
+        first.shared = new SharedLoginCreds([:], [:])
+        second.shared = new SharedLoginCreds([:], [:])
+        Subject firstSubject = new Subject()
+        Subject secondSubject = new Subject()
+
+        when:
+        first.login()
+        second.login()
+        first.getCurrentUser().setJAASInfo(firstSubject)
+        second.getCurrentUser().setJAASInfo(secondSubject)
+
+        then:
+        firstSubject.getPrincipals(RundeckRole)*.name == (firstIgnores ? [] : ['ldap_role'])
+        secondSubject.getPrincipals(RundeckRole)*.name == (firstIgnores ? ['ldap_role'] : [])
+
+        where:
+        firstIgnores << [true, false]
+    }
+
+    def "modules with identical settings share cache entries"() {
+        given:
+        def a = cachingModule('shareuser', 'sharepw', 'ou=approles', ['r1'])
+        def b = cachingModule('shareuser', 'sharepw', 'ou=approles', ['other'])
+
+        when:
+        a.login()
+        b.login()
+        Subject subject = new Subject()
+        b.getCurrentUser().setJAASInfo(subject)
+
+        then:
+        a.userInfoCacheKey('shareuser', 'sharepw') == b.userInfoCacheKey('shareuser', 'sharepw')
+        ['r1'] == subject.getPrincipals(RundeckRole)*.name
+    }
+
+    def "stacked modules with different roleBaseDn return the union of roles"() {
+        given:
+        def a = cachingModule('stackuser', 'stackpw', 'ou=approles', ['app_admin'])
+        def b = cachingModule('stackuser', 'stackpw', 'ou=platformroles', ['platform_ops'])
+        Subject subject = new Subject()
+
+        when:
+        a.login()
+        b.login()
+        a.getCurrentUser().setJAASInfo(subject)
+        b.getCurrentUser().setJAASInfo(subject)
+
+        then:
+        ['app_admin', 'platform_ops'] as Set == subject.getPrincipals(RundeckRole)*.name as Set
     }
 
     def "bindingLogin cache key is stable when password arrives as char[] via PasswordCallback"() {
@@ -910,13 +1055,9 @@ class JettyCachingLdapLoginModuleTest extends Specification {
             ) >> {new EnumImpl<SearchResult>(foundRoles)}
             0 * search(*_)
         }
-        // Paginated role lookup must derive its LdapContext from the authenticated
-        // user-bound dirContext (via a lookup("") self-lookup, which works with
-        // multi-server providerUrl failover lists too), not the module-level
-        // anonymous/root ldapContext field, so it still works when no anonymous
-        // search is available.
+        // Without forceBindingLoginNoAnonymousSearch, paged role lookup uses _rootContext.
+        1 * dirContext.lookup("") >> ldapContext
         DirContext userDir = Mock(DirContext) {
-            1 * lookup("") >> ldapContext
             0 * _(*_)
         }
         module.userBindDirContextCreator = { String user, Object pass ->
@@ -939,6 +1080,30 @@ class JettyCachingLdapLoginModuleTest extends Specification {
         where:
         username | _
         'auser'  | _
+    }
+
+    def "getUserRolesByDn paged search uses rootContext unless forceBindingLoginNoAnonymousSearch"() {
+        given:
+        def module = new JettyCachingLdapLoginModule()
+        module._roleBaseDn = 'roleBaseDn'
+        module._roleUsernameMemberAttribute = 'member'
+        module.rolePagination = true
+        module._forceBindingLoginNoAnonymousSearch = noAnon
+        def rootLdap = Mock(LdapContext)
+        def userLdap = Mock(LdapContext)
+        module._rootContext = rootLdap
+
+        when:
+        module.getUserRolesByDn(userLdap, 'cn=auser,dc=test', 'auser')
+
+        then:
+        rootCalls * rootLdap.search('roleBaseDn', _, _, _) >> { new EnumImpl<SearchResult>([]) }
+        userCalls * userLdap.search('roleBaseDn', _, _, _) >> { new EnumImpl<SearchResult>([]) }
+
+        where:
+        noAnon | rootCalls | userCalls
+        false  | 1         | 0
+        true   | 0         | 1
     }
 
     static class TestJettyCachingLdapLoginModule extends JettyCachingLdapLoginModule {

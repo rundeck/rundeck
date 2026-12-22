@@ -6,7 +6,11 @@ import {
 } from "../services/jobEdit";
 import { JobDefinition, LogLevel } from "../types/jobs/JobDefinition";
 import { JobStore } from "../types/stores/JobsStoreTypes";
-import { contextVariables, ContextVariablesByType } from "./contextVariables";
+import {
+  ContextVariable,
+  contextVariables,
+  ContextVariablesByType,
+} from "./contextVariables";
 
 export const useJobStore = defineStore("jobs", {
   state: (): JobStore => {
@@ -50,6 +54,15 @@ export const useJobStore = defineStore("jobs", {
         },
         jobId,
       );
+    },
+    /**
+     * Replaces the context variables of one type (e.g. `job`, `node`) offered
+     * for autocompletion, such as clearing job variables where no job exists.
+     * @param type context variable type to replace
+     * @param variables new variables for that type
+     */
+    setContextVariables(type: string, variables: ContextVariable[]): void {
+      this.contextVariables = { ...this.contextVariables, [type]: variables };
     },
     setActiveId(activeId: string): void {
       this.activeId = activeId || "!new";

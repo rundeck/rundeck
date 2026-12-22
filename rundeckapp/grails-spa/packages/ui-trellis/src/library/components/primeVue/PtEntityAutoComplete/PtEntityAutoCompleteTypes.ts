@@ -8,3 +8,6 @@
 export interface EntitySuggestion {
   [key: string]: unknown;
 }
+
+/** Resolves display or state data from an entity suggestion. */
+export type EntityFieldResolver<T> = string | ((option: EntitySuggestion) => T);

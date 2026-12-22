@@ -5,6 +5,7 @@ const messages = {
   Cancel: "Cancel",
   Revert: "Revert",
   Configuration: "Configuration",
+  "Plugin Config": "Plugin Config",
   "Add a new Node Source": "Add a new Node Source",
   "Add a new Node Enhancer": "Add a new Node Enhancer",
   "Node Sources for the project. Sources are loaded in the defined order, with later sources overriding earlier sources. (You can use ${project.name} inside configuration values to substitute the project name.)":
@@ -53,7 +54,7 @@ const messages = {
   },
   message_communityNews: "Community News",
   message_connectionError:
-    "It appears an error occured when connecting to Community News.",
+    "It appears an error occurred when connecting to Community News.",
   message_readMore: "Read More",
   message_refresh: "Please refresh the page or visit us at",
   message_delete: "Delete this field",
@@ -187,6 +188,40 @@ const messages = {
     "Clear all {0} selected items, or only items shown on this page?",
   "bulk.selected.count": "{0} selected",
   "results.empty.text": "No results for the query",
+  "activity.table.ariaLabel": "Activity executions",
+  "activity.table.executions": "Executions",
+  "activity.table.anyTime": "Any time",
+  "activity.table.timeFilter": "Filter executions by time",
+  "activity.table.lastHour": "Last hour",
+  "activity.table.lastDay": "Last day",
+  "activity.table.lastWeek": "Last week",
+  "activity.table.lastMonth": "Last month",
+  "activity.table.savedFilters": "Saved Filters",
+  "activity.table.selectAll": "Select all executions on this page",
+  "activity.table.selectExecution": "Select execution {id}",
+  "activity.table.execution": "Execution",
+  "activity.table.dateTime": "Date/Time",
+  "activity.table.plugin": "Plugin",
+  "activity.table.nodes": "Nodes",
+  "activity.table.duration": "Duration",
+  "activity.table.executor": "Executor",
+  "activity.table.status": "Status",
+  "activity.table.duration.seconds": "{s}s",
+  "activity.table.duration.minutes": "{m}m",
+  "activity.table.duration.minutesSeconds": "{m}m {s}s",
+  "activity.table.duration.hours": "{h}h",
+  "activity.table.duration.hoursMinutes": "{h}h {m}m",
+  "activity.table.noResults.title": "No executions found",
+  "activity.table.noResults.description":
+    "Try adjusting or clearing your filters.",
+  "activity.table.noResults.clearFilters": "Clear Filters",
+  "activity.table.running": "Running",
+  "activity.table.scheduled": "Scheduled",
+  "activity.table.title": "Job / Command",
+  "activity.table.options": "Options",
+  "activity.table.loading": "Loading executions…",
+  "activity.table.pageReport":
+    "Showing {first} to {last} of {totalRecords} executions",
   noResultsFound: "No results found",
   noMatchesFound: "No matches found",
   noMatchesFoundSecondary: "Please try another search.",
@@ -631,6 +666,8 @@ const messages = {
   "project.node.file.source.description.label": "Description",
   "project.nodes.edit.save.error.message": "Error Saving Content:",
   "project.nodes.edit.empty.description": "Note: No content was available.",
+  "project.nodes.edit.file.path.outside.allowed.warning":
+    "This node source uses a file outside the project's allowed paths. Move the file into the project directory or add its base directory to rundeck.resourceModelSource.file.allowedBasePaths.",
   "button.action.Cancel": "Cancel",
   "button.action.Save": "Save",
   "job-edit-page": {
@@ -1155,7 +1192,7 @@ const messages = {
     "The first line of the description will be shown in plain text, the rest will be rendered with Markdown.\n\n" +
     "See [Markdown](http://en.wikipedia.org/wiki/Markdown).\n\n" +
     "Within the extended description you can link to the job using {'`{{job.permalink}}`'} as the URL to the job, e.g. `[run job]({'{{job.permalink}}#runjob'})`\n\n" +
-    "You can add a Readme by using a HR separater `---` by itself on a line, and everything following that will be rendered in a separate tab using [Markdeep](https://casual-effects.com/markdeep).",
+    "You can add a Readme by using a HR separator `---` by itself on a line, and everything following that will be rendered in a separate tab using [Markdeep](https://casual-effects.com/markdeep).",
   "scheduledExecution.groupPath.description": "Group is a / separated path",
   more: "More\u2026",
   less: "Less\u2026",
@@ -1491,6 +1528,11 @@ const messages = {
   "security.groups.description":
     "The list of groups/roles names provided by the login system. (Cannot be modified via User Profile.)",
   "not.set": "Not set",
+  entityAutocomplete: {
+    emptySelectionMessage: "No selected item",
+    singleSelectionMessage: "1 item selected",
+    multipleSelectionMessage: "{0} items selected",
+  },
 };
 
 export default messages;

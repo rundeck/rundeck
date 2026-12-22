@@ -60,6 +60,13 @@ rundeck_docker_build() {
 
 }
 
+# Fail the job when the image still trusts a CA root listed in revoked-ca-roots.txt.
+# Checks the OS bundle and the JVM keystore inside the image, before that image is pushed.
+rundeck_assert_no_revoked_ca_roots() {
+    local image="${1:?image reference required}"
+    bash "${RUNDECK_CORE_DIR}/scripts/circleci/assert-revoked-ca-roots.sh" "$image"
+}
+
 rundeck_docker_push() {
     local jreVersion=${1}
     local TAG_SUFFIX=""
@@ -133,7 +140,43 @@ rundeck_verify_build() {
         verifyBuild
 }
 
+# Tasks whose compose file builds gitea and ssh-node FROM a registry image.
+# pluginBlocklistTest, ldapTest and jdbcTest use other compose files.
+rundeck_prepare_functional_compose_images() {
+    case "${GRADLE_TASK:-}" in
+        apiTest|apiTestNodeExecutorSecureInput|seleniumCoreTest|alphaUiSeleniumCoreTest|nextUiModeSeleniumCoreTest)
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+
+    local compose_file="functional-test/src/test/resources/docker/compose/oss/docker-compose.yml"
+    # Docker layer caching can keep a lazy BuildKit ref for the base image after its
+    # snapshot is gone. The next COPY then fails with "unlazy requires an applier",
+    # and Testcontainers only reports that compose up exited 1.
+    # Build these images first. On failure, prune the BuildKit cache and retry once.
+    # The build runs in a subshell outside any if/|| so errexit still applies inside it.
+    echo "Building functional-test images gitea and ssh-node"
+    local errexit=0
+    case $- in
+        *e*) errexit=1 ;;
+    esac
+    set +e
+    (set -e; docker compose -f "${compose_file}" build gitea ssh-node)
+    local rc=$?
+    if [ "${errexit}" -eq 1 ]; then
+        set -e
+    fi
+    if [ "${rc}" -ne 0 ]; then
+        echo "Compose build failed; pruning BuildKit cache and retrying once"
+        docker builder prune -af || true
+        docker compose -f "${compose_file}" build gitea ssh-node
+    fi
+}
+
 rundeck_gradle_functional_tests() {
+    rundeck_prepare_functional_compose_images
     local test_files_args=()
     if [[ -n "${TEST_FILES:-}" ]]; then
         test_files_args=(-PtestFiles="${TEST_FILES}")

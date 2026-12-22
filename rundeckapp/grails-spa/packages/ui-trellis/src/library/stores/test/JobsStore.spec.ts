@@ -84,6 +84,24 @@ describe("Jobs Store", () => {
     expect(jobStore.hasJob("job-123")).toBe(true);
   });
 
+  it("setContextVariables replaces only the given type", () => {
+    const jobStore = useJobStore();
+    const contextVariables = () => {
+      if (!jobStore.contextVariables) {
+        throw new Error("contextVariables is not initialized");
+      }
+      return jobStore.contextVariables;
+    };
+    const nodeVars = contextVariables().node;
+    expect(nodeVars.length).toBeGreaterThan(0);
+    expect(contextVariables().job.length).toBeGreaterThan(0);
+
+    jobStore.setContextVariables("job", []);
+
+    expect(contextVariables().job).toEqual([]);
+    expect(contextVariables().node).toEqual(nodeVars);
+  });
+
   it("setActiveId sets the active ID", () => {
     const jobStore = useJobStore();
     jobStore.setActiveId("test-job-123");

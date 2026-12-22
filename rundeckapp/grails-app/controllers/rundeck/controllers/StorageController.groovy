@@ -23,6 +23,7 @@ import com.dtolabs.rundeck.core.storage.AuthStorageUsernameMeta
 import com.dtolabs.rundeck.core.storage.ResourceMeta
 import com.dtolabs.rundeck.core.storage.StorageAuthorizationException
 import com.dtolabs.rundeck.core.storage.StorageUtil
+import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import com.dtolabs.rundeck.core.storage.KeyStorageLayer
 import grails.converters.JSON
 import groovy.transform.CompileStatic
@@ -50,6 +51,8 @@ import rundeck.services.ApiService
 import rundeck.services.ConfigurationService
 import rundeck.services.FrameworkService
 import rundeck.services.StorageService
+import rundeck.services.UploadSizeLimitService
+import rundeck.services.UploadTooLargeException
 
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -76,6 +79,7 @@ class StorageController extends ControllerBase{
     FrameworkService frameworkService
     AuthContextProvider rundeckAuthContextProvider
     ConfigurationService configurationService
+    UploadSizeLimitService uploadSizeLimitService
 
     static allowedMethods = [
             apiKeys: ['GET','POST','PUT','DELETE'],
@@ -84,6 +88,14 @@ class StorageController extends ControllerBase{
             keyStorageUpload:['POST'],
             keyStorageDelete:['POST']
     ]
+
+    /**
+     * @param maxSizeLabel configured maximum shown to the caller
+     * @return 413 response
+     */
+    private def renderUploadTooLarge(String maxSizeLabel) {
+        apiService.renderErrorFormat(response, UploadSizeLimitService.tooLargeError(maxSizeLabel))
+    }
 
     private def pathUrl(path){
         def uriString = "/api/${ApiVersions.API_CURRENT_VERSION}/incubator/storage/$path"
@@ -214,7 +226,7 @@ class StorageController extends ControllerBase{
                 //problem reading storage contents
                 log.error("Failed reading storage content: "+e.message,e)
                 response.status=HttpServletResponse.SC_INTERNAL_SERVER_ERROR
-                appendOutput(response, "Failed reading storage content: "+e.message)
+                appendOutput(response, "Failed reading storage content: " + ClientErrorMessages.publicMessage(e))
             }
 
             return
@@ -307,6 +319,25 @@ class StorageController extends ControllerBase{
         getResource(storageParams,true)
     }
     /**
+     * @param storageParams upload parameters
+     * @return storage content type, or null when the key type is invalid
+     */
+    private String uploadContentType(StorageParams storageParams) {
+        if (storageParams.uploadKeyType == 'public') {
+            return KeyStorageLayer.PUBLIC_KEY_MIME_TYPE
+        }
+        if (storageParams.uploadKeyType == 'private') {
+            return KeyStorageLayer.PRIVATE_KEY_MIME_TYPE
+        }
+        if (storageParams.uploadKeyType == 'password') {
+            return KeyStorageLayer.PASSWORD_MIME_TYPE
+        }
+        flash.errorCode = 'api.error.parameter.invalid'
+        flash.errorArgs = [storageParams.uploadKeyType, 'uploadKeyType']
+        return null
+    }
+
+    /**
      * non-api action wrapper for apiKeys method
      *
      */
@@ -323,18 +354,8 @@ class StorageController extends ControllerBase{
         AuthContext authContext = getAuthContextForPath(session.subject, storageParams.resourcePath)
         def resourcePath = storageParams.resourcePath
 
-        def contentType= null
-
-        if (storageParams.uploadKeyType == 'public') {
-            contentType = KeyStorageLayer.PUBLIC_KEY_MIME_TYPE
-        } else if (storageParams.uploadKeyType == 'private') {
-            contentType = KeyStorageLayer.PRIVATE_KEY_MIME_TYPE
-        } else if (storageParams.uploadKeyType == 'password') {
-            contentType = KeyStorageLayer.PASSWORD_MIME_TYPE
-        } else {
-            //invalid
-            flash.errorCode = 'api.error.parameter.invalid'
-            flash.errorArgs = [storageParams.uploadKeyType, 'uploadKeyType']
+        def contentType = uploadContentType(storageParams)
+        if (contentType == null) {
             return redirect(controller: 'menu', action: 'storage',
                     params: [project: params.project])
         }
@@ -374,6 +395,13 @@ class StorageController extends ControllerBase{
             uploadText = params.uploadPassword
         }
 
+        def inputBytes = uploadText.bytes
+        if (inputBytes.length > UploadSizeLimitService.resolveKeyStorageMaxBytes(uploadSizeLimitService)) {
+            flash.errorCode = UploadSizeLimitService.ERROR_CODE
+            flash.errorArgs = [UploadSizeLimitService.resolveKeyStorageMaxSizeLabel(uploadSizeLimitService)]
+            return redirect(controller: 'menu', action: 'storage', params: [project: params.project])
+        }
+
         resourcePath = PathUtil.cleanPath(resourcePath + '/' + filename)
 
         def newparams = new StorageParams(resourcePath: resourcePath)
@@ -403,8 +431,6 @@ class StorageController extends ControllerBase{
                     params: [project: params.project])
         }
 
-        def inputBytes = uploadText.bytes
-
         Map<String, String> map = [
                 (StorageUtil.RES_META_RUNDECK_CONTENT_TYPE): contentType,
                 (StorageUtil.RES_META_RUNDECK_CONTENT_LENGTH): inputBytes.length.toString() //if the value of content length is not cast to a string here,
@@ -429,7 +455,7 @@ class StorageController extends ControllerBase{
         } catch (StorageException e) {
             log.error("Error creating resource ${resourcePath}: ${e.message}")
             log.debug("Error creating resource ${resourcePath}", e)
-            flash.error= e.message
+            flash.error = ClientErrorMessages.publicMessage(e)
             return redirect(controller: 'menu', action: 'storage',params: ([resourcePath:resourcePath]) + (params.project ? ([project:params.project]) : ([:])))
         }
     }
@@ -628,12 +654,21 @@ Authorization under the key path `project/{project}` can be granted at the proje
             response.status = 409
             return renderError("directory already exists: ${resourcePath}")
         }
+        byte[] body
+        try {
+            body = UploadSizeLimitService.readBody(
+                    request,
+                    UploadSizeLimitService.resolveKeyStorageMaxBytes(uploadSizeLimitService)
+            )
+        } catch (UploadTooLargeException ignored) {
+            return renderUploadTooLarge(UploadSizeLimitService.resolveKeyStorageMaxSizeLabel(uploadSizeLimitService))
+        }
         Map<String,String> map = [
                 (StorageUtil.RES_META_RUNDECK_CONTENT_TYPE): request.contentType,
-                (StorageUtil.RES_META_RUNDECK_CONTENT_LENGTH): Integer.toString(request.contentLength),
+                (StorageUtil.RES_META_RUNDECK_CONTENT_LENGTH): Long.toString(body.length),
         ] + (request.resourcePostMeta?:[:])
         try{
-            def resource = storageService.createResource(authContext,resourcePath, map, request.inputStream)
+            def resource = storageService.createResource(authContext,resourcePath, map, new ByteArrayInputStream(body))
             response.status=201
             renderResourceFile(request,response,resource)
         } catch (StorageAuthorizationException e) {
@@ -648,7 +683,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
             log.debug("Error creating resource ${resourcePath}", e)
             apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    message: e.message
+                    message: ClientErrorMessages.publicMessage(e)
             ])
         }
     }
@@ -734,7 +769,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
             log.debug("Error deleting resource ${resourcePath}", e)
             apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    message: e.message
+                    message: ClientErrorMessages.publicMessage(e)
             ])
         }
     }
@@ -854,12 +889,21 @@ Authorization under the key path `project/{project}` can be granted at the proje
             response.status = 404
             return renderError("resource not found: ${resourcePath}")
         }
+        byte[] body
+        try {
+            body = UploadSizeLimitService.readBody(
+                    request,
+                    UploadSizeLimitService.resolveKeyStorageMaxBytes(uploadSizeLimitService)
+            )
+        } catch (UploadTooLargeException ignored) {
+            return renderUploadTooLarge(UploadSizeLimitService.resolveKeyStorageMaxSizeLabel(uploadSizeLimitService))
+        }
         Map<String, String> map = [
                 (StorageUtil.RES_META_RUNDECK_CONTENT_TYPE): request.contentType,
-                (StorageUtil.RES_META_RUNDECK_CONTENT_LENGTH): Integer.toString(request.contentLength),
+                (StorageUtil.RES_META_RUNDECK_CONTENT_LENGTH): Long.toString(body.length),
         ] + (request.resourcePostMeta ?: [:])
         try {
-            def resource = storageService.updateResource(authContext,resourcePath, map, request.inputStream)
+            def resource = storageService.updateResource(authContext,resourcePath, map, new ByteArrayInputStream(body))
             return renderResourceFile(request,response,resource)
         } catch (StorageAuthorizationException e) {
             log.error("Unauthorized: resource ${resourcePath}: ${e.message}")
@@ -873,7 +917,7 @@ Authorization under the key path `project/{project}` can be granted at the proje
             log.debug("Error putting resource ${resourcePath}", e)
             apiService.renderErrorFormat(response,[
                     status:HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    message:e.message
+                    message: ClientErrorMessages.publicMessage(e)
             ])
         }
     }
@@ -1040,14 +1084,14 @@ Authorization under the key path `project/{project}` can be granted at the proje
             log.debug("Error reading resource ${resourcePath}",e)
             apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    message: e.message
+                    message: ClientErrorMessages.publicMessage(e)
             ])
         }catch(Exception e){
             log.error("Error reading resource ${resourcePath}: ${e.message}")
             apiService.renderErrorFormat(response, [
                     status: HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
-                    message: "Error: ${e.getMessage()}",
-                    meta: "Error: ${e.message}"
+                    message: "Error: ${ClientErrorMessages.publicMessage(e)}",
+                    meta: "Error: ${ClientErrorMessages.publicMessage(e)}"
             ])
         }
     }

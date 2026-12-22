@@ -1,12 +1,12 @@
 # Build remco from org fork with CVE fixes applied
 ###################################################
-FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS remco
+FROM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS remco
 
-# Pinned to a rundeck/remco commit synced with upstream HeavyHorst/remco.
-# Fixes golang.org/x/crypto 0.52.0, golang.org/x/net 0.55.0, and
-# google.golang.org/grpc 1.82.1 - see RUN-4857 for the full CVE list.
+# Pinned to a rundeck/remco commit that bumps Go modules past upstream HeavyHorst/remco:
+# golang.org/x/net 0.64.0, x/text 0.44.0, x/crypto 0.60.0, grpc 1.83.2,
+# go-jose/v4 4.1.6 and klauspost/compress 1.18.7 - see RUN-4857 for the full CVE list.
 # Go 1.27.3+ required for CVE-2026-111943 (eMudhra intermediate CA denylist).
-ENV REMCO_COMMIT=bbc9243fec2e05c2fc8bf8a66bd9e24f04a2762b
+ENV REMCO_COMMIT=8e4686c98cd6a8dabfdb056e3aa14fe448fc443b
 
 RUN git clone https://github.com/rundeck/remco.git /tmp/remco && \
     cd /tmp/remco && \
