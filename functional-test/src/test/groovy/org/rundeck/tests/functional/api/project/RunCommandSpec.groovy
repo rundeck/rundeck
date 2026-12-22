@@ -56,4 +56,17 @@ class RunCommandSpec extends BaseContainer {
         noExceptionThrown()
         completedExecution.status == "failed"
     }
+
+    def "run command rejects GET to prevent cross-site execution"() {
+        given:
+            def execArgs = "echo 'this is a test of /api/run/command'"
+
+        when: "the run/command endpoint is called with GET"
+            def response = getClient().doGetAcceptAll("/project/$PROJECT_NAME/run/command?exec=${execArgs}")
+            def body = response.body().string()
+
+        then: "the request is rejected as method not allowed and no execution is created"
+            response.code() == 405
+            !body.contains('"execution"')
+    }
 }

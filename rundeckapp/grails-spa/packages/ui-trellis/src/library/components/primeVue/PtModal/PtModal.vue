@@ -133,4 +133,20 @@ export default defineComponent({
     padding: 0 var(--sizes-8) var(--sizes-8);
   }
 }
+
+// Dark theme: the light colours above, swapped. The dialog is teleported to
+// <body>, so the theme attribute on <html> is matched globally.
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal) {
+  border-color: var(--grey-400);
+  background: var(--grey-700);
+}
+
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-title),
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-close-button) {
+  color: var(--white, #fff);
+}
+
+:global(*[data-color-theme="dark"] .p-dialog.pt-modal .p-dialog-content) {
+  color: var(--grey-200);
+}
 </style>

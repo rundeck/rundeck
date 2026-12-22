@@ -27,6 +27,7 @@ import org.hibernate.sql.JoinType
 import org.rundeck.app.data.model.v1.job.workflow.WorkflowData
 import org.rundeck.app.data.workflow.WorkflowDataImpl
 import rundeck.data.util.ExecReportUtil
+import rundeck.data.util.WorkflowStepUtil
 import rundeck.services.workflow.WorkflowMetricsWriterImpl
 import rundeck.support.filters.BaseNodeFilters
 import com.dtolabs.rundeck.app.support.ExecutionContext
@@ -451,6 +452,15 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
             data
         }, paging)
     }
+    /**
+     * Render the executions list response. The summary is included when no query is given, when the query
+     * requests it, and always for adhoc executions, whose summary is their only description.
+     * @param request request
+     * @param response response
+     * @param executions executions to render
+     * @param paging paging data
+     * @param query the executions query, or null
+     */
     public def respondExecutionsJson(HttpServletRequest request,HttpServletResponse response, List<Execution> executions, paging = [:], ExecutionQuery query  = null) {
         return apiService.respondExecutionsJson(request,response,executions.collect { Execution e ->
                 def data=[
@@ -460,8 +470,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                         status: getExecutionState(e)
                 ]
 
-                //check if query is set and executionSummary is defined¡
-                if (!query || query?.executionSummary) {
+                //check if query is set and executionSummary is defined, always summarize adhoc executions
+                //(never a job: executions of a deleted job have no scheduledExecution but keep their jobUuid)
+                if (!query || query?.executionSummary || (e.scheduledExecution == null && e.jobUuid == null)) {
                     data.summary = ExecReportUtil.summarizeJob(e)
                 }
 
@@ -1044,6 +1055,11 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         mdcprops.keySet().each(MDC.&remove)
     }
 
+    /**
+     * Create the MDC properties and log message describing an execution for the execution status log
+     * @param e execution
+     * @return list of the MDC properties map and the log message
+     */
     protected List createExecutionLogMDCdata(Execution e) {
         def state = getExecutionState(e)
         def execprops = ['user', 'id', 'abortedby', 'dateStarted', 'dateCompleted', 'project', 'argString']
@@ -1072,7 +1088,7 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
                     e.scheduledExecution.jobName
         } else {
             def workflowData = e.getWorkflowData()
-            def adhocCommand = workflowData?.commands?.size()==1 && (workflowData.commands[0] instanceof CommandExec) && workflowData.commands[0].adhocRemoteString
+            def adhocCommand = workflowData?.commands?.size()==1 ? WorkflowStepUtil.getCommandString(workflowData.commands[0]) : null
             if (adhocCommand) {
                 mdcprops.put("command", adhocCommand)
                 jobstring += " command: " + adhocCommand
@@ -4880,6 +4896,36 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
         return [result:result,total:total]
     }
 
+  /** Persisted Execution properties accepted by {@link ExecutionQuery#sortBy}. */
+  static final Map<String, String> EXECUTION_SORT_FIELDS = [
+    id           : 'id',
+    dateCompleted: 'dateCompleted',
+    user         : 'user'
+  ].asImmutable()
+
+  /**
+   * Builds the criteria ordering for an execution query. Supported sort fields are ordered in the
+   * requested direction with id as tie-breaker; unsupported or absent fields keep the default
+   * dateCompleted desc, id desc order.
+   * @param query execution query providing sortBy and sortOrder
+   * @return closure to be run with a criteria builder delegate
+   */
+  static Closure executionOrder(ExecutionQuery query) {
+    String sortField = EXECUTION_SORT_FIELDS[query.sortBy]
+    String sortDirection = query.sortOrder == 'ascending' ? 'asc' : 'desc'
+    return {
+      if (sortField) {
+        order(sortField, sortDirection)
+        if (sortField != 'id') {
+          order('id', sortDirection)
+        }
+      } else {
+        order('dateCompleted', 'desc')
+        order('id', 'desc')  // Secondary sort by id for consistent pagination (faster than dateStarted)
+      }
+    }
+  }
+
   /**
   * Query executions
   * @param query query
@@ -4905,8 +4951,9 @@ class ExecutionService implements ApplicationContextAware, StepExecutor, NodeSte
           maxResults(max)
         }
         and {
-          order('dateCompleted', 'desc')
-          order('id', 'desc')  // Secondary sort by id for consistent pagination (faster than dateStarted)
+          Closure orderClos = executionOrder(query)
+          orderClos.delegate = delegate
+          orderClos()
         }
       }
     }

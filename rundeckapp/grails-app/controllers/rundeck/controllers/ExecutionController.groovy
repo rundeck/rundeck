@@ -111,7 +111,7 @@ class ExecutionController extends ControllerBase{
     static allowedMethods = [
             delete:['POST','DELETE'],
             bulkDelete:['POST'],
-            apiExecutionAbort: ['POST','GET'],
+            apiExecutionAbort: 'POST',
             apiExecutionDelete: ['DELETE'],
             apiExecutionDeleteBulk: ['POST'],
             apiExecutionModePassive: ['POST'],

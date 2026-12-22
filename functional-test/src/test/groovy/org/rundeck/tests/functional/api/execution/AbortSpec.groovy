@@ -50,4 +50,26 @@ class AbortSpec extends BaseContainer {
         then: "it should be 404"
         result.code() == 404
     }
+
+    def "abort rejects GET to prevent cross-site execution control"() {
+        given: "a running execution to target"
+        def params = "exec=echo+testing+abort+get+rejection%3Bsleep+120"
+        def adhoc = post("/project/${PROJECT_NAME}/run/command?${params}", Map)
+        def execId = adhoc.execution.id
+
+        when: "the abort endpoint is called with GET for a real execution"
+        // a non-existent id would 404 in authorization before the method check;
+        // a real execution reaches the allowedMethods gate, proving GET is rejected
+        def result = getClient().doGetAcceptAll("/execution/${execId}/abort")
+        def body = result.body().string()
+
+        then: "it should be rejected as method not allowed and must not abort"
+        result.code() == 405
+        !body.contains('"abort"')
+
+        cleanup: "abort the execution via POST"
+        if (execId != null) {
+            post("/execution/${execId}/abort", Map)
+        }
+    }
 }
