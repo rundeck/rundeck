@@ -662,6 +662,9 @@ export default defineComponent({
   provide() {
     return {
       showJobsAsLinks: false,
+      // BrowserJobItem emits only this form's selection event, so another
+      // open Job Reference form does not apply the same job.
+      jobSelectionScope: this.rkey,
     };
   },
   props: {
@@ -759,8 +762,9 @@ export default defineComponent({
     },
   },
   mounted() {
-    // Set up event bus listeners
-    this.eventBus.on(`browser-job-item-selection`, this.updateJobSelection);
+    // Scoped to this form. A global listener would also update any other
+    // Job Reference form that is open, such as the step behind an error handler.
+    this.eventBus.on(this.selectionEventName(), this.updateJobSelection);
     this.eventBus.on(`browser-jobs-empty`, this.handleFavoritesButton);
 
     // Set expanded state for node filter if there's a filter
@@ -777,7 +781,7 @@ export default defineComponent({
   beforeUnmount() {
     // Clean up event bus listeners
     if (this.eventBus) {
-      this.eventBus.off(`browser-job-item-selection`, this.updateJobSelection);
+      this.eventBus.off(this.selectionEventName(), this.updateJobSelection);
       this.eventBus.off(`browser-jobs-empty`, this.handleFavoritesButton);
     }
   },
@@ -805,6 +809,14 @@ export default defineComponent({
       }
 
       this.filterLoaded = true;
+    },
+
+    /**
+     * Event name for a job chosen in this form's browser.
+     * Uses this instance's rkey so another open form does not receive it.
+     */
+    selectionEventName() {
+      return `browser-job-item-selection:${this.rkey}`;
     },
 
     openJobBrowser() {

@@ -351,10 +351,12 @@ describe("JobRefForm", () => {
         groupPath: "Test/Group",
       };
 
-      // Simulate the event bus event that would come from job selection
-      wrapper
-        .findComponent({ name: "JobRefFormFields" })
-        .vm.eventBus.emit("browser-job-item-selection", mockJob);
+      // Simulate the event bus event that would come from job selection.
+      // The form listens only to its own scoped event.
+      const fields = wrapper.findComponent({ name: "JobRefFormFields" });
+      const chooseId = fields.find(".act_choose_job").attributes("id") ?? "";
+      const scope = chooseId.replace(/^jobChooseBtn/, "");
+      fields.vm.eventBus.emit(`browser-job-item-selection:${scope}`, mockJob);
       await wrapper.vm.$nextTick();
 
       expect(
