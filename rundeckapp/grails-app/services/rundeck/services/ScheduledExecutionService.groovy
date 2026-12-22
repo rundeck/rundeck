@@ -401,6 +401,10 @@ class ScheduledExecutionService implements ApplicationContextAware, Initializing
         //not all JobQueryInput implementations define jobUuidFilter
         String jobUuidFilter = query.hasProperty('jobUuidFilter') ? query['jobUuidFilter'] : null
         def jobUuidRefIds = jobUuidFilter ? GormJobQueryProvider.findJobIdsReferencingUuid(jobUuidFilter) : []
+        if (jobUuidFilter) {
+            filters = new LinkedHashMap(filters)
+            filters.jobUuid = 'uuid'
+        }
         def jobUuidCriteria = { crit ->
             if (jobUuidFilter) {
                 crit.or {
