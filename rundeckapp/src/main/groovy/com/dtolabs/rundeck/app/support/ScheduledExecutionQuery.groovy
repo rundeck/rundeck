@@ -127,12 +127,7 @@ public class ScheduledExecutionQuery extends BaseQuery implements JobQueryInput,
                 return false
             }
         })
-        jobUuidFilter(size: 36..36, blank: true, nullable: true, validator: { val, obj ->
-            if (null == val) return true;
-            try { return null != UUID.fromString(val) } catch (IllegalArgumentException e) {
-                return false
-            }
-        })
+        jobUuidFilter(nullable: true, blank: true, matches: com.dtolabs.rundeck.core.common.FrameworkResource.VALID_RESOURCE_NAME_REGEX)
         daysAhead(nullable: true)
         runJobLaterFilter(nullable: true)
         paginatedRequired(nullable: true)
