@@ -195,8 +195,8 @@ class GormJobQueryProvider implements JobQueryProvider {
     static List<Long> findJobIdsReferencingUuid(String jobUuid) {
         //JobExec.uuid is a text column, use like for cross-database comparison
         List<Long> stepIds = JobExec.executeQuery(
-            'select je.id from JobExec je where je.uuid like :uuid',
-            [uuid: jobUuid]
+            "select je.id from JobExec je where je.uuid like :uuid escape '!'",
+            [uuid: jobUuid.replace('!', '!!').replace('%', '!%').replace('_', '!_')]
         )
         if (!stepIds) {
             return []
