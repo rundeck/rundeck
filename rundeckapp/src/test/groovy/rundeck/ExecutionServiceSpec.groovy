@@ -4294,7 +4294,6 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
 
 
         service.notificationService = Mock(NotificationService)
-        def dispatcherResult = Mock(DispatcherResult)
         def wresult = Mock(WorkflowExecutionResult){
             isSuccess()>>true
         }
@@ -4318,14 +4317,18 @@ class ExecutionServiceSpec extends Specification implements ServiceUnitTest<Exec
         when:
         service.runJobRefExecutionItem(origContext,item,createFailure,createSuccess)
         then:
-        avgCount * service.notificationService.asyncTriggerJobNotification('avgduration', _, _)
+        avgCount * service.notificationService.asyncTriggerJobNotification('avgduration', _, { Map data ->
+            // Historical average (1ms), not the resolved threshold.
+            data.averageDuration == 1L
+        })
         where:
-        threshold | avgCount
-        null      | 1
-        '1%'      | 1
-        '10m'     | 0
-        '+10m'    | 0
-        '5000%'   | 0
+        threshold   | avgCount
+        null        | 1
+        '1%'        | 1
+        '10m'       | 0
+        '+10m'      | 0
+        // 60000000% of the 1ms average is 600001ms, so a pause cannot cross it.
+        '60000000%' | 0
     }
 
     def "export variables on job ref are added to output context"(){
