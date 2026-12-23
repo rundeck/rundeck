@@ -584,6 +584,8 @@ class ScmService {
      * @param context context
      * @param config
      * @param modifiedListeners used when running validation, so it doesn't add the plugin to the listeners
+     * @param enforceProjectContainment whether a Git base directory must be inside the project directory
+     * @param validateSetup whether plugin configuration properties should be validated before loading
      * @return
      */
     def initPlugin(
@@ -592,7 +594,8 @@ class ScmService {
             String type,
             Map config,
             modifiedListeners = true,
-            boolean enforceProjectContainment = true
+            boolean enforceProjectContainment = true,
+            boolean validateSetup = true
     ) {
         def candidate = initPluginCandidate(
                 integration,
@@ -602,12 +605,27 @@ class ScmService {
                 modifiedListeners,
                 null,
                 true,
-                enforceProjectContainment
+                enforceProjectContainment,
+                validateSetup
         )
         registerPlugin(integration, candidate.loaded, candidate.changeListener, context.frameworkProject)
         candidate.plugin
     }
 
+    /**
+     * Load an SCM plugin candidate before it replaces any registered plugin.
+     *
+     * @param integration SCM integration type
+     * @param context operation context
+     * @param type plugin provider name
+     * @param config plugin configuration
+     * @param modifiedListeners whether modified-job listeners should be used
+     * @param importTrackedItems submitted import tracking state
+     * @param loadStoredImportTrackedItems whether persisted import tracking state should be loaded
+     * @param enforceProjectContainment whether a Git base directory must be inside the project directory
+     * @param validateSetup whether plugin configuration properties should be validated before loading
+     * @return loaded plugin candidate and its listener
+     */
     private Map initPluginCandidate(
             String integration,
             ScmOperationContext context,
@@ -616,17 +634,20 @@ class ScmService {
             boolean modifiedListeners,
             List<String> importTrackedItems,
             boolean loadStoredImportTrackedItems,
-            boolean enforceProjectContainment = true
+            boolean enforceProjectContainment = true,
+            boolean validateSetup = true
     ) {
-        def validation = validatePluginSetup(integration, context.frameworkProject, type, config)
-        if (!validation) {
-            throw new ScmPluginException("Plugin could not be loaded: " + type)
-        }
-        if (!(validation?.valid)) {
-            throw new ScmPluginInvalidInput(
-                    "Validation failed for ${type} plugin: " + validation?.report,
-                    validation?.report
-            )
+        if (validateSetup) {
+            def validation = validatePluginSetup(integration, context.frameworkProject, type, config)
+            if (!validation) {
+                throw new ScmPluginException("Plugin could not be loaded: " + type)
+            }
+            if (!(validation?.valid)) {
+                throw new ScmPluginInvalidInput(
+                        "Validation failed for ${type} plugin: " + validation?.report,
+                        validation?.report
+                )
+            }
         }
         Map normalizedConfig = validateAndNormalizeScmConfig(
                 integration,
@@ -1015,17 +1036,13 @@ class ScmService {
         if (scmPluginConfig.type != type) {
             return [error:true,message:"Plugin type ${type} for ${integration} is not configured"]
         }
-        def validation = validatePluginSetup(integration, project, type, scmPluginConfig.config)
-        if(!validation){
+        if (!getPluginDescriptor(integration, type)) {
             return [error:true,message:"Plugin type ${type} for ${integration} was not found"]
-        }
-        if (!validation.valid) {
-            return [valid: false, report: validation.report]
         }
 
         try {
             def context = scmOperationContext(auth, project)
-            def plugin = initPlugin(integration, context, type, scmPluginConfig.config)
+            def plugin = initPlugin(integration, context, type, scmPluginConfig.config, true, false, false)
             scmPluginConfig.enabled = true
             scmPluginConfig.properties.put("flagToReturnProcess", "true")
             storeConfig(scmPluginConfig, project, integration)

@@ -27,6 +27,7 @@ import com.dtolabs.rundeck.core.jobs.JobReference
 import com.dtolabs.rundeck.core.jobs.JobRevReference
 import com.dtolabs.rundeck.core.plugins.CloseableProvider
 import com.dtolabs.rundeck.core.plugins.Closeables
+import com.dtolabs.rundeck.core.plugins.DescribedPlugin
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyResolver
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyResolverFactory
 import com.dtolabs.rundeck.core.plugins.configuration.PropertyScope
@@ -193,6 +194,98 @@ class ScmServiceSpec extends Specification implements ServiceUnitTest<ScmService
         integration       | _
         ScmService.EXPORT | _
         ScmService.IMPORT | _
+    }
+
+    def "enable persisted git export config outside project without revalidating it"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+        }
+        ScmPluginConfigData configData = Mock(ScmPluginConfigData) {
+            getType() >> 'git-export'
+            getConfig() >> [dir: outsideDir.absolutePath]
+        }
+        ScmExportPluginFactory exportFactory = Mock(ScmExportPluginFactory)
+        ScmExportPlugin exportPlugin = Mock(ScmExportPlugin)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.enablePlugin(auth, ScmService.EXPORT, project, 'git-export')
+
+        then:
+        1 * service.pluginConfigService.loadScmConfig(project, _, _) >> configData
+        1 * service.pluginService.getPluginDescriptor('git-export', _) >> Mock(DescribedPlugin)
+        0 * service.pluginService.validatePlugin(*_)
+        1 * service.pluginService.retainPlugin('git-export', _) >>
+                Closeables.closeableProvider(exportFactory, new TestCloseable())
+        1 * exportFactory.createPlugin(_, { it.dir == outsideDir.canonicalPath }, true) >> exportPlugin
+        1 * service.jobEventsService.addListenerForProject(_, project)
+        1 * configData.setEnabled(true)
+        1 * service.pluginConfigService.storeConfig(configData, project, _)
+        result.valid
+        result.plugin == exportPlugin
+        service.loadedExportPlugins[project].provider == exportPlugin
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
+    }
+
+    def "enable persisted git import config outside project without revalidating it"() {
+        given:
+        String project = 'aproj'
+        File projectsBase = File.createTempDir('rundeck-projects', 'test')
+        File outsideDir = File.createTempDir('rundeck-scm-outside', 'test')
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'testuser'
+        }
+        ScmPluginConfigData configData = Mock(ScmPluginConfigData) {
+            getType() >> 'git-import'
+            getConfig() >> [dir: outsideDir.absolutePath]
+        }
+        ScmImportPluginFactory importFactory = Mock(ScmImportPluginFactory)
+        ScmImportPlugin importPlugin = Mock(ScmImportPlugin)
+
+        service.pluginService = Mock(PluginService)
+        service.pluginConfigService = Mock(PluginConfigService)
+        service.jobEventsService = Mock(JobEventsService)
+        service.storageService = Mock(StorageService)
+        service.frameworkService = Mock(FrameworkService) {
+            getRundeckFramework() >> rundeckFrameworkWithProjectsBase(projectsBase)
+        }
+
+        when:
+        def result = service.enablePlugin(auth, ScmService.IMPORT, project, 'git-import')
+
+        then:
+        2 * service.pluginConfigService.loadScmConfig(project, _, _) >> configData
+        1 * service.pluginService.getPluginDescriptor('git-import', _) >> Mock(DescribedPlugin)
+        0 * service.pluginService.validatePlugin(*_)
+        1 * service.pluginService.retainPlugin('git-import', _) >>
+                Closeables.closeableProvider(importFactory, new TestCloseable())
+        1 * configData.getSettingList('trackedItems') >> ['a', 'b']
+        1 * importFactory.createPlugin(_, { it.dir == outsideDir.canonicalPath }, ['a', 'b'], true) >> importPlugin
+        1 * service.jobEventsService.addListenerForProject(_, project)
+        1 * importPlugin.getSetupAction(_) >> null
+        1 * configData.setEnabled(true)
+        1 * service.pluginConfigService.storeConfig(configData, project, _)
+        result.valid
+        result.plugin == importPlugin
+        service.loadedImportPlugins[project].provider == importPlugin
+
+        cleanup:
+        projectsBase?.deleteDir()
+        outsideDir?.deleteDir()
     }
 
     def "removePluginConfiguration"() {
