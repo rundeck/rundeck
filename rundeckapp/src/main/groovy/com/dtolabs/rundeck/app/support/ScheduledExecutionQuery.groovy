@@ -50,6 +50,8 @@ public class ScheduledExecutionQuery extends BaseQuery implements JobQueryInput,
     Boolean executionEnabledFilter
     @Schema(description = 'In cluster mode, use to select scheduled jobs assigned to the server with given UUID.',format='uuid')
     String serverNodeUUIDFilter
+    @Schema(description = 'Select the job with the given UUID, and any jobs that reference it in a Job Reference step.',format='uuid')
+    String jobUuidFilter
 
     Integer daysAhead
     Boolean runJobLaterFilter
@@ -125,6 +127,7 @@ public class ScheduledExecutionQuery extends BaseQuery implements JobQueryInput,
                 return false
             }
         })
+        jobUuidFilter(nullable: true, blank: true, matches: com.dtolabs.rundeck.core.common.FrameworkResource.VALID_RESOURCE_NAME_REGEX)
         daysAhead(nullable: true)
         runJobLaterFilter(nullable: true)
         paginatedRequired(nullable: true)
