@@ -30,6 +30,8 @@ import org.eclipse.jgit.api.RebaseResult
 import org.eclipse.jgit.api.Status
 import org.eclipse.jgit.api.TransportCommand
 import org.eclipse.jgit.api.TransportConfigCallback
+import org.eclipse.jgit.api.errors.GitAPIException
+import org.eclipse.jgit.api.errors.JGitInternalException
 import org.eclipse.jgit.errors.TransportException
 import org.eclipse.jgit.diff.RawTextComparator
 import org.eclipse.jgit.lib.BranchConfig
@@ -81,18 +83,34 @@ class BaseGitPlugin {
     RawTextComparator COMP = RawTextComparator.DEFAULT
     Map<String, Map> jobStateMap = Collections.synchronizedMap([:])
 
-    protected enum ScmAuthMessages {
-        CHECKING("Checking if user has access to the configured SCM key/password."),
-        NO_ACCESS("User don't have access to the configured SCM key/password yet."),
-        HAS_ACCESS("User has access to the configured SCM key/password, sending job status.");
-        private String message;
-        ScmAuthMessages( String message ){
-            this.message = message;
-        }
-        String getMessage(){
-            return message;
-        }
-    }
+    /**
+     * True only during the one-time bulk {@code initJobsStatus()}/{@code refreshJobsStatus()}
+     * sequence run by {@code ScmLoaderService} the first time a project is loaded, when every
+     * job's status is genuinely unknown. An ordinary single-job refresh (a job save, a job-page
+     * cache miss, {@code cleanJobStatusCache}) installs its own per-job LOADING placeholder in
+     * {@link #jobStateMap} too, but must not be mistaken for this project-wide condition - doing
+     * so made the project's git status (and anything that reads it, e.g. commit/push actions)
+     * report LOADING, with no git status attached, for the duration of any unrelated job's
+     * refresh.
+     */
+    protected volatile boolean bulkStatusLoading = false
+
+    /**
+     * The exact job-list instance most recently passed to {@code initJobsStatus()}. {@code
+     * ScmLoaderService} calls {@code initJobsStatus(joblist)} then {@code refreshJobsStatus(joblist)}
+     * back to back with that same list reference, so {@code refreshJobsStatus} uses this to tell
+     * that matching completion call apart from an unrelated one for a different job subset (e.g.
+     * {@code ImportJobs.performAction} calling {@code refreshJobsStatus} after an import, possibly
+     * while the project's own bulk load is still in flight) - only the matching call may clear
+     * {@link #bulkStatusLoading}, so an unrelated refresh can't end it early.
+     * <p>
+     * Identity is deliberate: a flag simply cleared in the {@code finally} of whichever refresh runs
+     * first would let that unrelated refresh end the bulk load and release its writer registration
+     * early. If the matching call never comes, the cost is bounded: {@link #beginBulkWrite()} replaces
+     * and releases any earlier registration, so at most one is held, and a failing
+     * {@code initJobsStatus} releases it.
+     */
+    protected volatile List bulkStatusLoadingJobs = null
 
     BaseGitPlugin(Common commonConfig) {
         this.input = commonConfig.rawInput
@@ -135,6 +153,336 @@ class BaseGitPlugin {
     void resetFileCounterFor(File outfile) {
         fileSerializeRevisionCounter.remove(outfile)
     }
+    /** Number of stripes in {@link #fileLocks}; a fixed bound, so lock memory never grows with job count. */
+    private static final int FILE_LOCK_STRIPES = 64
+
+    /**
+     * Stable, bounded lock stripes for job files. Unlike the revision counters in
+     * {@link #fileSerializeRevisionCounter}, which are removed and recreated when a job's status is
+     * reset, these are never replaced, so two callers locking the same file always contend on the
+     * same monitor.
+     */
+    private final Object[] fileLocks = (0..<FILE_LOCK_STRIPES).collect { new Object() } as Object[]
+
+    /** Bumped on every file deletion; a writer captures it before it starts and compares under the lock. */
+    private final AtomicLong deleteEpoch = new AtomicLong()
+    /**
+     * Epoch of the last deletion of each job file, keyed by absolute path. An entry exists only
+     * while some writer that began before that deletion is still running (see {@link #activeWriters});
+     * it is retired as soon as none is. All changes happen under the {@code activeWriters} monitor.
+     */
+    private final ConcurrentMap<String, Long> deletedAt = new ConcurrentHashMap<>()
+    /** Delete-epoch at which each in-flight {@link #serialize} call began, with a count per epoch. */
+    private final TreeMap<Long, Integer> activeWriters = new TreeMap<>()
+    /** A rename away from a path: when it happened and the highest job revision that moved away. */
+    private static class MovedAway {
+        final long epoch
+        final long revision
+        /** The moved job, or null when unknown; scopes the retained revision to that job's lifecycle. */
+        final String jobId
+        MovedAway(long epoch, long revision, String jobId) { this.epoch = epoch; this.revision = revision; this.jobId = jobId }
+    }
+    /** Key prefix, in the epoch buckets, of a {@link MovedAway} record. */
+    private static final String MOVED_PREFIX = 'mv:'
+    /**
+     * For a path removed by a rename, the rename record. Kept apart from {@link #deletedAt}, which holds
+     * only genuine deletions, so a rename never changes when a retained DELETE happened. Guarded by {@code activeWriters}.
+     */
+    private final Map<String, MovedAway> movedAway = new HashMap<>()
+    /** Most jobs whose newest move is remembered; the least recently noted is dropped beyond this. */
+    public static final int MAX_LATEST_MOVES = 1024
+    /** A job's newest noted move: its revision and destination path. */
+    private static class LatestMove {
+        final long revision
+        final String path
+        LatestMove(long revision, String path) { this.revision = revision; this.path = path }
+    }
+    /**
+     * Newest move noted per job. It cannot be retired by writer activity: a handler for an older move may
+     * register at any later time, and needs this entry to know it is superseded. Bounded instead
+     * (ponytail: LRU of {@link #MAX_LATEST_MOVES} jobs; a superseded handler delayed past that many other
+     * jobs' moves is no longer recognised). Guarded by {@code activeWriters}.
+     */
+    private final Map<String, LatestMove> latestMoves = new LinkedHashMap<String, LatestMove>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, LatestMove> eldest) {
+            return size() > BaseGitPlugin.MAX_LATEST_MOVES
+        }
+    }
+    /** Retained deletion keys indexed by their epoch, so retirement visits only eligible buckets. Guarded by {@code activeWriters}. */
+    private final TreeMap<Long, Set<String>> deletionBuckets = new TreeMap<>()
+    /** Registration held from {@code initJobsStatus} until its matching refresh. Guarded by {@code activeWriters}. */
+    private Long bulkWriteToken = null
+
+    /**
+     * Record, while holding the file's lock, that the job file was deleted, so a writer that began
+     * before this point is recognised as stale and does not recreate the file. Nothing is kept when
+     * no such writer is running.
+     *
+     * @param file the deleted job file
+     */
+    protected void markFileDeleted(File file) {
+        markDeleted(file.absolutePath, null, null)
+    }
+
+    /**
+     * Record that a job's file was removed because the job moved to another path at the given revision
+     * (not because the job was deleted). A writer for that revision or an older one that began before
+     * this point is stale and rejected; a writer for a newer revision is not, since the job may have
+     * moved back to this path.
+     *
+     * @param file the job's old file
+     * @param revision the job version of the rename that removed it
+     */
+    protected void markFileMovedAway(File file, long revision) {
+        markFileMovedAway(file, revision, null)
+    }
+
+    /**
+     * As {@link #markFileMovedAway(File, long)}, naming the moved job. A retained revision is kept only
+     * for the same job and only until that job is deleted: a recreated job restarts its version sequence,
+     * so an older lifecycle's higher revision must not block it.
+     *
+     * @param file the job's old file
+     * @param revision the job version of the rename that removed it
+     * @param jobId the moved job's id, or null if unknown
+     */
+    protected void markFileMovedAway(File file, long revision, String jobId) {
+        markDeleted(file.absolutePath, revision, jobId)
+    }
+
+    /**
+     * Record, under the job's status-map lock, that a job was deleted, so a status request that began
+     * before this point is recognised as stale (see {@link #beginJobStatusRefresh}).
+     *
+     * @param jobId the deleted job's id
+     */
+    protected void markJobDeleted(String jobId) {
+        //a recreated job restarts its version sequence, so its old move ordering no longer applies
+        synchronized (activeWriters) {
+            latestMoves.remove(jobId)
+        }
+        markDeleted('job:' + jobId, null, null)
+    }
+
+    private void markDeleted(String key, Long revision, String jobId) {
+        synchronized (activeWriters) {
+            long epoch = deleteEpoch.incrementAndGet()
+            boolean retain = !activeWriters.isEmpty()
+            if (revision == null) {
+                //a genuine deletion rejects every earlier writer whatever its revision, so any rename record is redundant
+                dropMovedAway(key)
+                Long previous = retain ? deletedAt.put(key, epoch) : deletedAt.remove(key)
+                if (previous != null) {
+                    removeFromBucket(previous, key)
+                }
+                if (retain) {
+                    addToBucket(epoch, key)
+                }
+            } else if (retain) {
+                //an older rename finishing late must not lower the strongest retained revision
+                MovedAway old = movedAway.get(key)
+                dropMovedAway(key)
+                //keep the old revision only within one job lifecycle: not across another job, nor past this job's DELETE
+                boolean sameLifecycle = old != null && (old.jobId == null || jobId == null ||
+                        (old.jobId == jobId && (deletedAt.get('job:' + jobId) ?: 0L) <= old.epoch))
+                movedAway.put(key, new MovedAway(epoch, sameLifecycle ? Math.max(old.revision, revision) : revision, jobId))
+                addToBucket(epoch, MOVED_PREFIX + key)
+            } else {
+                dropMovedAway(key)
+            }
+        }
+    }
+
+    private void dropMovedAway(String key) {
+        MovedAway old = movedAway.remove(key)
+        if (old != null) {
+            removeFromBucket(old.epoch, MOVED_PREFIX + key)
+        }
+    }
+
+    /** Drop one retained record. Caller holds the {@code activeWriters} monitor. */
+    private void retire(String key) {
+        if (key.startsWith(MOVED_PREFIX)) {
+            movedAway.remove(key.substring(MOVED_PREFIX.length()))
+        } else {
+            deletedAt.remove(key)
+        }
+    }
+
+    private void removeFromBucket(long epoch, String key) {
+        Set<String> old = deletionBuckets.get(epoch)
+        if (old != null) {
+            old.remove(key)
+            if (old.isEmpty()) {
+                deletionBuckets.remove(epoch)
+            }
+        }
+    }
+
+    private void addToBucket(long epoch, String key) {
+        Set<String> bucket = deletionBuckets.get(epoch)
+        if (bucket == null) {
+            bucket = new HashSet<String>()
+            deletionBuckets.put(epoch, bucket)
+        }
+        bucket.add(key)
+    }
+
+    /** Number of latest-move entries currently retained, for tests. */
+    protected int latestMoveEntryCount() {
+        synchronized (activeWriters) {
+            latestMoves.size()
+        }
+    }
+
+    /** Number of deletion records currently retained, for tests. */
+    protected int deletionRecordCount() {
+        synchronized (activeWriters) {
+            deletedAt.size() + movedAway.size()
+        }
+    }
+
+    /** Token of the writer registration held by the current thread's {@link #asWriter} call, if any. */
+    private final ThreadLocal<Long> ambientWriteToken = new ThreadLocal<>()
+
+    /**
+     * Run a block as one registered writer from its first line, so a DELETE that completes while the
+     * block is still doing its own lookups, before it reaches {@link #serialize}, still marks it stale.
+     * Any {@link #serialize} call made on this thread inside the block uses this registration instead
+     * of taking a new one. Nestable.
+     * <p>
+     * Callers wrap a separate {@code protected} method rather than inlining the body in the closure
+     * (for example {@code jobChanged} calls {@code asWriter { handleJobChanged(...) }}). That is
+     * deliberate: a Groovy closure cannot call a private method on an instance of a subclass, such
+     * as the anonymous subclasses the specs use to pause a thread, and a {@code return} inside a
+     * closure leaves only the closure. Keep the body in a protected method.
+     *
+     * @param block work that may end in a job file write
+     * @return the block's result
+     */
+    protected Object asWriter(Closure block) {
+        Long outer = ambientWriteToken.get()
+        if (outer != null) {
+            return block.call()
+        }
+        long token = beginWrite()
+        ambientWriteToken.set(token)
+        try {
+            return block.call()
+        } finally {
+            //the registration in force now, which restartWriter() may have replaced
+            long current = ambientWriteToken.get()
+            ambientWriteToken.remove()
+            endWrite(current)
+        }
+    }
+
+    /**
+     * Replace this thread's {@link #asWriter} registration with a fresh one taken now. For a handler
+     * that has itself just recorded a deletion and then needs to refresh state afterwards: that
+     * later work is not stale with respect to its own deletion.
+     */
+    protected void restartWriter() {
+        Long old = ambientWriteToken.get()
+        if (old == null) {
+            return
+        }
+        ambientWriteToken.set(beginWrite())
+        endWrite(old.longValue())
+    }
+
+    private long beginWrite() {
+        synchronized (activeWriters) {
+            long startedAt = deleteEpoch.get()
+            activeWriters.put(startedAt, (activeWriters.get(startedAt) ?: 0) + 1)
+            return startedAt
+        }
+    }
+
+    private void endWrite(long startedAt) {
+        synchronized (activeWriters) {
+            int left = activeWriters.get(startedAt) - 1
+            if (left == 0) {
+                activeWriters.remove(startedAt)
+            } else {
+                activeWriters.put(startedAt, left)
+            }
+            //a record is still needed only while a writer older than it is running
+            //(explicit null test: epoch 0 is a real value and Groovy's ?: would treat it as absent)
+            Long oldest = activeWriters.isEmpty() ? null : activeWriters.firstKey()
+            //only the buckets that became eligible are visited, not every retained record
+            Map<Long, Set<String>> eligible = oldest == null ? deletionBuckets : deletionBuckets.headMap(oldest, true)
+            eligible.values().each { Set<String> keys -> keys.each { retire(it) } }
+            eligible.clear()
+        }
+    }
+
+    /**
+     * Take a writer registration that outlives one call, for a bulk status load whose
+     * {@code initJobsStatus} and matching {@code refreshJobsStatus} are separate calls. Replaces and
+     * releases any earlier one. Release it with {@link #endBulkWrite()}.
+     */
+    protected void beginBulkWrite() {
+        Long previous
+        synchronized (activeWriters) {
+            previous = bulkWriteToken
+            bulkWriteToken = beginWrite()
+        }
+        if (previous != null) {
+            endWrite(previous.longValue())
+        }
+    }
+
+    /** Release the registration taken by {@link #beginBulkWrite()}, if any. Safe to call twice. */
+    protected void endBulkWrite() {
+        Long token
+        synchronized (activeWriters) {
+            token = bulkWriteToken
+            bulkWriteToken = null
+        }
+        if (token != null) {
+            endWrite(token.longValue())
+        }
+    }
+
+    /**
+     * Run a block under the registration from {@link #beginBulkWrite()} when there is one, else as an
+     * ordinary {@link #asWriter}. This call does not release the bulk registration.
+     */
+    protected Object asBulkWriter(Closure block) {
+        Long token
+        synchronized (activeWriters) {
+            token = bulkWriteToken
+        }
+        if (token == null || ambientWriteToken.get() != null) {
+            return asWriter(block)
+        }
+        ambientWriteToken.set(token)
+        try {
+            return block.call()
+        } finally {
+            ambientWriteToken.remove()
+        }
+    }
+
+    /**
+     * Run a block while holding the lock stripe for a job file, so a caller can make a decision and
+     * the file change that depends on it one atomic step with respect to other callers locking the
+     * same file (for example a refresh's ownership check plus write, and a DELETE). Reentrant. Lock
+     * order: this stripe lock first, then any revision-counter monitor taken inside
+     * {@link #serialize}, never the reverse.
+     *
+     * @param file the job file
+     * @param block work to run under the lock
+     * @return the block's result
+     */
+    protected Object withFileLock(File file, Closure block) {
+        synchronized (fileLocks[(file.hashCode() & Integer.MAX_VALUE) % FILE_LOCK_STRIPES]) {
+            return block.call()
+        }
+    }
+
     /**
      * Get an AtomicLong used for synchronization and comparing
      * serialized revision number of the file.
@@ -162,15 +510,194 @@ class BaseGitPlugin {
      */
     static boolean greaterAndSet(AtomicLong atomic, long update) {
         while (true) {
-            long cur = atomic.get();
+            long cur = atomic.get()
             if (update <= cur) {
                 return false
             }
             //should set if it hasn't changed
             if (atomic.compareAndSet(cur, update)) {
-                return true;
+                return true
             }
             //otherwise try again
+        }
+    }
+
+    /**
+     * A job-status refresh's in-progress placeholder. Uses identity equals/hashCode, not
+     * LinkedHashMap's content-based one, so two concurrent refreshes with identical content
+     * don't match each other - only jobStateMap.replace/remove(id, thisExactInstance) can tell
+     * "my own placeholder" apart from a newer refresh's.
+     * <p>
+     * Note for tests: Groovy's {@code ==} on {@code def}-typed operands uses structural Map
+     * comparison and bypasses this override; use {@code jobStateMap.replace/remove} instead, as
+     * production code does.
+     */
+    static final class RefreshPlaceholder extends LinkedHashMap {
+        @Override
+        boolean equals(Object o) {
+            this.is(o)
+        }
+
+        @Override
+        int hashCode() {
+            System.identityHashCode(this)
+        }
+    }
+
+    /**
+     * Note the destination of a job's move at the given revision. Only the newest revision seen is kept
+     * (see {@link #latestMoves} for how long).
+     *
+     * @param jobId the job
+     * @param revision the job version of the move
+     * @param file the move's destination
+     * @return false, recording nothing, when the job was deleted after the calling writer began
+     */
+    protected boolean noteLatestPath(String jobId, long revision, File file) {
+        //the status-map lock, as DELETE holds while it records the deletion and drops the record, so a
+        //handler that began before the DELETE cannot restore a record the DELETE just removed
+        synchronized (jobStateMap) {
+            if (deletedSinceStart(jobId)) {
+                return false
+            }
+            synchronized (activeWriters) {
+                LatestMove current = latestMoves.get(jobId)
+                if (current == null || revision >= current.revision) {
+                    latestMoves.put(jobId, new LatestMove(revision, file.absolutePath))
+                }
+            }
+            return true
+        }
+    }
+
+    /**
+     * True when the file is the destination of the newest move noted for the job, so a handler for an
+     * older move must not remove it.
+     *
+     * @param jobId the job
+     * @param file a path a superseded handler is about to remove
+     */
+    protected boolean isLatestPath(String jobId, File file) {
+        synchronized (activeWriters) {
+            file.absolutePath == latestMoves.get(jobId)?.path
+        }
+    }
+
+    /**
+     * True when the file was deleted after the writer began, or the job's revision being written is the same
+     * as or older than one that moved away from this path after the writer began.
+     */
+    private boolean fileDeletedAfter(File target, JobExportReference job, long startedAt) {
+        String key = target.absolutePath
+        if ((deletedAt.get(key) ?: 0L) > startedAt) {
+            return true
+        }
+        MovedAway moved
+        synchronized (activeWriters) {
+            moved = movedAway.get(key)
+        }
+        return moved != null && moved.epoch > startedAt && ((Number) job.version).longValue() <= moved.revision
+    }
+
+    /**
+     * True when the job's revision being written is older than its newest noted move, wherever the write
+     * lands: a delayed handler or writer for an older revision cannot recreate an obsolete destination or
+     * overwrite the newest export, even after the removal records for them were retired.
+     */
+    private boolean supersededByNewerMove(JobExportReference job) {
+        if (job.version == null) {
+            return false
+        }
+        synchronized (activeWriters) {
+            LatestMove latest = latestMoves.get(job.id)
+            latest != null && ((Number) job.version).longValue() < latest.revision
+        }
+    }
+
+    /**
+     * True when the job was deleted after a writer that began at {@code startedAt}.
+     *
+     * @param jobId the job id
+     * @param startedAt the delete epoch the writer captured when it began
+     */
+    private boolean jobDeletedAfter(String jobId, long startedAt) {
+        synchronized (jobStateMap) {
+            (deletedAt.get('job:' + jobId) ?: 0L) > startedAt
+        }
+    }
+
+    /**
+     * True when the job was deleted after the calling thread's {@link #asWriter} registration began.
+     * Call under the {@code jobStateMap} lock for a decision that must be atomic with DELETE.
+     *
+     * @param jobId the job id
+     */
+    protected boolean deletedSinceStart(String jobId) {
+        Long token = ambientWriteToken.get()
+        token != null && (deletedAt.get('job:' + jobId) ?: 0L) > token
+    }
+
+    /**
+     * Install a job's LOADING placeholder, used by {@link #publishJobStatusIfCurrent} and
+     * {@link #abandonJobStatusRefresh} to detect a newer refresh or deletion.
+     */
+    protected boolean beginJobStatusRefresh(String jobId, Map loadingMarker) {
+        //checked under the status-map lock DELETE records its deletion under, so a request that began
+        //before the job was deleted cannot install a fresh marker afterwards
+        synchronized (jobStateMap) {
+            if (deletedSinceStart(jobId)) {
+                return false
+            }
+            jobStateMap[jobId] = loadingMarker
+            return true
+        }
+    }
+
+    /**
+     * Publish a refresh's result only if its LOADING placeholder is still current.
+     */
+    protected void publishJobStatusIfCurrent(String jobId, Map loadingMarker, Map result) {
+        jobStateMap.replace(jobId, loadingMarker, result)
+    }
+
+    /**
+     * Clear a failed refresh's LOADING placeholder, only if it's still current.
+     */
+    protected void abandonJobStatusRefresh(String jobId, Map loadingMarker) {
+        jobStateMap.remove(jobId, loadingMarker)
+    }
+
+    /**
+     * Runs {@code action} only if the given placeholder is still current, checked and run under
+     * the same lock so a concurrent refresh/deletion can't land in between. For a caller that
+     * must release the lock before its own action (e.g. to avoid holding it across I/O), check
+     * {@code jobStateMap.get(jobId)?.is(loadingMarker)} under {@code synchronized (jobStateMap)}
+     * directly instead - this method always holds the lock across the whole action.
+     */
+    protected void ifCurrentRefresh(String jobId, Map loadingMarker, Closure action) {
+        synchronized (jobStateMap) {
+            if (jobStateMap.get(jobId)?.is(loadingMarker)) {
+                action()
+            }
+        }
+    }
+
+    /**
+     * Initialize a job-status cache entry only when one is not already present.
+     *
+     * <p>The synchronized wrapper used for {@link #jobStateMap} only serializes individual map
+     * operations, so callers that need an atomic check-and-insert must synchronize on the shared
+     * map monitor around the whole sequence.
+     *
+     * @param jobId job identifier
+     * @param initialStatus initial cache entry, typically a LOADING placeholder
+     */
+    protected void initializeJobStatusIfAbsent(String jobId, Map initialStatus) {
+        synchronized (jobStateMap) {
+            //a job deleted after the calling bulk registration began must not get its placeholder back
+            if (!jobStateMap.containsKey(jobId) && !deletedSinceStart(jobId)) {
+                jobStateMap[jobId] = initialStatus
+            }
         }
     }
 
@@ -187,9 +714,49 @@ class BaseGitPlugin {
         // only caller that supplies outfile passes mapper.fileForJob(exportReference), which is
         // exactly what this fallback recomputes, so behaviour is unchanged; test explicitly for null
         // so a future caller passing a different path cannot be silently ignored.
-        if (outfile == null) {
-            outfile = mapper.fileForJob(job)
+        //lifecycle token, taken before anything else: a DELETE completing after this point makes
+        //this writer stale, whichever lock it was waiting on
+        Long ambient = ambientWriteToken.get()
+        long startedAt = ambient != null ? ambient.longValue() : beginWrite()
+        try {
+            if (outfile == null) {
+                outfile = mapper.fileForJob(job)
+            }
+            //the file's stable lock stripe first, so a DELETE (which takes it too) cannot finish while
+            //any writer is mid-write; reentrant for callers already holding it. Always taken before the
+            //revision-counter monitor below, never after
+            File target = outfile
+            withFileLock(target) {
+                //the job itself may have been deleted (or renamed away) through another path, whose
+                //DELETE took a different stripe: the job-id record covers that case
+                if (fileDeletedAfter(target, job, startedAt) || jobDeletedAfter(job.id, startedAt) || supersededByNewerMove(job)) {
+                    logger.debug("Not writing ${target}: the job or its file was deleted after this write began")
+                    return
+                }
+                serializeLocked(job, format, preserveId, useSourceId, target)
+                //a DELETE of the job that completed during the write (under another path's lock)
+                //would otherwise leave this file behind
+                if (jobDeletedAfter(job.id, startedAt)) {
+                    target.delete()
+                    //the revision this write recorded must not make a later legitimate write here look done
+                    resetFileCounterFor(target)
+                }
+            }
+        } finally {
+            if (ambient == null) {
+                endWrite(startedAt)
+            }
         }
+    }
+
+    protected serializeLocked(
+            final JobExportReference job,
+            String format,
+            boolean preserveId,
+            boolean useSourceId,
+            File outfile
+    )
+    {
         AtomicLong counter = fileCounterFor(outfile)
 
         synchronized (counter) {
@@ -212,13 +779,12 @@ class BaseGitPlugin {
                 }
 
                 File temp = new File(outfile.parentFile, outfile.name + ".tmp${job.version}")
-                temp.deleteOnExit()
                 Throwable thrown = null
                 try {
                     try {
                         temp.withOutputStream { out ->
                             try {
-                                def sourceId = (job instanceof JobScmReference) ? job.sourceId  : null
+                                def sourceId = (job instanceof JobScmReference) ? job.sourceId : null
                                 job.jobSerializer.serialize(
                                         format,
                                         out,
@@ -226,7 +792,7 @@ class BaseGitPlugin {
                                         useSourceId ? (sourceId ?: job.id) : null
                                 )
                             } catch (Throwable e) {
-                                thrown = e;
+                                thrown = e
                             }
                         }
                     } catch (IOException e) {
@@ -242,8 +808,8 @@ class BaseGitPlugin {
                     }
 
                     Files.move(temp.toPath(), outfile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                }finally{
-                    if(temp.exists()){
+                } finally {
+                    if (temp.exists()) {
                         temp.delete()
                     }
                 }
@@ -256,14 +822,18 @@ class BaseGitPlugin {
 
     def serializeTemp(final JobExportReference job, String format, boolean preserveId, boolean useSourceId) {
         File outfile = File.createTempFile("${this.class.name}-serializeTemp", ".${format}")
-        outfile.deleteOnExit()
-        outfile.withOutputStream { out ->
-            job.jobSerializer.serialize(
-                    format,
-                    out,
-                    preserveId,
-                    (useSourceId && job instanceof JobScmReference) ? job.sourceId : null
-            )
+        try {
+            outfile.withOutputStream { out ->
+                job.jobSerializer.serialize(
+                        format,
+                        out,
+                        preserveId,
+                        (useSourceId && job instanceof JobScmReference) ? job.sourceId : null
+                )
+            }
+        } catch (Throwable t) {
+            outfile.delete()
+            throw t
         }
         return outfile
     }
@@ -273,9 +843,9 @@ class BaseGitPlugin {
             String format,
             boolean preserveId,
             boolean useOriginal
-    )
-    {
-        jobExportReferences.each { serialize(it, format, preserveId, useOriginal) }
+    ) {
+        //one registration for the whole batch, so a DELETE of a later job is not retired by an earlier job finishing
+        asWriter { jobExportReferences.each { serialize(it, format, preserveId, useOriginal) } }
     }
 
     TrackingRefUpdate fetchFromRemote(ScmOperationContext context, Git git1 = null) {
@@ -302,7 +872,7 @@ class BaseGitPlugin {
                     branch,
                     ConfigConstants.CONFIG_KEY_REMOTE,
                     REMOTE_NAME
-            );
+            )
             //if remote branch name exists, track it for merging
             def remoteRef = fetchResult.getAdvertisedRef(branch) ?:
                     fetchResult.getAdvertisedRef(Constants.R_HEADS + branch)
@@ -312,7 +882,7 @@ class BaseGitPlugin {
                         branch,
                         ConfigConstants.CONFIG_KEY_MERGE,
                         remoteRef.name
-                );
+                )
             }
 
             agit.repository.config.save()
@@ -346,8 +916,7 @@ class BaseGitPlugin {
             final ScmOperationContext context,
             boolean rebase,
             String mergeResolutionStrategy
-    )
-    {
+    ) {
         if (rebase) {
             def pullCommand = git.pull().setRemote(REMOTE_NAME).setRemoteBranchName(branch)
             pullCommand.setRebase(true)
@@ -421,7 +990,6 @@ class BaseGitPlugin {
             result.message = result.success ? "Merge was successful" : "Merge failed"
             result.extendedMessage = mergeresult.toString()
             return result
-
         }
     }
 
@@ -566,15 +1134,58 @@ class BaseGitPlugin {
         )
     }
 
+    /**
+     * Build a job's import status from a status-cache entry.
+     *
+     * <p>A job's in-flight refresh placeholder (see {@code initJobStatus}) stores the export-side
+     * {@link SynchState#LOADING}, which {@link ImportSynchState} has no equivalent of. A concurrent
+     * status read can return that placeholder, so report it as {@link ImportSynchState#UNKNOWN}
+     * rather than failing with a cast error.
+     */
     JobImportState createJobImportStatus(final Map map, final List<Action> actions = [], JobRenamed jobRenamed = null) {
         //TODO: include scm status
+        def synch = map['synch']
         return new JobImportGitState(
-                synchState: map['synch'],
+                synchState: synch == SynchState.LOADING ? ImportSynchState.UNKNOWN : synch,
                 commit: map.commitMeta ? new GitScmCommit(map.commitMeta) : null,
                 actions: actions,
                 jobRenamed: jobRenamed
         )
     }
+
+    /**
+     * Refresh every job even if some fail. A failure in one job (for example an oversized blob
+     * rejected by {@link GitUtil#getBytes}) must not abort the loop, or every later job in the batch
+     * keeps the LOADING placeholder installed by initJobsStatus and reports UNKNOWN with no
+     * actions. A failed job's own marker is already abandoned by refreshJobStatus, so a later
+     * request retries it. The first failure is rethrown after the whole batch has been attempted.
+     *
+     * @param jobs jobs to refresh
+     * @param refresh refreshes one job
+     */
+    protected void refreshEachJob(Collection jobs, Closure refresh) {
+        //the whole batch is one registered writer, so a job deleted while an earlier job is being
+        //refreshed is stale when its own turn comes
+        asWriter { refreshEachJobRegistered(jobs, refresh) }
+    }
+
+    protected void refreshEachJobRegistered(Collection jobs, Closure refresh) {
+        Throwable first = null
+        jobs.each { job ->
+            try {
+                refresh.call(job)
+            } catch (Exception e) {
+                log.warn("Failed refreshing status for job ${job.id}: ${e.message}")
+                if (first == null) {
+                    first = e
+                }
+            }
+        }
+        if (first != null) {
+            throw first
+        }
+    }
+
 
     Logger getLogger() {
         LoggerFactory.getLogger(this.class)
@@ -582,7 +1193,7 @@ class BaseGitPlugin {
 
     private InputStream getStoragePathStream(final ScmOperationContext context, String path) throws IOException {
         if (null == path) {
-            return null;
+            return null
         }
         def tree = context.getStorageTree()
         if (!tree.hasResource(path)) {
@@ -599,10 +1210,9 @@ class BaseGitPlugin {
     }
 
     private byte[] loadStoragePathData(final ScmOperationContext context, String path)
-            throws IOException, ScmPluginException
-    {
+            throws IOException, ScmPluginException {
         if (null == path) {
-            return null;
+            return null
         }
 
         def tree = context.getStorageTree()
@@ -616,9 +1226,9 @@ class BaseGitPlugin {
             logger.debug("loadStoragePathData", e)
             throw new ScmPluginException(e)
         }
-        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-        contents.writeContent(byteArrayOutputStream);
-        return byteArrayOutputStream.toByteArray();
+        ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream()
+        contents.writeContent(byteArrayOutputStream)
+        return byteArrayOutputStream.toByteArray()
     }
 
     /**
@@ -645,7 +1255,7 @@ class BaseGitPlugin {
         //remove the dir
         try {
             FileUtils.delete(base, FileUtils.RECURSIVE)
-        } catch(IOException e){
+        } catch (IOException e) {
             logger.error("Failed to delete repo folder")
         }
     }
@@ -654,58 +1264,85 @@ class BaseGitPlugin {
         if (base.isDirectory() && new File(base, ".git").isDirectory()) {
             def arepo = new FileRepositoryBuilder().setGitDir(new File(base, ".git")).setWorkTree(base).build()
             def agit = new Git(arepo)
-
-            //test url matches origin
-            def config = agit.getRepository().getConfig()
-            def found = config.getString("remote", REMOTE_NAME, "url")
-            def projectName = config.getString("rundeck", "scm-plugin", "project-name")
-            def gitIntegration = config.getString("rundeck", "scm-plugin", "integration")
-            if (projectName && !projectName.equals(context.frameworkProject) || gitIntegration && !gitIntegration.equals(integration)) {
-                throw new ScmPluginInvalidInput(
-                        "The base directory is already in use by another project: ${projectName} with integration : ${gitIntegration}",
-                        Validator.errorReport(
-                                'dir',
-                                "The base directory is already in use by another project: ${projectName} with integration : ${gitIntegration}"
-                        )
-                )
-            } else if (!projectName) {
-                config.setString("rundeck", "scm-plugin", "project-name", context.frameworkProject)
-                config.setString("rundeck", "scm-plugin", "integration", integration)
-                config.save()
-            }
-            def needsClone=false;
-
-            if (found != url) {
-                logger.debug("url differs, re-cloning ${found}!=${url}")
-                needsClone = true
-            }else if (agit.repository.getFullBranch() != "refs/heads/$branch") {
-                //check same branch
-                logger.debug("branch differs, re-cloning")
-                needsClone = true
-            }
-
-            if(needsClone){
-                //need to reconfigured
-                removeWorkdir(base)
-                performClone(base, url, context, integration)
-                return
-            }
-
+            //true once arepo is handed off or closed, so finally doesn't leak or double-close it
+            boolean handedOff = false
             try {
-                fetchFromRemote(context, agit)
-            } catch (ScmPluginException e) {
-                throw e
-            } catch (Exception e) {
-                throw remoteAccessFailure('Failed fetch from the repository', e)
+                //test url matches origin
+                def config = agit.getRepository().getConfig()
+                def found = config.getString("remote", REMOTE_NAME, "url")
+                def projectName = config.getString("rundeck", "scm-plugin", "project-name")
+                def gitIntegration = config.getString("rundeck", "scm-plugin", "integration")
+                if (projectName && !projectName.equals(context.frameworkProject) || gitIntegration && !gitIntegration.equals(integration)) {
+                    throw new ScmPluginInvalidInput(
+                            "The base directory is already in use by another project: ${projectName} with integration : ${gitIntegration}",
+                            Validator.errorReport(
+                                    'dir',
+                                    "The base directory is already in use by another project: ${projectName} with integration : ${gitIntegration}"
+                            )
+                    )
+                } else if (!projectName) {
+                    config.setString("rundeck", "scm-plugin", "project-name", context.frameworkProject)
+                    config.setString("rundeck", "scm-plugin", "integration", integration)
+                    config.save()
+                }
+                def needsClone = false
+
+                if (found != url) {
+                    logger.debug("url differs, re-cloning ${found}!=${url}")
+                    needsClone = true
+                } else if (agit.repository.getFullBranch() != "refs/heads/$branch") {
+                    //check same branch
+                    logger.debug("branch differs, re-cloning")
+                    needsClone = true
+                }
+
+                if (needsClone) {
+                    //release file handles before deleting the workdir on disk
+                    agit.getRepository().close()
+                    //also release the plugin's current repo, if any, to avoid leaking it
+                    if (repo != null) {
+                        repo.close()
+                    }
+                    //null out so a failed performClone() below leaves no closed-repository
+                    //reference for a subsequent operation to run against
+                    git = null
+                    repo = null
+                    handedOff = true
+                    removeWorkdir(base)
+                    performClone(base, url, context, integration)
+                    return
+                }
+
+                try {
+                    fetchFromRemote(context, agit)
+                } catch (ScmPluginException e) {
+                    throw e
+                } catch (Exception e) {
+                    throw remoteAccessFailure('Failed fetch from the repository', e)
+                }
+                //release the plugin's current repo before replacing it, to avoid leaking it
+                if (repo != null && repo != arepo) {
+                    repo.close()
+                }
+                git = agit
+                repo = arepo
+                handedOff = true
+            } finally {
+                if (!handedOff) {
+                    agit.getRepository().close()
+                }
             }
-            git = agit
-            repo = arepo
         } else {
             performClone(base, url, context, integration)
         }
     }
 
-    private void performClone(File base, String url, ScmOperationContext context, String branch=this.branch, String integration) {
+    /** Runs the clone; a seam so tests can inject a post-clone failure. */
+    protected Git runClone(org.eclipse.jgit.api.CloneCommand command) {
+        return command.call()
+    }
+
+    private void performClone(File base, String url, ScmOperationContext context, String branch = this.branch, String integration) {
         logger.debug("cloning...")
         def cloneCommand = Git.cloneRepository().
                 setBranch(branch).
@@ -714,17 +1351,28 @@ class BaseGitPlugin {
                 setURI(url)
         setupTransportAuthentication(sshConfig, context, cloneCommand, url)
         try {
-            git = cloneCommand.call()
+            git = runClone(cloneCommand)
         } catch (Exception e) {
+            git = null
             throw remoteAccessFailure('Failed cloning the repository', e, branch)
         }
-        git.getRepository().config.setString("rundeck", "scm-plugin", "project-name", context.frameworkProject)
-        git.getRepository().config.setString("rundeck", "scm-plugin", "integration", integration)
-        git.getRepository().config.save()
-        repo = git.getRepository()
+        try {
+            git.getRepository().config.setString("rundeck", "scm-plugin", "project-name", context.frameworkProject)
+            git.getRepository().config.setString("rundeck", "scm-plugin", "integration", integration)
+            git.getRepository().config.save()
+            repo = git.getRepository()
+        } catch (Exception e) {
+            git.getRepository().close()
+            git = null
+            repo = null
+            //writing .git/config is local disk I/O, not a remote-access failure - using
+            //remoteAccessFailure() here would mislabel it if GitTransportErrors' sensitive-failure
+            //check ever widens to catch a plain IOException
+            throw localIoFailure('Failed configuring cloned repository', e)
+        }
     }
 
-    protected boolean existBranch(String remoteName){
+    protected boolean existBranch(String remoteName) {
         List<Ref> call = git.branchList().setListMode(ListBranchCommand.ListMode.ALL).call()
         for (Ref ref : call) {
             if (remoteName == ref.getName()) {
@@ -735,13 +1383,10 @@ class BaseGitPlugin {
     }
 
     /**
-     * Query the remote for branch heads. Unlike {@link #existBranch(String)}, this does not rely on
-     * refs already present in the local clone (a single-branch clone may not have remote-tracking refs
-     * for other branches).
+     * Query the remote for branch heads, unlike {@link #existBranch(String)} which only checks local refs.
      */
     protected boolean remoteBranchExists(ScmOperationContext context, String url, String branchName)
-            throws ScmPluginException
-    {
+            throws ScmPluginException {
         def command = Git.lsRemoteRepository().setRemote(url).setHeads(true)
         setupTransportAuthentication(sshConfig, context, command, url)
         try {
@@ -784,7 +1429,7 @@ class BaseGitPlugin {
      * mismatch and fail again, instead of succeeding with a branch that exists only
      * locally.
      */
-    protected void createBranch(ScmOperationContext context, String newBranch, String baseBranch){
+    protected void createBranch(ScmOperationContext context, String newBranch, String baseBranch) {
         def createCommand = git.branchCreate()
                 .setName(newBranch)
                 .setStartPoint("${REMOTE_NAME}/${baseBranch}")
@@ -821,7 +1466,6 @@ class BaseGitPlugin {
         }
     }
 
-
     /**
      * Configure authentication for the git command depending on the configured ssh private Key storage path, or password
      *
@@ -835,8 +1479,7 @@ class BaseGitPlugin {
             TransportCommand command,
             String url = null
     )
-            throws ScmPluginException
-    {
+            throws ScmPluginException {
         if (!url) {
             url = command.repository.config.getString('remote', REMOTE_NAME, 'url')
         }
@@ -844,7 +1487,7 @@ class BaseGitPlugin {
             throw new NullPointerException("url for remote was not set")
         }
 
-        URIish u = new URIish(url);
+        URIish u = new URIish(url)
         GitScmSecurityConfig security = enforceUrlPolicy(context, u)
         logger.debug("transport url ${u}, scheme ${u.scheme}, user ${u.user}")
         TransportConfigCallback authCallback = null
@@ -878,7 +1521,7 @@ class BaseGitPlugin {
                             @Override
                             protected void configure(final OpenSshConfig.Host hc, final Session session) {
                                 sshConfig.each { k, v ->
-                                    session.setConfig(k,v)
+                                    session.setConfig(k, v)
                                 }
                             }
                         })
@@ -887,7 +1530,6 @@ class BaseGitPlugin {
             }
 
             if (null != data && data.length > 0) {
-
                 def pass = new String(data)
                 command.setCredentialsProvider(new UsernamePasswordCredentialsProvider(u.user, pass))
             }
@@ -972,6 +1614,11 @@ class BaseGitPlugin {
             if (type.isInstance(current)) {
                 return true
             }
+            //a redacted failure no longer has the original cause, but remembers what it was
+            if (current instanceof GitFailureException &&
+                    ((GitFailureException) current).causeTypes.any { type.isAssignableFrom(it) }) {
+                return true
+            }
             current = current.cause
         }
         return false
@@ -987,26 +1634,122 @@ class BaseGitPlugin {
         return text.replaceAll('://[^/\\s@]*@', '://')
     }
 
+    /**
+     * True when any message anywhere in {@code error}'s cause/suppressed graph (including its own)
+     * would be changed by {@link #redactUserInfo} - i.e. carries URL user info. A safe outer message
+     * can wrap a credential-bearing cause or suppressed exception, and logging or retaining the
+     * original throwable would then print that credential in the stack trace.
+     */
+    private static boolean carriesUserInfo(Throwable error) {
+        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>())
+        Deque<Throwable> pending = new ArrayDeque<Throwable>()
+        if (error != null) {
+            pending.push(error)
+        }
+        while (!pending.isEmpty()) {
+            Throwable current = pending.pop()
+            if (!seen.add(current)) {
+                continue
+            }
+            if (current.message != redactUserInfo(current.message)) {
+                return true
+            }
+            if (current.cause != null) {
+                pending.push(current.cause)
+            }
+            current.suppressed.each { pending.push(it) }
+        }
+        return false
+    }
+
+    /** Git failure types a caller classifies a wrapped failure by; see {@link GitFailureException}. */
+    private static final List<Class<? extends Throwable>> CLASSIFIED_CAUSES = [
+            JGitInternalException, GitAPIException, TransportException
+    ]
+
+    /**
+     * A failure wrapper that records which of {@link #CLASSIFIED_CAUSES} its original cause was, so
+     * {@link #causedBy} can still classify it after the cause was replaced by a {@link RedactedCause}.
+     * Only those types are preserved, which are the ones callers ask about.
+     */
+    static class GitFailureException extends ScmPluginException {
+        final Set<Class<? extends Throwable>> causeTypes
+
+        GitFailureException(String message, Throwable cause, Set<Class<? extends Throwable>> causeTypes) {
+            super(message, cause)
+            this.causeTypes = causeTypes
+        }
+    }
+
+    /**
+     * Stands in for a cause whose own message carried a credential: keeps the original's type name and
+     * stack trace (a stack trace holds class, method, file and line only, never message text) but not
+     * its message or its own causes.
+     */
+    static class RedactedCause extends Exception {
+        RedactedCause(String message, StackTraceElement[] stackTrace) {
+            super(message, null, false, true)
+            setStackTrace(stackTrace)
+        }
+    }
+
+    /** Result of {@link #redact}: the safe text, whether anything was redacted, and the cause to keep. */
+    private static class Redaction {
+        String actionText
+        String detail
+        boolean redacted
+        Throwable cause
+        Set<Class<? extends Throwable>> causeTypes
+
+        String getLine() {
+            "${actionText}: ${detail}"
+        }
+    }
+
+    /**
+     * Redact URL user info from an action and its failure. When anything anywhere in the failure's
+     * cause/suppressed graph carried it, the original throwable must not be logged or retained (its
+     * message or stack trace would print the credential), so a {@link RedactedCause} replaces it.
+     */
+    private static Redaction redact(String action, Exception error) {
+        Redaction r = new Redaction(actionText: redactUserInfo(action), detail: redactUserInfo(error?.message))
+        r.redacted = r.actionText != action || r.detail != error?.message || carriesUserInfo(error)
+        r.causeTypes = CLASSIFIED_CAUSES.findAll { causedBy(error, it) } as Set
+        r.cause = !r.redacted || error == null ? error :
+                new RedactedCause("${error.class.name}: ${r.detail}", error.stackTrace)
+        return r
+    }
+
+    /**
+     * Log a failure line, passing the throwable only when nothing was redacted: otherwise its own
+     * (unredacted) message or stack trace would print the credential the line just hid.
+     */
+    private void logFailure(boolean warn, Redaction r, Exception error) {
+        if (warn) {
+            r.redacted ? logger.warn(r.line) : logger.warn(r.line, error)
+        } else {
+            r.redacted ? logger.debug(r.line) : logger.debug(r.line, error)
+        }
+    }
+
     ScmPluginException remoteAccessFailure(String action, Exception error, String branchName = branch) {
         String safe = GitTransportErrors.userFacing(error, branchName)
-        String actionText = redactUserInfo(action)
-        String detail = redactUserInfo(error?.message)
-        String line = "${actionText}: ${detail}"
-        boolean redacted = actionText != action || detail != error?.message
-        if (safe != null) {
-            if (redacted) {
-                logger.warn(line)
-            } else {
-                logger.warn(line, error)
-            }
-            return new ScmPluginException(safe, error)
-        }
-        if (redacted) {
-            logger.debug(line)
-        } else {
-            logger.debug(line, error)
-        }
-        return new ScmPluginException("${actionText}: ${detail}", error)
+        Redaction r = redact(action, error)
+        logFailure(safe != null, r, error)
+        return new GitFailureException(safe ?: r.line, r.cause, r.causeTypes)
+    }
+
+    /**
+     * Wrap a failure from local git repository I/O (e.g. writing .git/config), redacting any
+     * credentials embedded in the action text or exception message. Deliberately does not route
+     * through {@link #remoteAccessFailure} - that helper's generic-message substitution is scoped
+     * to actual network transport failures, and reusing it for a local I/O failure would mislabel
+     * it as a remote-access problem to the user.
+     */
+    ScmPluginException localIoFailure(String action, Exception error) {
+        Redaction r = redact(action, error)
+        logFailure(true, r, error)
+        return new GitFailureException(r.line, r.cause, r.causeTypes)
     }
 
     /**
@@ -1015,7 +1758,7 @@ class BaseGitPlugin {
      * @return
      */
     public static String expandContextVarsInPath(ScmOperationContext context, String path) {
-        if( null === path  || !path ){
+        if (null === path || !path) {
             return null
         }
         expand(expand(path, context.userInfo), [project: context.frameworkProject])
@@ -1026,23 +1769,23 @@ class BaseGitPlugin {
      * @param ctx: ScmConfigurationContext
      * @return true / false
      */
-    protected Boolean userHasAccessToCommonConfigKeyOrPassword(ScmOperationContext ctx){
-        if( !ctx || !ctx.getUserInfo().userName ){
+    protected Boolean userHasAccessToCommonConfigKeyOrPassword(ScmOperationContext ctx) {
+        if (!ctx || !ctx.getUserInfo().userName) {
             return false
         }
-        logger.debug(ScmAuthMessages.CHECKING.getMessage())
+        logger.debug("Checking if user has access to the configured SCM key/password.")
         def userStorageTree = ctx.getStorageTree()
         def scmAuthPath = commonConfig?.sshPrivateKeyPath ? commonConfig?.sshPrivateKeyPath : commonConfig?.gitPasswordPath
-        if(!scmAuthPath){
+        if (!scmAuthPath) {
             return true
         }
         def expandedAuthPath = expandContextVarsInPath(ctx, scmAuthPath)
-        if( expandedAuthPath !== null && userStorageTree.hasPath(expandedAuthPath) ){
-            logger.debug(ScmAuthMessages.HAS_ACCESS.getMessage())
-            return true;
-        }else{
-            logger.debug(ScmAuthMessages.NO_ACCESS.getMessage())
-            return false;
+        if (expandedAuthPath !== null && userStorageTree.hasPath(expandedAuthPath)) {
+            logger.debug("User has access to the configured SCM key/password, sending job status.")
+            return true
+        } else {
+            logger.debug("User don't have access to the configured SCM key/password yet.")
+            return false
         }
     }
 }
