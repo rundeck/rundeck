@@ -135,12 +135,12 @@ let nextFrameId = 0;
 const installFrameMock = () => {
   pendingFrames.clear();
   nextFrameId = 0;
-  jest.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+  jest.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
     nextFrameId += 1;
     pendingFrames.set(nextFrameId, cb);
     return nextFrameId;
   });
-  jest.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+  jest.spyOn(window, "cancelAnimationFrame").mockImplementation((id: number) => {
     pendingFrames.delete(id);
   });
 };

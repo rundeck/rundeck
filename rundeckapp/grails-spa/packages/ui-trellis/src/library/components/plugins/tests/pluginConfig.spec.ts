@@ -945,5 +945,22 @@ describe("PluginConfig", () => {
       expect(prop.allowed).toEqual(["App Support", "Network Ops"]);
       expect(prop.selectLabels).toBeUndefined();
     });
+
+    it("does not treat a null dynamic value as a label map", async () => {
+      const wrapper = await createWrapper({
+        props: {
+          mode: "edit",
+          pluginConfig: {
+            props: [{ name: "urgency", type: "FreeSelect", options: {} }],
+            dynamicProps: { urgency: null },
+          },
+        },
+      });
+
+      const prop = wrapper.findComponent(PluginPropEdit).props("prop");
+      expect(prop.name).toBe("urgency");
+      expect(prop.allowed).toBeUndefined();
+      expect(prop.selectLabels).toBeUndefined();
+    });
   });
 });

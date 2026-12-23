@@ -73,9 +73,8 @@ async function mountAdhocApp() {
           i18n,
           locale,
           lang,
-          initialMessages.reduce(
-            (acc: any, message: UiMessage) =>
-              message ? { ...acc, ...message } : acc,
+          initialMessages.reduce<Record<string, string>>(
+            (acc, message) => (message ? { ...acc, ...message } : acc),
             {},
           ),
         );
