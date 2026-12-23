@@ -3,6 +3,7 @@ package rundeck.controllers
 import com.dtolabs.rundeck.core.utils.ClientErrorMessages
 import grails.converters.JSON
 import io.micrometer.core.instrument.MeterRegistry
+import org.springframework.boot.micrometer.metrics.actuate.endpoint.MetricsEndpoint
 import org.springframework.beans.factory.annotation.Autowired
 import org.rundeck.app.authorization.AppAuthContextProcessor
 import org.rundeck.app.monitoring.MonitoringAccessPolicy
@@ -60,6 +61,42 @@ class MonitoringController {
             log.error("Error getting metrics: ${e.message}", e)
             response.status = 500
             render([error: "Failed to get metrics: ${ClientErrorMessages.publicMessage(e)}"] as JSON)
+        }
+    }
+
+    def metric() {
+        if (!isMonitoringEnabled()) {
+            log.info("Monitoring endpoint /monitoring/metrics/{name} accessed but disabled via config")
+            renderDisabled('metrics')
+            return
+        }
+
+        if (!authorizeSensitive('metrics')) {
+            return
+        }
+
+        try {
+            MeterRegistry meterRegistry = applicationContext.getBean(MeterRegistry)
+            def descriptor = new MetricsEndpoint(meterRegistry).metric(params.name as String, null)
+            if (descriptor == null) {
+                response.status = 404
+                render([error: 'Metric not found'] as JSON)
+                return
+            }
+
+            render([
+                name         : descriptor.name,
+                measurements : descriptor.measurements.collect {
+                    [statistic: it.statistic.name(), value: Double.isFinite(it.value) ? it.value : it.value.toString()]
+                },
+                availableTags: descriptor.availableTags.collect {
+                    [tag: it.tag, values: it.values]
+                }
+            ] as JSON)
+        } catch (Exception e) {
+            log.error("Error getting metric: ${e.message}", e)
+            response.status = 500
+            render([error: "Failed to get metric: ${ClientErrorMessages.publicMessage(e)}"] as JSON)
         }
     }
     

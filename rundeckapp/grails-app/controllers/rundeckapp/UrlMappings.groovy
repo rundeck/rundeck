@@ -21,6 +21,7 @@ class UrlMappings {
         
         // Monitoring endpoints (controlled by rundeck.metrics.monitoring.enabled)
         "/monitoring/metrics"(controller: 'monitoring', action: 'metrics')
+        "/monitoring/metrics/$name**"(controller: 'monitoring', action: 'metric')
         "/monitoring/prometheus"(controller: 'monitoring', action: 'prometheus')
         "/monitoring/health"(controller: 'monitoring', action: 'health')
         "/monitoring/health/readiness"(controller: 'monitoring', action: 'readiness')
