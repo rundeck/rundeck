@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/vue3";
 import PtSelectButton from "./PtSelectButton.vue";
 
 const meta: Meta<typeof PtSelectButton> = {
-  title: "PtSelectButton",
+  title: "SelectButton",
   component: PtSelectButton,
   parameters: {
     componentSubtitle:

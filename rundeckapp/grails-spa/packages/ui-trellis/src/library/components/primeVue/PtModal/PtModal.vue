@@ -7,6 +7,7 @@
     :closable="closable"
     :close-on-escape="closeOnEscape"
     :dismissable-mask="dismissableMask"
+    :draggable="draggable"
     @show="$emit('show')"
     @hide="$emit('hide')"
   >
@@ -77,6 +78,11 @@ export default defineComponent({
       default: true,
     },
     dismissableMask: {
+      type: Boolean,
+      default: false,
+    },
+    /** Whether the user can move the modal by dragging its header. Off by default so the modal stays centred. */
+    draggable: {
       type: Boolean,
       default: false,
     },

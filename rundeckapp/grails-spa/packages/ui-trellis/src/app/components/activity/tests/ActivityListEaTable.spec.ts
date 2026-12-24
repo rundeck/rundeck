@@ -43,6 +43,78 @@ const columnFields = (wrapper: Awaited<ReturnType<typeof createWrapper>>) =>
 describe("ActivityListEaTable", () => {
   enableAutoUnmount(afterEach);
 
+  describe("layout", () => {
+    const runningRow = () => ({
+      ...report,
+      id: 77,
+      status: "running",
+      dateEnded: undefined,
+      dateStarted: {
+        unixtime: Date.now() - 60000,
+        date: new Date(Date.now() - 60000).toISOString(),
+      },
+      job: { ...report.job, averageDuration: 120000 },
+    });
+
+    it("leads with the execution ID column", async () => {
+      const wrapper = await createWrapper({
+        props: {
+          selectable: false,
+          columns: ["status", "id", "dateEnded", "duration"],
+        },
+      });
+
+      expect(columnFields(wrapper)).toEqual([
+        "id",
+        "status",
+        "dateEnded",
+        "duration",
+      ]);
+    });
+
+    it("keeps the consumer's column order when there is no execution ID column", async () => {
+      const wrapper = await createWrapper({
+        props: {
+          selectable: false,
+          columns: ["status", "dateEnded", "duration"],
+        },
+      });
+
+      expect(columnFields(wrapper)).toEqual([
+        "status",
+        "dateEnded",
+        "duration",
+      ]);
+    });
+
+    it("drops the progress bar and percentage on running rows and explains them in a tooltip", async () => {
+      const wrapper = await createWrapper({
+        props: {
+          reports: [],
+          pinnedReports: [runningRow()],
+          columns: ["status", "id", "duration"],
+        },
+      });
+
+      expect(
+        wrapper
+          .find('[data-testid="activity-ea-progress-77"]')
+          .findComponent({ name: "ProgressBar" })
+          .exists(),
+      ).toBe(false);
+      const label = wrapper.find('[data-testid="activity-ea-active-label-77"]');
+      expect(label.text()).toBe("Running");
+      expect(label.attributes("title")).toMatch(
+        /^Started: .+, Estimated Finish: .+/,
+      );
+      expect(
+        wrapper
+          .find('[data-testid="activity-ea-status-77"]')
+          .attributes("title"),
+      ).toBe(label.attributes("title"));
+    });
+  });
+
   it("renders the default Ad Hoc Step table", async () => {
     const wrapper = await createWrapper();
     const link = wrapper.find('[data-testid="activity-ea-execution-42"]');
@@ -289,6 +361,7 @@ describe("ActivityListEaTable", () => {
       expect(
         wrapper
           .find('[data-testid="activity-ea-select-all"]')
+          .find("input")
           .attributes("disabled"),
       ).toBeDefined();
     });
@@ -391,9 +464,11 @@ describe("ActivityListEaTable", () => {
 
       await wrapper
         .find('[data-testid="activity-ea-select-42"]')
+        .find("input")
         .trigger("change");
       await wrapper
         .find('[data-testid="activity-ea-select-all"]')
+        .find("input")
         .trigger("change");
 
       expect(wrapper.emitted("update:selectedIds")).toEqual([
@@ -421,22 +496,25 @@ describe("ActivityListEaTable", () => {
     it.each([
       {
         columns: ["status", "id", "user", "title", "args"],
-        fields: ["__select", "status", "id", "user", "title", "argstring"],
+        fields: ["__select", "id", "status", "user", "title", "argstring"],
       },
       {
         columns: ["user", "dateEnded", "id"],
-        fields: ["__select", "user", "dateEnded", "id"],
+        fields: ["__select", "id", "user", "dateEnded"],
       },
-    ])("renders the columns $columns in order", async ({ columns, fields }) => {
-      const wrapper = await createWrapper({
-        props: { columns, showToolbar: false },
-      });
+    ])(
+      "renders the columns $columns in order, execution ID first",
+      async ({ columns, fields }) => {
+        const wrapper = await createWrapper({
+          props: { columns, showToolbar: false },
+        });
 
-      expect(columnFields(wrapper)).toEqual(fields);
-      expect(
-        wrapper.find('[data-testid="activity-ea-execution-count"]').exists(),
-      ).toBe(false);
-    });
+        expect(columnFields(wrapper)).toEqual(fields);
+        expect(
+          wrapper.find('[data-testid="activity-ea-execution-count"]').exists(),
+        ).toBe(false);
+      },
+    );
 
     it("moves the checkboxes to a leading column when Execution is not first", async () => {
       const wrapper = await createWrapper({
@@ -624,6 +702,7 @@ describe("ActivityListEaTable", () => {
         expect(
           wrapper
             .find('[data-testid="activity-ea-select-77"]')
+            .find("input")
             .attributes("disabled"),
         ).toBeDefined();
         expect(
