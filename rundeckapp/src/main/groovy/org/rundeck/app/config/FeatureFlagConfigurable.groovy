@@ -57,6 +57,37 @@ class FeatureFlagConfigurable implements SystemConfigurable {
                 'Applies on the next Git operation, without a restart. ' +
                 'A value saved here overrides framework.properties.'
         ),
+        remoteUrlConfig(
+            'rundeck.jobs.options.remoteUrl.blockInternalAddresses',
+            'Boolean',
+            'true',
+            'Block internal addresses for remote option URLs',
+            'When enabled (default), remote job option URLs are rejected when their host resolves to a ' +
+                'loopback, link-local, private or other internal address, including on redirects.'
+        ),
+        remoteUrlConfig(
+            'rundeck.jobs.options.remoteUrl.allowedHosts',
+            'String',
+            '',
+            'Allowed hosts for remote option URLs',
+            'Comma-separated host names, IP addresses or CIDR ranges that remain reachable when internal ' +
+                'addresses are blocked. Host names match exactly.'
+        ),
+        remoteUrlConfig(
+            'rundeck.jobs.options.remoteUrl.fileBaseDir',
+            'String',
+            '',
+            'Base directory for file: remote option URLs',
+            'file: URLs are disabled unless this directory is set; only files under it can be read.'
+        ),
+        remoteUrlConfig(
+            'rundeck.jobs.options.remoteUrl.maxResponseBytes',
+            'Integer',
+            '10485760',
+            'Maximum remote option response size (bytes)',
+            'Largest remote option response that is accepted, as a positive whole number of bytes. ' +
+                'An invalid value falls back to the default.'
+        ),
         featureConfig(
             Features.SCHEDULED_RUN_AUTHORIZATION,
             "Authorize Scheduled Runs",
@@ -118,6 +149,32 @@ class FeatureFlagConfigurable implements SystemConfigurable {
                 .defaultValue(configDefaultValue)
                 .category('SCM')
                 .visibility('Standard')
+                .strata('default')
+                .required(false)
+                .restart(false)
+                .authRequired('ops_admin')
+                .build()
+        } as SysConfigProp
+    }
+
+    /**
+     * Remote job option URL policy control, shown under the Jobs category.
+     */
+    private static SysConfigProp remoteUrlConfig(
+        String configKey,
+        String configDatatype,
+        String configDefaultValue,
+        String configLabel,
+        String configDescription
+    ) {
+        SystemConfig.builder().with {
+            key(configKey)
+                .datatype(configDatatype)
+                .label(configLabel)
+                .description(configDescription)
+                .defaultValue(configDefaultValue)
+                .category('Jobs')
+                .visibility('Advanced')
                 .strata('default')
                 .required(false)
                 .restart(false)

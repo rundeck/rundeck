@@ -93,18 +93,44 @@ public class Option implements Comparable, OptionData {
     static constraints={
         importFrom SharedJobOptionConstraints
         valuesUrl(nullable:true, validator: { String val, Option obj ->
-            if (val && !val.contains('${')) {
-                try { new URL(val) } catch (java.net.MalformedURLException e) { return 'option.valuesUrl.invalid.message' }
-            }
-            true
+            Option.isValidValuesUrl(val) ? true : 'option.valuesUrl.invalid.message'
         })
         valuesUrlLong(nullable:true, validator: { String val, Option obj ->
-            if (val && !val.contains('${')) {
-                try { new URL(val) } catch (java.net.MalformedURLException e) { return 'option.valuesUrl.invalid.message' }
-            }
-            true
+            Option.isValidValuesUrl(val) ? true : 'option.valuesUrl.invalid.message'
         })
         scheduledExecution(nullable:true)
+    }
+
+    private static final Set<String> VALUES_URL_SCHEMES = ['http', 'https', 'file'] as Set<String>
+
+    /**
+     * Save-time sanity check of a remote values URL. Only the http, https and file schemes are accepted.
+     * A URL without variable references must parse as a URL. A URL containing {@code ${} references is
+     * only checked on its literal prefix: if the prefix up to the first reference contains a scheme
+     * separator, that scheme must be allowed. Host restrictions are not checked here; they are applied by
+     * the job definition validation and again when the URL is fetched.
+     *
+     * @param val the configured URL, may be null or empty
+     * @return true when the value is acceptable
+     */
+    static boolean isValidValuesUrl(String val) {
+        if (!val) {
+            return true
+        }
+        int ref = val.indexOf('${')
+        String scheme
+        if (ref < 0) {
+            try {
+                scheme = new URL(val).protocol.toLowerCase()
+            } catch (java.net.MalformedURLException e) {
+                return false
+            }
+        } else {
+            String prefix = val.substring(0, ref)
+            int colon = prefix.indexOf(':')
+            scheme = colon < 0 ? null : prefix.substring(0, colon).trim().toLowerCase()
+        }
+        return scheme == null || VALUES_URL_SCHEMES.contains(scheme)
     }
 
     List<OptionValueData> getValuesFromPlugin() {
