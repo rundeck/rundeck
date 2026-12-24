@@ -264,6 +264,19 @@ public class RundeckConfigBase {
         Datasource datasource;
         Api api;
         Execution execution;
+        Project project;
+
+        // Backs rundeck.metrics.project.nodes.enabled (NodeService per-project node count gauges).
+        // Needed so the Spring Binder that populates ConfigurationService.appCfg carries the flag.
+        @Data
+        public static class Project {
+            Nodes nodes;
+
+            @Data
+            public static class Nodes {
+                Boolean enabled;
+            }
+        }
 
         // Backs rundeck.metrics.execution.job.dimension.enabled (MicrometerExecutionMetricsService).
         // Without a declared field here, the Spring Binder that populates

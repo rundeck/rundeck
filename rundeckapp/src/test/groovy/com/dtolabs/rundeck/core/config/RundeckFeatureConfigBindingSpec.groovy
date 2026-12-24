@@ -32,6 +32,14 @@ class RundeckFeatureConfigBindingSpec extends Specification {
         bound.feature.webhookTemplateCache.enabled == false
     }
 
+    def "project node metrics false survives binding"() {
+        when:
+        RundeckConfigBase bound = bind(['rundeck.metrics.project.nodes.enabled': 'false'])
+
+        then:
+        bound.metrics.project.nodes.enabled == false
+    }
+
     private static RundeckConfigBase bind(Map<String, Object> properties) {
         StandardEnvironment environment = new StandardEnvironment()
         environment.propertySources.addFirst(new MapPropertySource('test', properties))
