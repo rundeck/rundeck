@@ -185,17 +185,15 @@ class AuthTagLib {
                           rundeckAuthContextProcessor.getAuthContextForSubjectAndProject(request.subject,attrs.project)
 
         if(other){
-            boolean isAuth = false
-            def projectNames = frameworkService.projectNames(authContext)
-            projectNames.each{
-                if(it != attrs.project){
-                    def decision=  authContextEvaluatorCacheManager.evaluate(authContext, resources, tests as Set, it)
-                    if(!decision.find{has^it.authorized}){
-                        isAuth = true
-                    }
+            // Stop at the first other project where the user has the requested
+            // access instead of evaluating every project on the server (#10882).
+            return frameworkService.projectNames(authContext).any { String project ->
+                if (project == attrs.project) {
+                    return false
                 }
+                def decision = authContextEvaluatorCacheManager.evaluate(authContext, resources, tests as Set, project)
+                return !decision.find { has ^ it.authorized }
             }
-            return isAuth
         }
 
         if(anyCheck){
