@@ -2370,9 +2370,54 @@ class LogFileStorageService
     }
 
     /**
-     * Remove a remote log file. Removal is best-effort: if the plugin does not delete remote
-     * files, or the remote store cannot be reached, this returns {@code started: false} and does
-     * not throw. Callers still delete the local execution record.
+     * Resolve storage while project configuration exists and defer the physical delete.
+     * Removal is best-effort: if the plugin does not delete remote files, or the remote store
+     * cannot be reached, the closure returns {@code started: false} and does not throw.
+     */
+    Closure<Map> prepareRemoteLogFileRemoval(Execution e, String filetype) {
+        def plugin = getConfiguredPluginForExecution(e, frameworkService.getFrameworkPropertyResolverFactory(e.project))
+
+        if (!plugin) {
+            return { [started: false, error: "Not plugin enabled"] }
+        }
+
+        if (plugin instanceof ExecutionFileStorageOptions && !((ExecutionFileStorageOptions) plugin).getDeleteSupported()) {
+            return { [started: false, error: "Remote file deletion is not enabled"] }
+        }
+
+        return {
+            def started=false
+            def errorMessage=null
+            boolean remote
+            try {
+                remote = plugin.isAvailable(filetype)
+            } catch (Exception ex) {
+                log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
+                return [started: false, error: "Failed to remove remote log file: ${ex.message}"]
+            }
+
+            if(remote){
+                try{
+                    logFileStorageDeleteRemoteTask.execute({
+                        plugin.deleteFile(filetype)
+                    })
+
+                    started = true
+
+                }catch(Exception ex){
+                    errorMessage = "Failed to remove remote log file: ${ex.message}"
+                    log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
+                }
+            }else{
+                errorMessage = "Remote file is not available"
+            }
+
+            [started: started, error: errorMessage]
+        }
+    }
+
+    /**
+     * Remove a remote log file (best-effort, see {@link #prepareRemoteLogFileRemoval}).
      *
      * @param e execution whose remote log should be removed
      * @param filetype file type
@@ -2380,43 +2425,7 @@ class LogFileStorageService
      * @return map with {@code started} true when the remote delete was submitted, and {@code error} when it was not
      */
    Map removeRemoteLogFile(Execution e, String filetype, int delay=0) {
-        def plugin = getConfiguredPluginForExecution(e, frameworkService.getFrameworkPropertyResolverFactory(e.project))
-
-       if(!plugin){
-           return [started: false, error: "Not plugin enabled"]
-       }
-
-        if (plugin instanceof ExecutionFileStorageOptions && !((ExecutionFileStorageOptions) plugin).getDeleteSupported()) {
-            return [started: false, error: "Remote file deletion is not enabled"]
-        }
-
-        def started=false
-        def errorMessage=null
-        boolean remote
-        try {
-            remote = plugin.isAvailable(filetype)
-        } catch (Exception ex) {
-            log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
-            return [started: false, error: "Failed to remove remote log file: ${ex.message}"]
-        }
-
-        if(remote){
-            try{
-                logFileStorageDeleteRemoteTask.execute({
-                    plugin.deleteFile(filetype)
-                })
-
-                started = true
-
-            }catch(Exception ex){
-                errorMessage = "Failed to remove remote log file: ${ex.message}"
-                log.warn("Could not remove remote log file (${filetype}) for execution ${e.id}: ${ex.message}. Local execution records will still be deleted.")
-            }
-        }else{
-            errorMessage = "Remote file is not available"
-        }
-
-        return [started: started, error: errorMessage]
+        prepareRemoteLogFileRemoval(e, filetype).call()
     }
 
     @Override
