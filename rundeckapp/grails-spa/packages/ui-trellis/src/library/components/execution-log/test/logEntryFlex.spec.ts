@@ -3,7 +3,6 @@ import LogEntryFlex from "../logEntryFlex.vue";
 import { EventBus } from "../../../utilities/vueEventBus";
 import { ExecutionOutputEntry } from "../../../stores/ExecutionOutput";
 import { IBuilderOpts } from "../logBuilder";
-import moment from "moment";
 
 // Mock UiSocket component
 jest.mock("../../utils/UiSocket.vue", () => ({
@@ -85,9 +84,6 @@ describe("LogEntryFlex.vue", () => {
       on: jest.fn(),
       emit: jest.fn(),
     };
-
-    // Mock moment format function
-    jest.spyOn(moment.prototype, "format").mockReturnValue("10:30:00");
   });
 
   afterEach(() => {
@@ -196,9 +192,26 @@ describe("LogEntryFlex.vue", () => {
     );
   });
 
-  it("computes timestamps correctly", () => {
-    const wrapper = createWrapper();
-    expect((wrapper.vm as any).formatTime()).toBe("10:30:00");
+  it("shows the absolute time in 24-hour format", () => {
+    const wrapper = createWrapper({
+      logEntry: { ...mockLogEntry, absoluteTime: "2023-05-10T17:35:54" },
+    });
+    expect(
+      wrapper
+        .find('[data-testid="log-entry-flex-timestamp"]')
+        .attributes("pseudo-content"),
+    ).toBe("17:35:54");
+  });
+
+  it("shows the server time when absoluteTime is missing", () => {
+    const wrapper = createWrapper({
+      logEntry: { ...mockLogEntry, time: "17:35:54", absoluteTime: undefined },
+    });
+    expect(
+      wrapper
+        .find('[data-testid="log-entry-flex-timestamp"]')
+        .attributes("pseudo-content"),
+    ).toBe("17:35:54");
   });
 
   it("computes display properties correctly", () => {

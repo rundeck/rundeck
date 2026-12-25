@@ -16,6 +16,7 @@
       <span class="gutter line-number">
         <span
           class="execution-log_gutter-entry"
+          data-testid="log-entry-flex-timestamp"
           :pseudo-content="timestamps ? formatTime() : ''"
         />
         <!-- {{timestamps ? logEntry.time : ''}} -->
@@ -155,7 +156,7 @@ export default defineComponent({
   methods: {
     formatTime() {
       return this.logEntry.absoluteTime
-        ? moment(this.logEntry.absoluteTime).format("hh:mm:ss")
+        ? moment(this.logEntry.absoluteTime).format("HH:mm:ss")
         : this.logEntry.time;
     },
     onLineSelect() {
