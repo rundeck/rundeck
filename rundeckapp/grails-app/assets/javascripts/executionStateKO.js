@@ -654,7 +654,7 @@ RDNodeStep.stateCompare= function (a, b) {
     if (a == b) {
         return false;
     }
-    var states = ['SUCCEEDED', 'NONE','NOT_STARTED', 'WAITING', 'FAILED', 'ABORTED', 'RUNNING', 'RUNNING_HANDLER'];
+    var states = ['SKIPPED', 'SUCCEEDED', 'NONE','NOT_STARTED', 'WAITING', 'FAILED', 'ABORTED', 'RUNNING', 'RUNNING_HANDLER'];
     var ca = states.indexOf(a);
     var cb = states.indexOf(b);
     if (ca < 0) {
@@ -683,7 +683,7 @@ RDNode.computeNodeDurationMs = function (durationMs, steps, execDurationMs) {
             return;
         }
         var state = ko.utils.unwrapObservable(x.executionState);
-        if (state === 'NOT_STARTED' || state === 'NONE' || state === 'WAITING') {
+        if (state === 'NOT_STARTED' || state === 'NONE' || state === 'WAITING' || state === 'SKIPPED') {
             return;
         }
         var start = ko.utils.unwrapObservable(x.startTime);
@@ -722,37 +722,36 @@ RDNode.computeNodeDurationMs = function (durationMs, steps, execDurationMs) {
     return ms != null ? ms : -1;
 };
 
-/**
- * Whether a node's only unrun steps were skipped, and everything that did run succeeded.
- *
- * A NOT_STARTED step is not proof of a skipped conditional: a step is also NOT_STARTED when it
- * was never reached because an earlier step aborted. Identifying hide-able incomplete nodes
- * therefore requires the step counts, not just the summary state. Server summaries from a node
- * whose steps have not been loaded omit these counts on older releases, in which case the node
- * is left visible.
- * @param counts object with total, SUCCEEDED, NOT_STARTED and optional pending counts
- * @returns {boolean}
- */
-RDNode.isSkippedOnlySuccess = function (counts) {
-    if (!counts) {
-        return false;
-    }
-    var total = counts.total, succeeded = counts.SUCCEEDED, notStarted = counts.NOT_STARTED;
-    if (typeof total !== 'number' || typeof succeeded !== 'number' || typeof notStarted !== 'number') {
-        return false;
-    }
-    if (counts.pending > 0 || notStarted < 1 || total < 1) {
-        return false;
-    }
-    return total - notStarted === succeeded;
-};
-
 function RDNode(name, steps,flow){
     var self=this;
     self.flow= flow;
     self.name=name;
     self.state=ko.observable();
     self.steps=ko.observableArray([]).extend({ rateLimit: 200 });
+    /**
+     * The steps to display for this node: all steps, unless the execution's hide-skipped-steps
+     * toggle is on, in which case steps in the SKIPPED state are left out.
+     */
+    self.visibleSteps=ko.pureComputed(function(){
+        if (!self.flow || !self.flow.hideSkippedSteps || !self.flow.hideSkippedSteps()) {
+            return self.steps();
+        }
+        return ko.utils.arrayFilter(self.steps(), function (step) {
+            return step.executionState() !== 'SKIPPED';
+        });
+    });
+    /**
+     * True when every step of this node was skipped. Set from the loaded steps and from the server summary.
+     */
+    self.allStepsSkipped=ko.observable(false);
+    /**
+     * True when this node has steps that did not run: every step was skipped, or the node is still incomplete
+     * (NOT_STARTED or PARTIAL_NOT_STARTED). Used by the hide-incomplete-nodes toggle.
+     */
+    self.hasUnrunSteps=ko.pureComputed(function(){
+        var state = self.summaryState();
+        return self.allStepsSkipped() || state === 'NOT_STARTED' || state === 'PARTIAL_NOT_STARTED';
+    });
     self.expanded=ko.observable(false);
     var mapping = {
         'steps': {
@@ -827,6 +826,10 @@ function RDNode(name, steps,flow){
         } else if (state=='RUNNING_HANDLER') {
             return ("Running");
         } else if (state=='SUCCEEDED') {
+            if (data.SKIPPED > 0) {
+                //skipped steps are neutral: they do not stop the node from being complete
+                return data.SKIPPED >= data.total ? "All Steps skipped" : ("All Steps OK (" + data.SKIPPED + " skipped)");
+            }
             return ("All Steps OK");
         } else if (state=='FAILED') {
             if(data.FAILED){
@@ -850,30 +853,6 @@ function RDNode(name, steps,flow){
         }
         return null;
     };
-    self.skipCounts = ko.observable(null);
-    /**
-     * Store the counts used to decide whether this node is incomplete only because of skipped steps.
-     * @param counts object with total, SUCCEEDED, NOT_STARTED and optional pending
-     */
-    self.captureSkipCounts=function(counts){
-        if(!counts){
-            self.skipCounts(null);
-            return;
-        }
-        self.skipCounts({
-            total: counts.total,
-            SUCCEEDED: counts.SUCCEEDED,
-            NOT_STARTED: counts.NOT_STARTED,
-            pending: counts.pending != null ? counts.pending : self.flow.pendingStepsForNode(self.name)
-        });
-    };
-    /**
-     * Whether this node should be hidden when the hide-incomplete toggle is on.
-     * @returns {boolean}
-     */
-    self.isIncompleteSkipOnly=function(){
-        return RDNode.isSkippedOnlySuccess(self.skipCounts());
-    };
     /**
      * Determine summary data for the node, sets the summaryState and summary and currentStep
      */
@@ -884,6 +863,7 @@ function RDNode(name, steps,flow){
         var summarydata = {
             total: 0,
             SUCCEEDED: 0,
+            SKIPPED: 0,
             FAILED: 0,
             WAITING: 0,
             NOT_STARTED: 0,
@@ -894,7 +874,7 @@ function RDNode(name, steps,flow){
             pending: self.flow.pendingStepsForNode(self.name)
         };
 
-        var testStates= ['SUCCEEDED', 'FAILED', 'WAITING', 'NOT_STARTED', 'RUNNING', 'RUNNING_HANDLER'];
+        var testStates= ['SUCCEEDED', 'SKIPPED', 'FAILED', 'WAITING', 'NOT_STARTED', 'RUNNING', 'RUNNING_HANDLER'];
         //determine count for step states
         ko.utils.arrayForEach(self.steps(),function(step){
             var z = step.executionState();
@@ -912,8 +892,8 @@ function RDNode(name, steps,flow){
                 currentStep = step;
             }
         });
-        self.captureSkipCounts(summarydata);
         self.currentStep(currentStep);
+        self.allStepsSkipped(summarydata.total > 0 && summarydata.SKIPPED === summarydata.total);
 
         //based on step states set the summary for this node
         if (summarydata.total > 0) {
@@ -923,8 +903,13 @@ function RDNode(name, steps,flow){
             } else if (summarydata.RUNNING_HANDLER > 0) {
                 self.summary("Running");
                 self.summaryState("RUNNING_HANDLER");
-            } else if (summarydata.total == summarydata.SUCCEEDED && summarydata.pending < 1) {
-                self.summary("All Steps OK");
+            } else if (summarydata.total == summarydata.SUCCEEDED + summarydata.SKIPPED && summarydata.pending < 1) {
+                //every step succeeded or was skipped: the node is complete
+                self.summary(self.summaryDescriptionForState({
+                    summaryState: "SUCCEEDED",
+                    SKIPPED: summarydata.SKIPPED,
+                    total: summarydata.total
+                }));
                 self.summaryState("SUCCEEDED");
             } else if (summarydata.FAILED > 0) {
                 self.summary(summarydata.FAILED + " " + flow.pluralize(summarydata.FAILED, "Step") + " FAILED");
@@ -942,7 +927,7 @@ function RDNode(name, steps,flow){
                 self.summary("Waiting");
                 self.summaryState("WAITING");
             } else if (summarydata.SUCCEEDED > 0) {
-                self.summary((summarydata.total - summarydata.SUCCEEDED) + " did not succeed");
+                self.summary((summarydata.total - summarydata.SUCCEEDED - summarydata.SKIPPED) + " did not succeed");
                 self.summaryState("PARTIAL_SUCCEEDED");
             } else {
                 self.summary("No steps succeeded");
@@ -960,15 +945,20 @@ function RDNode(name, steps,flow){
         self.currentStep(new RDNodeStep(data, self, self.flow));
     };
     self.updateSummary=function(nodesummary){
+        //lastUpdated has one second resolution, so a skipped step that then ran within the same second leaves
+        //the state unchanged: the skipped and total counts must match too for the cached summary to be current
+        var cached = self._serverSummary;
         if(nodesummary.lastUpdated && self.lastUpdated()==nodesummary.lastUpdated
-            && self._serverSummary && nodesummary.summaryState==self._serverSummary.summaryState){
-            self.captureSkipCounts(nodesummary);
+            && cached && nodesummary.summaryState==cached.summaryState
+            && (nodesummary.SKIPPED||0)==(cached.SKIPPED||0)
+            && (nodesummary.total||0)==(cached.total||0)){
             return;
         }
         self.lastUpdated(nodesummary.lastUpdated);
         self._serverSummary=nodesummary;
-        self.captureSkipCounts(nodesummary);
         self.summaryState(nodesummary.summaryState);
+        self.allStepsSkipped(nodesummary.summaryState === 'SUCCEEDED' && nodesummary.SKIPPED > 0
+            && nodesummary.SKIPPED >= nodesummary.total);
         self.summary(self.summaryDescriptionForState(nodesummary));
 
         self.durationMs(nodesummary.duration);
@@ -1043,9 +1033,17 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
     self.endTime=ko.observable();
     self.executionId = ko.observable(data.executionId);
     self.outputScrollOffset=0;
+    /**
+     * When true, steps in the SKIPPED state are left out of the step rows shown for each node.
+     */
+    self.hideSkippedSteps = ko.observable(false);
+    /**
+     * When true, nodes with steps that did not run (all steps skipped, or the node is incomplete) are
+     * left out of the Nodes tab and the log output.
+     */
     self.hideIncompleteNodes = ko.observable(false);
     /**
-     * Skipped conditionals can only be told apart from steps that were never reached once the
+     * Skipped steps can only be told apart from steps that were never reached once the
      * execution has finished successfully, so the toggle has no effect on any other execution.
      */
     self.hideIncompleteNodesApplies = ko.pureComputed(function () {
@@ -1097,20 +1095,20 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
         });
     });
     /**
-     * Names of nodes that are incomplete only because skipped conditionals did not run.
+     * Names of nodes with steps that did not run.
      */
-    self.incompleteSkipNodeNames=ko.pureComputed(function(){
+    self.incompleteNodeNames=ko.pureComputed(function(){
         var names=[];
         ko.utils.arrayForEach(self.nodes(), function (n) {
-            if (n.isIncompleteSkipOnly && n.isIncompleteSkipOnly()) {
+            if (n.hasUnrunSteps()) {
                 names.push(n.name);
             }
         });
         return names;
     });
     /**
-     * Nodes shown in the Nodes tab. When the hide-incomplete toggle is on, skip-only
-     * incomplete nodes are omitted from the list (completion counts are unchanged).
+     * Nodes shown in the Nodes tab. When the hide-incomplete toggle is on, nodes with steps that did not run
+     * are omitted from the list (completion counts are unchanged).
      */
     self.visibleNodes=ko.pureComputed(function(){
         var nodes=self.activeNodes();
@@ -1118,7 +1116,7 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
             return nodes;
         }
         var hide={};
-        ko.utils.arrayForEach(self.incompleteSkipNodeNames(), function (name) {
+        ko.utils.arrayForEach(self.incompleteNodeNames(), function (name) {
             hide[name]=true;
         });
         return ko.utils.arrayFilter(nodes, function (n) {
@@ -1291,6 +1289,9 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
         return (b==0)?0:(100*(a/b)).toFixed(0);
     };
 
+    /**
+     * Tell the log viewer which nodes to hide, so it can filter their log lines.
+     */
     self.publishHideIncompleteState = function () {
         var bus = window._rundeck && window._rundeck.eventBus;
         if (!bus || typeof bus.emit !== 'function') {
@@ -1300,7 +1301,7 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
         bus.emit('execution-hide-incomplete-nodes-state', {
             hide: hide,
             applies: self.hideIncompleteNodesApplies(),
-            nodeNames: hide ? self.incompleteSkipNodeNames() : []
+            nodeNames: hide ? self.incompleteNodeNames() : []
         });
     };
     self.hideIncompleteNodes.subscribe(function () {
@@ -1309,7 +1310,7 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
     self.hideIncompleteNodesApplies.subscribe(function () {
         self.publishHideIncompleteState();
     });
-    self.incompleteSkipNodeNames.subscribe(function () {
+    self.incompleteNodeNames.subscribe(function () {
         self.publishHideIncompleteState();
     });
     (function bindHideIncompleteEventBus() {
@@ -1334,7 +1335,7 @@ function NodeFlowViewModel(workflow, outputUrl, nodeStateUpdateUrl, multiworkflo
     };
     self.showOutput= function (nodestep) {
         /** Kick the event out to Vue Land and let the new viewer handle display */
-        if (nodestep.executionState() !== 'NOT_STARTED')
+        if (nodestep.executionState() !== 'NOT_STARTED' && nodestep.executionState() !== 'SKIPPED')
             window._rundeck.eventBus.emit('ko-exec-show-output', nodestep)
         else
             nodestep.outputLineCount(0)
