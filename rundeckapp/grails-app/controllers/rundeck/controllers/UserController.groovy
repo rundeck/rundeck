@@ -181,7 +181,9 @@ class UserController extends ControllerBase{
         [
                 user              : u,
                 authRoles         : authContext.getRoles(),
-                tokenMaxExpiration: apiService.maxTokenDurationConfig(),
+                tokenMaxExpiration: apiService.maxTokenDurationConfig(
+                        apiService.isSelfOnlyTokenCreator(authContext)
+                ),
                 tokenAdmin        : tokenAdmin,
                 tokenList         : tokenList,
                 tokenTotal        : tokenTotal,

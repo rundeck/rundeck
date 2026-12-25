@@ -457,6 +457,172 @@ class ApiServiceSpec extends Specification implements ServiceUnitTest<ApiService
     }
 
     @Unroll
+    def "max token duration selfOnly=#selfOnly global=#global self=#self"() {
+        given:
+        service.configurationService = Mock(ConfigurationService) {
+            getString("api.tokens.duration.max", null) >> global
+            getString("api.tokens.duration.max.self", null) >> self
+        }
+
+        expect:
+        service.maxTokenDurationConfig(selfOnly) == expected
+
+        where:
+        selfOnly | global | self      | expected
+        false    | '365d' | '15d'     | 365L * 24 * 3600
+        true     | '365d' | '15d'     | 15L * 24 * 3600
+        true     | '365d' | null      | 365L * 24 * 3600
+        true     | '365d' | ''        | 365L * 24 * 3600
+        true     | '365d' | 'bogus'   | 365L * 24 * 3600
+        true     | '30d'  | '0'       | 0L
+        true     | '0'    | '15d'     | 15L * 24 * 3600
+        false    | '0'    | '15d'     | 0L
+    }
+
+    @Unroll
+    def "check token authorization sets selfOnly #selfOnly for #tokenaction"() {
+        given:
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'auser'
+            getRoles() >> (['role1', 'role2'] as Set)
+        }
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator)
+        service.configurationService = Mock(ConfigurationService)
+        service.userService = Mock(UserService)
+
+        when:
+        def result = service.checkTokenAuthorization(auth, 'auser', ['role1'] as Set)
+
+        then:
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >>
+                (tokenaction == 'admin')
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_USER, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_SERVICE_TOKEN) >>
+                (tokenaction == 'generate_service_token')
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_USER_TOKEN) >>
+                (tokenaction == 'generate_user_token')
+        result.authorized
+        result.selfOnly == selfOnly
+
+        where:
+        tokenaction              | selfOnly
+        'admin'                  | false
+        'generate_service_token' | false
+        'generate_user_token'    | true
+    }
+
+    def "generate user token self only exceeds self max duration"() {
+        given:
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'auser'
+            getRoles() >> (['role1', 'role2'] as Set)
+        }
+        long sixteenDays = 16L * 24 * 3600
+
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator)
+        service.configurationService = Mock(ConfigurationService)
+        service.userService = Mock(UserService)
+        def user = new User(login: 'auser')
+
+        when:
+        service.generateUserToken(auth, sixteenDays, 'auser', ['role1'] as Set)
+
+        then:
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_USER, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_SERVICE_TOKEN) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_USER_TOKEN) >> true
+        _ * service.configurationService.getString("api.tokens.duration.max", null) >> '365d'
+        _ * service.configurationService.getString("api.tokens.duration.max.self", null) >> '15d'
+        _ * service.userService.findOrCreateUser('auser') >> user
+        Exception e = thrown()
+        e.message == 'Duration exceeds maximum allowed: ' + (15L * 24 * 3600)
+    }
+
+    def "generate user token self only unlimited duration request gets self max"() {
+        given:
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'auser'
+            getRoles() >> (['role1', 'role2'] as Set)
+        }
+        service.systemClock = Clock.fixed(Instant.parse('2026-01-01T00:00:00Z'), ZoneId.of('UTC'))
+
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator)
+        service.configurationService = Mock(ConfigurationService)
+        service.userService = Mock(UserService)
+        def user = new User(login: 'auser').save()
+
+        when:
+        def result = service.generateUserToken(auth, 0L, 'auser', ['role1'] as Set)
+
+        then:
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_USER, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_SERVICE_TOKEN) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_USER_TOKEN) >> true
+        _ * service.configurationService.getString("api.tokens.duration.max", null) >> '0'
+        _ * service.configurationService.getString("api.tokens.duration.max.self", null) >> '15d'
+        _ * service.userService.findOrCreateUser('auser') >> user
+        result.expiration == Date.from(Instant.parse('2026-01-16T00:00:00Z'))
+    }
+
+    @Unroll
+    def "generate user token #tokenaction ignores self max duration"() {
+        given:
+        def auth = Mock(UserAndRolesAuthContext) {
+            getUsername() >> 'auser'
+            getRoles() >> (['role1', 'role2'] as Set)
+        }
+        long hundredDays = 100L * 24 * 3600
+
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator)
+        service.configurationService = Mock(ConfigurationService)
+        service.userService = Mock(UserService)
+        def user = new User(login: 'auser').save()
+
+        when:
+        def result = service.generateUserToken(auth, hundredDays, 'auser', ['role1'] as Set)
+
+        then:
+        result != null
+        result.expiration != null
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >>
+                (tokenaction == 'admin')
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_USER, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_SERVICE_TOKEN) >>
+                (tokenaction == 'generate_service_token')
+        _ * service.rundeckAuthContextEvaluator.authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_USER_TOKEN) >> true
+        _ * service.configurationService.getString("api.tokens.duration.max", null) >> '365d'
+        _ * service.configurationService.getString("api.tokens.duration.max.self", null) >> '15d'
+        _ * service.userService.findOrCreateUser('auser') >> user
+
+        where:
+        tokenaction              | _
+        'admin'                  | _
+        'generate_service_token' | _
+    }
+
+    def "self only creator detection"() {
+        given:
+        def auth = Mock(UserAndRolesAuthContext)
+        service.rundeckAuthContextEvaluator = Mock(AppAuthContextEvaluator) {
+            authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> admin
+            authorizeApplicationResourceAny(auth, AuthConstants.RESOURCE_TYPE_USER, [AuthConstants.ACTION_ADMIN, AuthConstants.ACTION_APP_ADMIN]) >> false
+            authorizeApplicationResource(auth, AuthConstants.RESOURCE_TYPE_APITOKEN, AuthConstants.ACTION_GENERATE_SERVICE_TOKEN) >> serviceGen
+        }
+
+        expect:
+        service.isSelfOnlyTokenCreator(auth) == expected
+
+        where:
+        admin | serviceGen | expected
+        false | false      | true
+        true  | false      | false
+        false | true       | false
+        true  | true       | false
+    }
+
+    @Unroll
     def "generate user token own groups any auth"() {
         given:
         def auth = Mock(UserAndRolesAuthContext) {
